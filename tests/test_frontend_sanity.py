@@ -329,7 +329,9 @@ def test_plan_builder_entry_points_are_wired():
     kind=plan; план создаётся только кнопками карточки и бара предпросмотра."""
     html = INDEX.read_text(encoding="utf-8")
     js = APP_JS.read_text(encoding="utf-8")
-    assert 'onclick="aiPlanBuilder()"' in html
+    # #94: вход — путь «С ИИ-тренером» в «Новый план» и в пустом состоянии
+    assert "if (path === 'ai') aiPlanBuilder();" in _fn(js, "newPlanPath")
+    assert "newPlanPath('ai')" in _fn(js, "newPlanPathsHtml")
     assert 'id="plan-draft-actions"' in html and 'id="plan-draft-later"' in html
     assert html.count('onclick="saveDraftAsPlan(') == 2
     assert "{ kind: 'plan' }" in js and "plan: true" in js
@@ -800,7 +802,9 @@ def test_plan_history_is_wired():
     assert 'id="plan-history-overlay"' in html and 'id="plan-history-body"' in html
     js = APP_JS.read_text(encoding="utf-8")
     assert "showPlanHistory(coachUrl(" in _js_section(js, "function coachShowHistory() {", "\n}\n")
-    assert 'onclick="showOwnPlanHistory()"' in html
+    # #94: своя история — из меню «⋯»
+    assert """onclick="planMenuGo('history')\"""" in html
+    assert "if (action === 'history') showOwnPlanHistory();" in js
     assert "/history`" in _js_section(js, "function showOwnPlanHistory() {", "\n}\n")
     # «Вы» определяется по sub автора, а не по роли: история общая для обеих сторон
     assert "v.author_sub === userSub" in _js_section(js, "function planHistoryAuthor(", "\n}\n")
@@ -882,7 +886,7 @@ def test_mobile_plan_views_call_existing_handlers():
     """Кнопки недели и экрана «Сегодня» рисует app.js — проверка
     inline-обработчиков из index.html их не видит."""
     js = APP_JS.read_text(encoding="utf-8")
-    section = _js_section(js, "// ── План неделей (#48)", "function togglePlanEdit(")
+    section = _js_section(js, "// ── План неделей (#48)", "function enterPlanEditMode(")
     defined = set(re.findall(r"^(?:async\s+)?function\s+(\w+)\s*\(", js, re.M))
     called = set()
     for handler in re.findall(r'onclick="([^"]*)"', section):
@@ -1967,6 +1971,101 @@ def test_plan_table_handlers_are_passed_by_name():
     assert "coachDayTitle(idx, field)" in _fn(js, "coachOpenDay") and "coachDayTitle(idx, field)" in view
     # день недели не красит ячейку: синей среды и жирной субботы больше нет
     assert "'wed'" not in rows and "'sat'" not in rows
+
+
+def _plan_tab_html():
+    html = INDEX.read_text(encoding="utf-8")
+    start = html.index('<div id="tab-plan" class="tab active">')
+    return html[start:html.index("<!-- ДОБАВИТЬ ПРОБЕЖКУ -->", start)]
+
+
+def test_plan_tab_header_and_menu():
+    """Шапка плана (#94): на виду «Новый план» и «⋯», редкие действия — в меню,
+    у каждого пункта меню и пути «Новый план» есть своя существующая функция."""
+    tab = _plan_tab_html()
+    for gone in ("aiPlanBuilder()", "toggleRaceForm()", "exportPlanCSV()", "exportPlanJSON()",
+                 "downloadPlanTemplate()", "togglePlanEdit()", 'id="plan-edit-btn"', 'id="plan-history-btn"',
+                 "✏ Гонка", "⤓ CSV", "Шаблон", "Составить с ИИ", "race-archive-btn"):
+        assert gone not in tab, gone
+    assert 'onclick="openNewPlanDialog()"' in tab
+    assert 'aria-haspopup="menu"' in tab and 'aria-expanded="false"' in tab and 'role="menu"' in tab
+    actions = re.findall(r"""planMenuGo\('(\w+)'\)""", tab)
+    assert actions == ["dates", "edit", "history", "import", "export", "archive"]
+    # конструктор, загрузка и выгрузка — только на широком экране
+    for label in ("Изменить недели и фазы", "Загрузить из файла…", "Скачать план…"):
+        assert re.search(r'class="desktop-only"[^>]*>' + re.escape(label), tab), label
+    js = APP_JS.read_text(encoding="utf-8")
+    go = _fn(js, "planMenuGo")
+    for action in actions:
+        assert f"action === '{action}'" in go, action
+    defined = set(re.findall(r"^(?:async\s+)?function\s+(\w+)\s*\(", js, re.M))
+    called = set(re.findall(r"\) (\w+)\(", go)) | set(re.findall(r"\) (\w+)\(", _fn(js, "newPlanPath")))
+    assert {"openPlanDates", "enterPlanEditMode", "showOwnPlanHistory", "pickPlanFile",
+            "openExportDialog", "archiveCurrentPlan", "aiPlanBuilder", "createNewPlan"} <= called <= defined
+    # Escape и нажатие вне меню закрывают его
+    assert "event.key !== 'Escape'" in _fn(js, "planMenuKey")
+    assert "closest('#plan-menu-wrap')" in js
+    # «Новый план»: три пути, «Из файла» — только на широком экране; те же пути без планов
+    paths = _fn(js, "newPlanPathsHtml")
+    assert re.findall(r"newPlanPath\('(\w+)'\)", paths) == ["ai", "file", "manual"]
+    assert re.search(r'class="path-btn desktop-only" onclick="newPlanPath\(\'file\'\)"', paths)
+    assert "newPlanPathsHtml()" in _fn(js, "renderPlanTable")
+    # «Скачать план…»: три формата, каждый — прежняя функция выгрузки
+    html = INDEX.read_text(encoding="utf-8")
+    assert re.findall(r"exportChoice\('(\w+)'\)", html) == ["csv", "json", "template"]
+    choice = _fn(js, "exportChoice")
+    assert "exportPlanCSV()" in choice and "exportPlanJSON()" in choice and "downloadPlanTemplate()" in choice
+    # подсказка о плане без дат ведёт прямо к полю старта
+    assert "openPlanDates(true)" in _fn(js, "renderComplianceNote")
+    assert "'p-plan-start'" in _fn(js, "openPlanDates")
+
+
+def test_plan_head_shows_plan_stats_not_global_metrics():
+    js = APP_JS.read_text(encoding="utf-8")
+    head = _fn(js, "renderPlanHead")
+    assert "planLabel(" in head and ".textContent" in head      # подписи — текстом, не разметкой
+    stats = _fn(js, "planStatsHtml")
+    for label in ("'До старта'", "'Неделя'", "'Эта неделя'", "'Выполнение'"):
+        assert label in stats, label
+    assert "compliantWeeks()" in stats and "pastWeeksSummary(" in stats
+    assert "renderPlanHead();" in _fn(js, "renderPlan") and "renderPlanHead();" in _fn(js, "renderPlanSelectors")
+    css = STYLE.read_text(encoding="utf-8")
+    assert 'body:not([data-tab="stats"]) .metrics' in css
+    assert 'body:not([data-tab="stats"]) #countdown-block' in css
+
+
+def test_import_primary_action_follows_entry_point():
+    """«Новый план → Из файла» — основная кнопка «Создать новый план»; из меню
+    «⋯» — «Сохранить в текущий план». Признак сбрасывается после импорта."""
+    js = APP_JS.read_text(encoding="utf-8")
+    bar = _fn(js, "renderImportBar")
+    assert "planImportAsNew || !activePlanId()" in bar
+    assert "planImportAsNew = false;" in _fn(js, "finishImport")
+    pick = _fn(js, "pickPlanFile")
+    assert "planImportAsNew = asNew;" in pick and "'plan-import-file').click()" in pick
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'id="plan-import-save"' in html and 'id="plan-import-new"' in html
+
+
+def test_past_weeks_summary_counts_percent_on_exact_weeks():
+    js = APP_JS.read_text(encoding="utf-8")
+    weeks = [{"complete": True, "planned_km": 30, "actual_km": 27},
+             {"complete": False, "planned_km": 20, "actual_km": 25},
+             {"complete": True, "planned_km": 10, "actual_km": 9}]
+    import json
+    got = _run_js("const km1 = v => Number(v).toFixed(1).replace(/\\.0$/, '');\n"
+                  + _fn(js, "pastWeeksSummary") + "\n}\n"
+                  + f"console.log(JSON.stringify([pastWeeksSummary({json.dumps(weeks)}), pastWeeksSummary({json.dumps(weeks[1:2])})]));")
+    assert got[0] == {"actual": 61, "planned": "≥60", "pct": 90}
+    assert got[1]["pct"] is None
+
+
+def test_old_taper_label_is_still_accepted():
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "['taper','Подводка']" in js
+    norm = _fn(js, "normalizePlanType")
+    assert "PLAN_TYPE_ALIASES[s]" in norm
+    assert "'тейпер': 'taper'" in js
 
 
 def test_long_run_threshold_matches_backend():

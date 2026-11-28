@@ -339,10 +339,9 @@ function renderPlanSelectors() {
     ).join('');
     sel.style.display = list.length ? '' : 'none';
   }
-  const historyBtn = document.getElementById('plan-history-btn');
-  if (historyBtn) historyBtn.style.display = activePlanId() ? '' : 'none';
   renderRunPlanSelect();
   fillRaceForm();
+  renderPlanHead();
 }
 
 // Список «План» в форме пробежки (#71). auto и none — значения только формы:
@@ -428,11 +427,9 @@ function openPlanForm(mode) {
   if (!card) return;
   card.style.display = '';
   document.getElementById('race-form-title').textContent =
-    mode === 'create' ? 'Новый план' : 'Гонка этого плана';
+    mode === 'create' ? 'Новый план' : 'Цель и даты плана';
   document.getElementById('race-save-btn').textContent =
     mode === 'create' ? 'Создать план' : 'Сохранить';
-  document.getElementById('race-archive-btn').style.display =
-    mode === 'create' ? 'none' : '';
   if (mode === 'create') {
     fillRaceFields('p', null);
     document.getElementById('p-race-name').focus();
@@ -494,6 +491,165 @@ async function archiveCurrentPlan() {
     await loadPlan();
     renderAll();
   } catch (e) { alert('Не удалось архивировать: ' + e.message); }
+}
+
+// ── Шапка карточки плана (#94) ──
+// Название активного плана — переключатель (при одном плане просто
+// заголовок), строка «Старт … · цель … · составлен …», показатели плана.
+const PLAN_AUTHOR_TEXT = { coach: 'составлен тренером', ai: 'составлен с ИИ-тренером' };
+
+function renderPlanHead() {
+  const list = livePlans();
+  const plan = ACTIVE_PLAN;
+  const sel = document.getElementById('plan-select');
+  const title = document.getElementById('plan-title');
+  sel.style.display = list.length > 1 ? '' : 'none';
+  title.style.display = list.length === 1 ? '' : 'none';
+  title.textContent = list.length === 1 ? planLabel(list[0]) : '';
+  const bits = [];
+  const race = plan ? localDate(plan.race_date) : null;
+  if (race) bits.push(`Старт ${race.getDate()} ${MONTHS_GEN[race.getMonth()]} ${race.getFullYear()}`);
+  if (plan?.target_time) bits.push(`цель ${plan.target_time}`);
+  if (plan && PLAN_AUTHOR_TEXT[plan.created_by_role]) bits.push(PLAN_AUTHOR_TEXT[plan.created_by_role]);
+  document.getElementById('plan-subtitle').textContent = bits.join(' · ');
+  document.getElementById('plan-menu-wrap').style.display = plan ? '' : 'none';
+  if (!plan) togglePlanMenu(false);
+  document.getElementById('plan-stats').innerHTML = planStatsHtml();
+}
+
+// Показатели плана. Показатель без данных не показывается: неделя и объём —
+// только у датированного плана, «Выполнение» — по неделям с точным планом.
+function planStatsHtml() {
+  const chips = [];
+  const chip = (label, value) =>
+    chips.push(`<span class="plan-stat">${label} <b>${value}</b></span>`);
+  const race = ACTIVE_PLAN ? localDate(ACTIVE_PLAN.race_date) : null;
+  if (race) {
+    const today = localDate(localIso(new Date()));
+    const days = Math.round((race - today) / 86400000);
+    if (days > 0) chip('До старта', `${days} ${ruPlural(days, 'день', 'дня', 'дней')}`);
+    else if (days === 0) chips.push('<span class="plan-stat"><b>Старт сегодня</b></span>');
+  }
+  const weeks = compliantWeeks();
+  if (weeks && PLAN?.length) {
+    const cw = Math.max(0, Math.min(PLAN.length - 1, getCurrentWeek()));
+    chip('Неделя', `${cw + 1} из ${PLAN.length}`);
+    const now = weeks[cw];
+    if (now) {
+      const planned = plannedKmLabel(now);
+      chip('Эта неделя', `${km1(now.actual_km)}${planned ? ` из ${planned}` : ''} км`);
+    }
+    const s = pastWeeksSummary(weeks.slice(0, cw));
+    if (s.pct !== null) chip('Выполнение', `${s.pct}%`);
+  }
+  return chips.join('');
+}
+
+// ── Меню «⋯» (#94): редкие действия с планом ──
+function togglePlanMenu(open) {
+  const menu = document.getElementById('plan-menu');
+  const btn = document.getElementById('plan-menu-btn');
+  const show = open !== undefined ? open : menu.hidden;
+  menu.hidden = !show;
+  btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+  if (show) {
+    const first = [...menu.querySelectorAll('[role="menuitem"]')].find(el => el.offsetParent !== null);
+    if (first) first.focus();
+  }
+}
+
+// Escape закрывает меню и возвращает фокус на «⋯»
+function planMenuKey(event) {
+  if (event.key !== 'Escape' || document.getElementById('plan-menu').hidden) return;
+  event.preventDefault();
+  togglePlanMenu(false);
+  document.getElementById('plan-menu-btn').focus();
+}
+
+// Нажатие вне меню закрывает его
+document.addEventListener('click', event => {
+  const menu = document.getElementById('plan-menu');
+  if (menu && !menu.hidden && !event.target.closest('#plan-menu-wrap')) togglePlanMenu(false);
+});
+
+function planMenuGo(action) {
+  togglePlanMenu(false);
+  if (action === 'dates') openPlanDates();
+  else if (action === 'edit') enterPlanEditMode();
+  else if (action === 'history') showOwnPlanHistory();
+  else if (action === 'import') pickPlanFile(false);
+  else if (action === 'export') openExportDialog();
+  else if (action === 'archive') archiveCurrentPlan();
+}
+
+// «Цель и даты плана»; из подсказки о плане без дат — сразу к старту плана
+function openPlanDates(focusStart = false) {
+  openPlanForm('edit');
+  const card = document.getElementById('race-form-card');
+  card.scrollIntoView({ block: 'nearest' });
+  document.getElementById(focusStart ? 'p-plan-start' : 'p-race-name').focus();
+}
+
+// Выбор файла открываем прямо из обработчика нажатия: вне жеста
+// пользователя браузер окно выбора не покажет.
+function pickPlanFile(asNew) {
+  planImportAsNew = asNew;
+  document.getElementById('plan-import-file').click();
+}
+
+// ── «Новый план» (#94): три пути с пояснениями ──
+// Те же пути — в пустом состоянии вкладки, когда планов нет.
+function newPlanPathsHtml() {
+  return `
+    <button class="path-btn" onclick="newPlanPath('ai')">
+      <span class="path-name">С ИИ-тренером <span class="path-rec">рекомендуем</span></span>
+      <span class="path-hint">Тренер расспросит о цели, днях и ограничениях, предложит каркас и распишет недели. План создаётся только по вашему действию.</span>
+    </button>
+    <button class="path-btn desktop-only" onclick="newPlanPath('file')">
+      <span class="path-name">Из файла</span>
+      <span class="path-hint">CSV или JSON, например таблица из Excel. Перед сохранением — предпросмотр.</span>
+    </button>
+    <button class="path-btn" onclick="newPlanPath('manual')">
+      <span class="path-name">Вручную</span>
+      <span class="path-hint">Название, дата старта и цель. Недели — в конструкторе на компьютере.</span>
+    </button>`;
+}
+
+function openNewPlanDialog() {
+  togglePlanMenu(false);
+  document.getElementById('new-plan-paths').innerHTML = newPlanPathsHtml();
+  document.getElementById('new-plan-sheet').classList.add('active');
+  document.querySelector('#new-plan-paths .path-btn').focus();
+}
+
+function closeNewPlanDialog(event) {
+  if (event && event.target !== document.getElementById('new-plan-sheet')) return;
+  document.getElementById('new-plan-sheet').classList.remove('active');
+}
+
+function newPlanPath(path) {
+  closeNewPlanDialog();
+  if (path === 'ai') aiPlanBuilder();
+  else if (path === 'file') pickPlanFile(true);
+  else if (path === 'manual') createNewPlan();
+}
+
+// ── «Скачать план…» (#94): формат выбирается в окне ──
+function openExportDialog() {
+  document.getElementById('export-sheet').classList.add('active');
+  document.querySelector('#export-sheet .path-btn').focus();
+}
+
+function closeExportDialog(event) {
+  if (event && event.target !== document.getElementById('export-sheet')) return;
+  document.getElementById('export-sheet').classList.remove('active');
+}
+
+function exportChoice(kind) {
+  closeExportDialog();
+  if (kind === 'csv') exportPlanCSV();
+  else if (kind === 'json') exportPlanJSON();
+  else if (kind === 'template') downloadPlanTemplate();
 }
 
 // ── Область данных: текущий план или все пробежки (#25) ──
@@ -997,7 +1153,9 @@ function clearLog() {
   alert('Для удаления всех данных удалите файл runs.json в GCS bucket.');
 }
 
-const PLAN_TYPES = [['dev','Развитие'],['peak','Пик'],['taper','Тейпер'],['load','Разгрузка'],['race','Старт']];
+const PLAN_TYPES = [['dev','Развитие'],['peak','Пик'],['taper','Подводка'],['load','Разгрузка'],['race','Старт']];
+// Прежние подписи типа недели — файлы, выгруженные до #94
+const PLAN_TYPE_ALIASES = { 'тейпер': 'taper' };
 // Порядок дней недели плана (7 дней, Пн→Вс). #23
 const PLAN_DAYS = [['mon','Пн'],['tue','Вт'],['wed','Ср'],['thu','Чт'],['fri','Пт'],['sat','Сб'],['sun','Вс']];
 const PLAN_COLSPAN = 3 + PLAN_DAYS.length;   // Неделя + Фаза + Км + дни = 10 (#94)
@@ -1037,8 +1195,9 @@ function renderComplianceNote() {
   const undated = COMPLIANCE && !COMPLIANCE.dated && PLAN?.length;
   el.style.display = undated ? 'block' : 'none';
   if (undated) {
-    el.textContent = '⚠ У плана нет дат: заполните «Начало» у первой недели '
-      + 'или «Старт плана» в карточке гонки — тогда появится сравнение с фактом.';
+    el.innerHTML = '⚠ У плана нет дат: заполните «Начало» у первой недели '
+      + 'или «Старт плана» в «Цели и датах плана» — тогда появится сравнение с фактом. '
+      + '<button class="btn-sm" onclick="openPlanDates(true)">Указать даты</button>';
   }
 }
 
@@ -1163,6 +1322,7 @@ function renderWeatherNote() {
 // План рисуется в трёх местах: таблица, неделя списком дней и экран
 // «Сегодня» на телефоне (#48). Обновляются всегда вместе.
 function renderPlan() {
+  renderPlanHead();       // показатели плана зависят от план/факта (#94)
   renderPlanTable();
   renderPlanWeek();
   renderToday();
@@ -1191,10 +1351,24 @@ function renderPlanTable() {
   }
 
   // ── Пустое состояние (не в режиме редактирования) ──
+  // Планов нет — те же три пути, что в «Новый план» (#94); план есть, но
+  // пуст — заполнить его: конструктор и загрузка работают на широком экране.
+  if (!activePlanId()) {
+    document.getElementById('plan-head').innerHTML = '';
+    body.innerHTML = `<tr><td colspan="${PLAN_COLSPAN}" class="plan-empty">
+      <div class="empty" style="padding:0 0 12px">Планов пока нет. Выберите, как составить первый:</div>
+      <div class="path-list">${newPlanPathsHtml()}</div>
+    </td></tr>`;
+    return;
+  }
   if (!PLAN?.length) {
-    body.innerHTML = `<tr><td colspan="${PLAN_COLSPAN}" style="text-align:center;padding:2rem">
-      <div class="empty" style="padding:0 0 12px">План пуст</div>
-      <button class="btn-primary" onclick="enterPlanEditMode()">Создать план</button>
+    document.getElementById('plan-head').innerHTML = '';
+    body.innerHTML = `<tr><td colspan="${PLAN_COLSPAN}" class="plan-empty" style="text-align:center">
+      <div class="empty" style="padding:0 0 12px">План пуст. Недели заполняются на компьютере — в конструкторе или из файла.</div>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+        <button class="btn-primary desktop-only" onclick="enterPlanEditMode()">Заполнить в конструкторе</button>
+        <button class="btn-sm desktop-only" onclick="pickPlanFile(false)">Загрузить из файла</button>
+      </div>
     </td></tr>`;
     return;
   }
@@ -1689,14 +1863,9 @@ function renderToday() {
   el.innerHTML = heroHtml + stripHtml + loadHtml + recentHtml;
 }
 
-function togglePlanEdit() {
-  planEditMode ? cancelPlanEdit() : enterPlanEditMode();
-}
-
 function enterPlanEditMode() {
   planEditMode = true;
   if (!Array.isArray(PLAN)) PLAN = [];
-  document.getElementById('plan-edit-btn').textContent = '✕ Отмена';
   document.getElementById('plan-save-bar').style.display = 'flex';
   renderPlan();
 }
@@ -1705,7 +1874,6 @@ function cancelPlanEdit() {
   // Если идёт предпросмотр импорта — «Отмена» откатывает загрузку целиком
   if (_planBackup !== null) { cancelPlanImport(); return; }
   planEditMode = false;
-  document.getElementById('plan-edit-btn').textContent = '✏ Редактировать';
   document.getElementById('plan-save-bar').style.display = 'none';
   renderPlan();
 }
@@ -1759,6 +1927,7 @@ function normalizePlanType(value) {
   if (byCode) return { type: byCode[0], warn: null };
   const byLabel = PLAN_TYPES.find(([, label]) => label.toLowerCase() === s);
   if (byLabel) return { type: byLabel[0], warn: null };
+  if (PLAN_TYPE_ALIASES[s]) return { type: PLAN_TYPE_ALIASES[s], warn: null };
   return { type: 'dev', warn: `неизвестный тип «${value}» → Развитие` };
 }
 
@@ -1844,6 +2013,10 @@ function readPlanFile(file, onParsed) {
   reader.readAsText(file, 'UTF-8');
 }
 
+// Файл выбран через «Новый план → Из файла» (#94): в предпросмотре основное
+// действие — создать новый план, а не записать в текущий.
+let planImportAsNew = false;
+
 function importPlanFile(file) {
   if (!file) return;
   const input = document.getElementById('plan-import-file');
@@ -1868,7 +2041,6 @@ function applyImportedPlan(weeks, fileName, warnings, race, draft = null) {
   _draftPreview = draft;
   PLAN = weeks;
   planEditMode = true;
-  document.getElementById('plan-edit-btn').textContent = '✕ Отмена';
   document.getElementById('plan-save-bar').style.display = 'none';  // свой бар
   renderPlan();
   renderImportBar({ fileName, count: weeks.length, draft: !!draft,
@@ -1900,6 +2072,15 @@ function renderImportBar({ fileName, count, warnings, errors, draft = false }) {
     warnEl.innerHTML = (warnings || []).map(w => '⚠ ' + escapeHtml(w)).join('<br>');
     actions.style.display = draft ? 'none' : 'flex';
     draftActions.style.display = draft ? 'flex' : 'none';
+    // Основное действие — по тому, откуда выбран файл (#94). Без активного
+    // плана записывать некуда — остаётся только новый план.
+    const save = document.getElementById('plan-import-save');
+    const asNew = document.getElementById('plan-import-new');
+    const newFirst = planImportAsNew || !activePlanId();
+    save.className = newFirst ? 'btn-sm' : 'btn-primary';
+    asNew.className = newFirst ? 'btn-primary' : 'btn-sm';
+    save.style.display = activePlanId() ? '' : 'none';
+    if (newFirst) actions.prepend(asNew); else actions.prepend(save);
     // «Активировать позже» имеет смысл, только если активный план есть
     document.getElementById('plan-draft-later').style.display = activePlanId() ? '' : 'none';
     closeBtn.style.display = 'none';
@@ -1918,8 +2099,8 @@ function importFlash(text) {
 
 function finishImport() {
   _planBackup = null; _importedRace = null; _draftPreview = null;
+  planImportAsNew = false;
   planEditMode = false;
-  document.getElementById('plan-edit-btn').textContent = '✏ Редактировать';
   document.getElementById('plan-save-bar').style.display = 'none';
   hideImportBar();
 }
@@ -5667,7 +5848,7 @@ function coachOpenRaceForm(mode) {
   COACH.raceForm = mode;
   fillRaceFields('cp', plan);
   document.getElementById('coach-race-title').textContent =
-    mode === 'create' ? 'Новый план для спортсмена' : 'Гонка этого плана';
+    mode === 'create' ? 'Новый план для спортсмена' : 'Цель и даты плана';
   document.getElementById('coach-race-save').textContent = mode === 'create' ? 'Создать план' : 'Сохранить';
   document.getElementById('coach-race-hint').style.display = mode === 'create' ? '' : 'none';
   document.getElementById('coach-race-form').style.display = '';
@@ -6117,7 +6298,7 @@ function renderCoachHeader() {
   show('coach-race-btn', canEdit && hasPlan);
   show('coach-edit-btn', editable);
   show('coach-history-btn', hasPlan);
-  document.getElementById('coach-edit-btn').textContent = COACH.editing ? '✕ Отмена' : '✏ Редактировать';
+  document.getElementById('coach-edit-btn').textContent = COACH.editing ? '✕ Отмена' : 'Изменить недели';
   // Бэкенд до #60 поля can_edit не знает — тогда и отказа не показываем.
   show('coach-edit-note', COACH.athlete.can_edit === false);
   show('coach-save-bar', COACH.editing);

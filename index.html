@@ -13,7 +13,7 @@
 <meta property="og:title" content="Running Tracker — план, журнал и ИИ-тренер для бегуна">
 <meta property="og:description" content="План к забегу, журнал пробежек из Garmin, нагрузка по темпу и пульсу и ИИ-тренер, который видит ваши данные.">
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=40">
+<link rel="stylesheet" href="style.css?v=41">
 <link rel="stylesheet" href="landing.css?v=1">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -290,32 +290,43 @@
   <!-- ПЛАН -->
   <div id="tab-plan" class="tab active">
     <div class="card">
-      <div class="week-header" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <select id="plan-select" onchange="switchPlan(this.value)" style="max-width:220px"></select>
-          <button class="btn-sm" onclick="createNewPlan()">+ Новый план</button>
-          <button class="btn-sm" onclick="aiPlanBuilder()" title="Составить новый план в диалоге с ИИ-тренером">🤖 Составить с ИИ</button>
-          <button class="btn-sm" onclick="toggleRaceForm()">✏ Гонка</button>
-          <button class="btn-sm" id="plan-history-btn" onclick="showOwnPlanHistory()" style="display:none">История</button>
+      <!-- Шапка плана (#94): название — переключатель планов, строка о плане,
+           на виду только «Новый план» и «⋯»; редкие действия — в меню -->
+      <div class="plan-top">
+        <div class="plan-title-wrap">
+          <label for="plan-select" class="sr-only">Активный план</label>
+          <select id="plan-select" class="plan-title-select" onchange="switchPlan(this.value)"></select>
+          <h2 id="plan-title" class="plan-title" style="display:none"></h2>
+          <div id="plan-subtitle" class="plan-subtitle"></div>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <label class="btn-sm desktop-only" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px" title="Загрузить план из CSV или JSON">
-            ⤒ Загрузить
-            <input type="file" id="plan-import-file" accept=".csv,.json"
-                   onchange="importPlanFile(this.files[0])" style="display:none">
-          </label>
-          <button class="btn-sm desktop-only" onclick="exportPlanCSV()" title="Скачать текущий план в CSV">⤓ CSV</button>
-          <button class="btn-sm desktop-only" onclick="exportPlanJSON()" title="Скачать текущий план в JSON">⤓ JSON</button>
-          <button class="btn-sm desktop-only" onclick="downloadPlanTemplate()" title="Скачать пример формата">Шаблон</button>
-          <button class="btn-sm desktop-only" id="plan-edit-btn" onclick="togglePlanEdit()">✏ Редактировать</button>
+        <div class="plan-actions">
+          <button class="btn-sm plan-new-btn" onclick="openNewPlanDialog()">+ Новый план</button>
+          <div class="plan-menu-wrap" id="plan-menu-wrap" onkeydown="planMenuKey(event)">
+            <button class="btn-sm plan-menu-btn" id="plan-menu-btn" onclick="togglePlanMenu()"
+                    aria-haspopup="menu" aria-expanded="false" aria-controls="plan-menu" aria-label="Действия с планом">⋯</button>
+            <div id="plan-menu" class="plan-menu" role="menu" aria-label="Действия с планом" hidden>
+              <button role="menuitem" onclick="planMenuGo('dates')">Цель и даты плана</button>
+              <button role="menuitem" class="desktop-only" onclick="planMenuGo('edit')">Изменить недели и фазы</button>
+              <button role="menuitem" onclick="planMenuGo('history')">История изменений</button>
+              <div class="plan-menu-sep desktop-only" role="separator"></div>
+              <button role="menuitem" class="desktop-only" onclick="planMenuGo('import')">Загрузить из файла…</button>
+              <button role="menuitem" class="desktop-only" onclick="planMenuGo('export')">Скачать план…</button>
+              <div class="plan-menu-sep" role="separator"></div>
+              <button role="menuitem" class="plan-menu-danger" onclick="planMenuGo('archive')">Архивировать план</button>
+            </div>
+          </div>
         </div>
+        <!-- Выбор файла — из меню «⋯» и из «Новый план → Из файла» -->
+        <input type="file" id="plan-import-file" accept=".csv,.json"
+               onchange="importPlanFile(this.files[0])" style="display:none">
       </div>
+      <div id="plan-stats" class="plan-stats"></div>
       <div id="plan-import-bar" class="plan-import-bar" style="display:none">
         <div id="plan-import-summary"></div>
         <div id="plan-import-warnings" class="hint" style="display:none;margin:6px 0 0"></div>
         <div id="plan-import-actions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-          <button class="btn-primary" onclick="saveImportedPlan()">Сохранить в текущий план</button>
-          <button class="btn-sm" onclick="saveImportedAsNewPlan()">Создать новый план</button>
+          <button class="btn-primary" id="plan-import-save" onclick="saveImportedPlan()">Сохранить в текущий план</button>
+          <button class="btn-sm" id="plan-import-new" onclick="saveImportedAsNewPlan()">Создать новый план</button>
           <button class="btn-sm" onclick="cancelPlanImport()" style="color:var(--c-danger)">Отменить импорт</button>
         </div>
         <!-- Черновик ИИ-тренера в конструкторе (#69): план создаётся только отсюда -->
@@ -329,7 +340,7 @@
         </div>
       </div>
       <div class="card" id="race-form-card" style="display:none;background:var(--bg-metric);margin-bottom:12px">
-        <div class="card-title" id="race-form-title">Гонка этого плана</div>
+        <div class="card-title" id="race-form-title">Цель и даты плана</div>
         <div class="form-grid">
           <div class="form-group full">
             <label>Название гонки</label>
@@ -351,7 +362,6 @@
         <div style="margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button class="btn-primary" id="race-save-btn" onclick="saveRaceMeta()">Сохранить</button>
           <button class="btn-sm" onclick="toggleRaceForm(false)">Закрыть</button>
-          <button class="btn-sm" id="race-archive-btn" onclick="archiveCurrentPlan()" style="color:var(--c-danger)">Архивировать план</button>
           <span id="race-meta-msg" class="save-msg"></span>
         </div>
       </div>
@@ -1056,19 +1066,19 @@
         <!-- Правка плана тренером (#60) -->
         <div class="coach-plan-tools">
           <button class="btn-sm desktop-only" id="coach-new-plan-btn" onclick="coachNewPlan()" style="display:none">+ Новый план</button>
-          <button class="btn-sm desktop-only" id="coach-race-btn" onclick="coachToggleRaceForm()" style="display:none">✏ Гонка</button>
+          <button class="btn-sm desktop-only" id="coach-race-btn" onclick="coachToggleRaceForm()" style="display:none">Цель и даты</button>
           <label class="btn-sm desktop-only" id="coach-import-btn" style="display:none;cursor:pointer" title="Загрузить план из CSV или JSON">
             ⤒ Загрузить
             <input type="file" id="coach-import-file" accept=".csv,.json"
                    onchange="coachImportFile(this.files[0])" style="display:none">
           </label>
-          <button class="btn-sm desktop-only" id="coach-edit-btn" onclick="coachToggleEdit()" style="display:none">✏ Редактировать</button>
+          <button class="btn-sm desktop-only" id="coach-edit-btn" onclick="coachToggleEdit()" style="display:none">Изменить недели</button>
           <button class="btn-sm" id="coach-history-btn" onclick="coachShowHistory()" style="display:none">История</button>
           <span id="coach-plan-msg" class="save-msg"></span>
         </div>
         <div id="coach-edit-note" class="hint" style="display:none;margin:0 0 8px">Спортсмен не разрешил вам менять его планы — доступен только просмотр.</div>
         <div class="card" id="coach-race-form" style="display:none;background:var(--bg-metric);margin-bottom:12px">
-          <div class="card-title" id="coach-race-title">Гонка этого плана</div>
+          <div class="card-title" id="coach-race-title">Цель и даты плана</div>
           <p class="hint" id="coach-race-hint" style="display:none">План появится у спортсмена в списке планов. Активным он станет, только если других планов нет: какой план вести сейчас, решает спортсмен.</p>
           <div class="form-grid">
             <div class="form-group full">
@@ -1242,7 +1252,7 @@
       <h2>Как начать</h2>
       <ol>
         <li><b>Заполните профиль.</b> «👤 Профиль» → блоки «Пульс и зоны» (максимальный пульс или дата рождения, пульс покоя) и «Порог и МПК» (пороговый темп). Без них зоны и нагрузка считаются грубее или не показываются. Чего не хватает, подсказывает строка «Стоит заполнить» в шапке профиля.</li>
-        <li><b>Заведите план.</b> На вкладке «План»: «+ Новый план» — вручную, «⤒ Загрузить» — из файла CSV или JSON, «🤖 Составить с ИИ» — в диалоге с ИИ-тренером. План не обязателен: пробежки без плана тоже сохраняются и учитываются в нагрузке.</li>
+        <li><b>Заведите план.</b> На вкладке «План» — «+ Новый план», и выберите путь: «С ИИ-тренером» — в диалоге с ИИ-тренером, «Из файла» — CSV или JSON (на широком экране), «Вручную» — название, дата и цель. План не обязателен: пробежки без плана тоже сохраняются и учитываются в нагрузке.</li>
         <li><b>Добавьте пробежку.</b> «+ Пробежка» (на телефоне — «+» в нижней панели): файл .fit с кругами и пульсом, файл .csv из Garmin (только сводка) или ввод вручную.</li>
         <li><b>Укажите город</b> в блоке профиля «Погода и место» — появятся прогноз и советы к дням плана.</li>
       </ol>
@@ -1252,15 +1262,19 @@
     <section class="card help-section" id="help-plans">
       <h2>Планы</h2>
       <ul>
-        <li><b>Несколько планов.</b> Переключатель вверху вкладки «План». Активный план один: по нему строятся «Сегодня», номера недель в журнале и правки ИИ-тренера. У каждого плана своя гонка — название, дата, целевое время, старт плана («✏ Гонка»); там же «Архивировать план».</li>
-        <li><b>Календарь.</b> Недели строками Пн–Вс, тип недели — бейджем, текущая неделя выделена.</li>
-        <li><b>План и факт.</b> Колонка «км» — плановый и фактический объём недели, в днях — отметки: выполнено, пропущено, вне плана. Если объём нельзя вывести из текста («интервалы 6×800», «14–16 км»), показывается «не меньше N», а процента выполнения у недели нет.</li>
-        <li><b>Правка.</b> На широком экране — «✏ Редактировать»: недели правятся прямо в таблице, можно добавить недели. На телефоне — нажмите на день и поправьте его в листе.</li>
-        <li><b>История.</b> Каждое сохранение — новая версия плана. «История» показывает, кто (вы, тренер, ИИ-тренер), когда и с какой причиной менял недели.</li>
-        <li><b>Файлы.</b> «⤒ Загрузить» — CSV или JSON с предпросмотром и предупреждениями: сохранить в текущий план, создать новый или отменить. «⤓ CSV», «⤓ JSON» — выгрузка, «Шаблон» — пустой файл для заполнения.</li>
+        <li><b>Несколько планов.</b> Название плана вверху вкладки — это переключатель. Активный план один: по нему строятся «Сегодня», номера недель в журнале и правки ИИ-тренера. Под названием — дата старта, цель и кто составил план.</li>
+        <li><b>Показатели плана.</b> Под названием: до старта, неделя плана, объём этой недели и выполнение — факт прошедших недель к плану, только по неделям с точным объёмом. Общие показатели (пробежки, километры, лучший темп) на широком экране — во вкладке «Аналитика».</li>
+        <li><b>Меню «⋯».</b> «Цель и даты плана» — название гонки, дата, целевое время, старт плана; «Изменить недели и фазы» — конструктор; «История изменений»; «Загрузить из файла…» и «Скачать план…»; «Архивировать план» — с подтверждением. Конструктор, загрузка и выгрузка — на широком экране.</li>
+        <li><b>Календарь.</b> Недели строками Пн–Вс: номер и даты, фаза недели бейджем («Развитие», «Пик», «Подводка», «Разгрузка», «Старт») и фокус недели. Текущая неделя выделена и помечена «сейчас», прошедшие свёрнуты в строку со сводкой — нажмите, чтобы раскрыть.</li>
+        <li><b>Тип тренировки.</b> У дня — плашка: лёгкий, средний, интервалы, длительная (по слову или от 16 км), старт. Тип определяется по тексту дня; если его не понять, плашки нет. Легенда — над таблицей.</li>
+        <li><b>План и факт.</b> Колонка «Км» — факт и план недели. В днях — отметки: «✓ км» выполнено, «− пропущено», «+км вне плана». Сегодняшний день пропущенным не считается. Если объём нельзя вывести из текста («интервалы 6×800», «14–16 км»), показывается «не меньше N» (≥), а процента выполнения у недели нет.</li>
+        <li><b>Погода.</b> Кратко — в ячейке дня, подробно — в окне дня.</li>
+        <li><b>Правка.</b> Нажмите на день — откроется окно с текстом тренировки и погодой; сохранение правит только этот день. Добавить или убрать недели, поменять фазы — «⋯» → «Изменить недели и фазы» на широком экране.</li>
+        <li><b>История.</b> Каждое сохранение — новая версия плана. «⋯» → «История изменений» показывает, кто (вы, тренер, ИИ-тренер), когда и с какой причиной менял недели.</li>
+        <li><b>Файлы.</b> «⋯» → «Загрузить из файла…» — CSV или JSON с предпросмотром и предупреждениями: сохранить в текущий план, создать новый или отменить. «Скачать план…» — таблица CSV для Excel, полная копия JSON с целью и датами или пустой шаблон.</li>
       </ul>
       <h3 id="help-ai-plan">Составление плана с ИИ</h3>
-      <p>«🤖 Составить с ИИ» открывает разбор «Новый план». План — к старту (цель: время или просто финишировать) или общий, без старта, на 1–16 недель: поддержка формы, аэробная база.</p>
+      <p>«+ Новый план» → «С ИИ-тренером» открывает разбор «Новый план». План — к старту (цель: время или просто финишировать) или общий, без старта, на 1–16 недель: поддержка формы, аэробная база.</p>
       <ol>
         <li><b>Бриф.</b> Тренер спрашивает недостающее и присылает карточку брифа. Число недель и их даты считает сервер.</li>
         <li><b>Каркас.</b> «Всё верно — предложить каркас»: тип, объём и ключевые тренировки каждой недели, ориентиры темпа, предупреждения о резком росте объёма и о слишком коротком сроке.</li>
@@ -1271,7 +1285,7 @@
       <h3 id="help-no-plan">Пробежки вне плана</h3>
       <p>При записи пробежки в списке «План» по умолчанию стоит «Авто (по дате)»: пробежка попадает в план, в недели которого входит её дата. Дата между планами, до первого или после последнего — пробежка остаётся без плана. План или «Без плана» можно выбрать и явно. В журнале и аналитике переключатель «Текущий план / Без плана / Все». Пробежки без плана учитываются в нагрузке и видны ИИ-тренеру.</p>
       <h3 id="help-plan-stale">«План успели изменить»</h3>
-      <p>Правка плана сохраняется поверх версии, которую вы видели. Если за это время план изменили — вы на другом устройстве, тренер или «Применить» в карточке ИИ-тренера, — сохранение отклоняется, чтобы не затереть ту правку. Приложение уже загрузило свежую версию: посмотрите, что изменилось («История»), и внесите свою правку заново.</p>
+      <p>Правка плана сохраняется поверх версии, которую вы видели. Если за это время план изменили — вы на другом устройстве, тренер или «Применить» в карточке ИИ-тренера, — сохранение отклоняется, чтобы не затереть ту правку. Приложение уже загрузило свежую версию: посмотрите, что изменилось («⋯» → «История изменений»), и внесите свою правку заново.</p>
     </section>
 
     <section class="card help-section" id="help-runs">
@@ -1463,6 +1477,41 @@
     </div>
   </div>
 
+  <!-- «Новый план» (#94): три пути с пояснениями, пути рисует newPlanPathsHtml -->
+  <div id="new-plan-sheet" class="run-detail-overlay" onclick="closeNewPlanDialog(event)">
+    <div class="run-detail-card" role="dialog" aria-modal="true" aria-labelledby="new-plan-title">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <div class="card-title" id="new-plan-title" style="margin:0">Новый план</div>
+        <button class="btn-sm" onclick="closeNewPlanDialog()" aria-label="Закрыть" style="color:var(--text-muted);font-size:16px">✕</button>
+      </div>
+      <div id="new-plan-paths" class="path-list"></div>
+    </div>
+  </div>
+
+  <!-- «Скачать план…» (#94): формат выбирается здесь, а не тремя кнопками над планом -->
+  <div id="export-sheet" class="run-detail-overlay" onclick="closeExportDialog(event)">
+    <div class="run-detail-card" role="dialog" aria-modal="true" aria-labelledby="export-title">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <div class="card-title" id="export-title" style="margin:0">Скачать план</div>
+        <button class="btn-sm" onclick="closeExportDialog()" aria-label="Закрыть" style="color:var(--text-muted);font-size:16px">✕</button>
+      </div>
+      <div class="path-list">
+        <button class="path-btn" onclick="exportChoice('csv')">
+          <span class="path-name">Таблица CSV</span>
+          <span class="path-hint">Открывается в Excel. Только недели, без цели и дат плана.</span>
+        </button>
+        <button class="path-btn" onclick="exportChoice('json')">
+          <span class="path-name">Полная копия JSON</span>
+          <span class="path-hint">С целью и датами плана. Загружается обратно без потерь.</span>
+        </button>
+        <button class="path-btn" onclick="exportChoice('template')">
+          <span class="path-name">Пустой шаблон</span>
+          <span class="path-hint">Таблица CSV с двумя примерами недель — заполнить и загрузить.</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Правка одного дня плана (#48) -->
   <div id="day-sheet" class="run-detail-overlay" onclick="closeDaySheet(event)">
     <div class="run-detail-card">
@@ -1542,6 +1591,6 @@
   </button>
 </nav>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<script src="app.js?v=61"></script>
+<script src="app.js?v=62"></script>
 </body>
 </html>

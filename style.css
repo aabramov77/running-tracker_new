@@ -1118,3 +1118,65 @@ table.plan tr.pt-past:hover td { background: none; }
 .lg-item { display: inline-flex; align-items: center; gap: 5px; }
 .lg-swatch { width: 10px; height: 10px; border-radius: 3px; box-shadow: inset 0 0 0 1px currentColor; }
 .lg-wx a { color: inherit; }
+
+/* Шапка карточки плана: название-переключатель, строка о плане, «Новый план» и «⋯» */
+.plan-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.plan-title-wrap { min-width: 0; flex: 1 1 260px; }
+.plan-title { margin: 0; font-size: 19px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.plan-title-select {
+  max-width: 100%; margin: -4px 0 0 -6px; padding: 2px 28px 2px 6px;
+  border: 1px solid transparent; border-radius: 8px; background-color: transparent;
+  color: var(--text); font: inherit; font-size: 19px; font-weight: 600; cursor: pointer;
+  appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 14px) 55%, calc(100% - 9px) 55%;
+  background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+}
+.plan-title-select:hover { border-color: var(--border); }
+.plan-title-select:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
+.plan-title-select option { font-size: 14px; font-weight: 400; color: var(--text); background: var(--bg-card); }
+.plan-subtitle { margin-top: 2px; font-size: 13px; color: var(--text-muted); }
+.plan-subtitle:empty { display: none; }
+.plan-actions { display: flex; gap: 8px; align-items: center; }
+.plan-new-btn, .plan-menu-btn { min-height: 36px; }
+.plan-menu-btn { min-width: 40px; font-size: 18px; line-height: 1; }
+.plan-menu-wrap { position: relative; }
+.plan-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 50; width: 260px;
+  padding: 6px; border: 0.5px solid var(--border); border-radius: 12px;
+  background: var(--bg-card); box-shadow: 0 10px 30px rgba(0,0,0,.15);
+}
+.plan-menu[hidden] { display: none; }
+.plan-menu [role="menuitem"] {
+  display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.plan-menu [role="menuitem"]:hover, .plan-menu [role="menuitem"]:focus-visible { background: var(--bg-metric); outline: none; }
+.plan-menu .plan-menu-danger { color: var(--c-danger); }
+.plan-menu-sep { height: 1px; margin: 6px 4px; background: var(--border); }
+.plan-stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; }
+.plan-stats:empty { display: none; }
+.plan-stat { padding: 5px 10px; border-radius: 8px; background: var(--bg-metric); font-size: 13px; }
+.plan-stat b { font-family: 'DM Mono', monospace; font-weight: 500; }
+
+/* Пути «Новый план» и варианты «Скачать план» */
+.path-list { display: grid; gap: 8px; }
+.path-btn {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 12px 14px;
+  border: 0.5px solid var(--border); border-radius: 10px; background: var(--bg-card);
+  color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.path-btn:hover { border-color: var(--c-accent); }
+.path-btn:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
+.path-name { font-size: 14px; font-weight: 500; }
+.path-rec { margin-left: 6px; padding: 1px 6px; border-radius: 20px; background: var(--k-easy-bg); color: var(--k-easy-fg); font-size: 11px; font-weight: 500; }
+.path-hint { font-size: 12px; color: var(--text-muted); }
+.plan-empty { padding: 1.5rem 0.5rem; }
+.plan-empty .path-list { max-width: 480px; margin: 0 auto; }
+
+/* Общие показатели на широком экране — только в «Аналитике» (#94); на
+   телефоне их и так видно только на «Сегодня» */
+@media (min-width: 601px) {
+  body:not([data-tab="stats"]) .metrics,
+  body:not([data-tab="stats"]) #countdown-block { display: none !important; }
+}
