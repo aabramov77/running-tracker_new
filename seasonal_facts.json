@@ -1,0 +1,164 @@
+{
+  "facts": [
+    {
+      "id": "frostbite-needs-frost",
+      "title": "Обморожение — только при минусе",
+      "text": "Открытая кожа может обморозиться, только если сама температура воздуха ниже нуля: при плюсе ветер обморожения не вызовет. А переохладиться можно и без мороза.",
+      "source_name": "National Weather Service — Wind Chill Chart",
+      "source_url": "https://www.weather.gov/safety/cold-wind-chill-chart",
+      "months": [10, 11, 3, 4]
+    },
+    {
+      "id": "frostbite-30-min",
+      "title": "Ощущается −28 °C — 30 минут до обморожения",
+      "text": "По данным Национальной метеослужбы США, при ощущаемой температуре около −28 °C (−19 °F) открытая кожа может обморозиться примерно за 30 минут. В такой мороз закрывайте лицо, уши и руки.",
+      "source_name": "National Weather Service — Wind Chill Chart",
+      "source_url": "https://www.weather.gov/safety/cold-wind-chill-chart",
+      "months": [11, 12, 1, 2, 3],
+      "condition": "frost"
+    },
+    {
+      "id": "wind-chill",
+      "title": "Ветер добавляет мороза",
+      "text": "При −18 °C и ветре около 7 м/с ощущается −28 °C: ветер быстрее уносит тепло с открытой кожи. В ветреный день ориентируйтесь на ощущаемую температуру, а не на термометр.",
+      "source_name": "National Weather Service — Wind Chill Chart",
+      "source_url": "https://www.weather.gov/safety/cold-wind-chill-chart",
+      "months": [10, 11, 12, 1, 2, 3, 4],
+      "condition": "wind"
+    },
+    {
+      "id": "hypothermia-shivering",
+      "title": "Дрожь — сигнал переохлаждения",
+      "text": "Сильная дрожь — признак лёгкой гипотермии (переохлаждения). Это сигнал закончить тренировку и согреться.",
+      "source_name": "NATA Position Statement: Environmental Cold Injuries (J Athl Train, 2008)",
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2582557/",
+      "months": [11, 12, 1, 2, 3],
+      "condition": "frost"
+    },
+    {
+      "id": "cold-layers",
+      "title": "Зимой — три слоя",
+      "text": "Нижний слой должен отводить пот и почти не впитывать его, средний — утеплять, верхний — защищать от ветра и влаги, выпуская пар.",
+      "source_name": "NATA Position Statement: Environmental Cold Injuries (J Athl Train, 2008)",
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2582557/",
+      "months": [11, 12, 1, 2, 3]
+    },
+    {
+      "id": "cold-hydration",
+      "title": "Пить нужно и зимой",
+      "text": "Обезвоживание бывает и в холод. Национальная ассоциация спортивных тренеров США советует спортсменам пить, даже если пить не хочется.",
+      "source_name": "NATA Position Statement: Environmental Cold Injuries (J Athl Train, 2008)",
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2582557/",
+      "months": [12, 1, 2]
+    },
+    {
+      "id": "reflective-dark",
+      "title": "В темноте — светоотражатели",
+      "text": "По ПДД (п. 4.1) пешеходам в тёмное время рекомендуется иметь при себе предметы со световозвращающими элементами, а вне населённых пунктов это обязанность. Бегун на дороге — тоже пешеход.",
+      "source_name": "Правила дорожного движения РФ, п. 4.1 (КонсультантПлюс)",
+      "source_url": "https://www.consultant.ru/document/cons_doc_LAW_2709/1736bcf22f8e05f9d3db535f6d084651bad887a4/",
+      "months": [11, 12, 1],
+      "condition": "dark"
+    },
+    {
+      "id": "reflective-season",
+      "title": "Темнеет раньше — будьте заметны",
+      "text": "Утром и вечером всё больше пробежек проходит в сумерках. ПДД (п. 4.1) обязывают пешеходов вне населённых пунктов иметь световозвращающие элементы в тёмное время, в городе — рекомендуют.",
+      "source_name": "Правила дорожного движения РФ, п. 4.1 (КонсультантПлюс)",
+      "source_url": "https://www.consultant.ru/document/cons_doc_LAW_2709/1736bcf22f8e05f9d3db535f6d084651bad887a4/",
+      "months": [2, 3, 9, 10]
+    },
+    {
+      "id": "heatstroke-signs",
+      "title": "Тепловой удар: что это",
+      "text": "Тепловой удар при нагрузке — это температура тела выше 40 °C с признаками нарушения работы органов, чаще всего нервной системы. Раннее распознавание и быстрое охлаждение снижают тяжесть последствий.",
+      "source_name": "ACSM Position Stand: Exertional Heat Illness (Med Sci Sports Exerc, 2007)",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/17473783/",
+      "months": [5, 6, 7, 8, 9],
+      "condition": "heat"
+    },
+    {
+      "id": "heat-risk-factors",
+      "title": "Кому в жару тяжелее",
+      "text": "Чаще страдают от жары те, кто к ней не привык, обезвожен, недавно болел или принимает некоторые лекарства. Если это про вас, в жаркий день будьте особенно осторожны.",
+      "source_name": "ACSM Position Stand: Exertional Heat Illness (Med Sci Sports Exerc, 2007)",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/17473783/",
+      "months": [5, 6, 7, 8, 9],
+      "condition": "heat"
+    },
+    {
+      "id": "heatstroke-cool-weather",
+      "title": "Перегрев возможен и не в жару",
+      "text": "Тепловой удар может случиться у здорового спортсмена даже в относительно прохладную погоду — при интенсивной или долгой нагрузке. Его признаки бывают незаметными, поэтому следите за собой и друг за другом.",
+      "source_name": "ACSM Position Stand: Exertional Heat Illness (Med Sci Sports Exerc, 2007)",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/17473783/",
+      "months": [5, 6, 7, 8, 9]
+    },
+    {
+      "id": "cramps",
+      "title": "Судороги на дистанции",
+      "text": "Мышечные судороги при изнуряющей нагрузке бывают в любую погоду, но чаще в жару и влажность. Обычно помогают отдых, вода и соль (натрий).",
+      "source_name": "ACSM Position Stand: Exertional Heat Illness (Med Sci Sports Exerc, 2007)",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/17473783/",
+      "months": [6, 7, 8]
+    },
+    {
+      "id": "dehydration-2-percent",
+      "title": "Не теряйте больше 2 % веса",
+      "text": "Цель питья на тренировке — не допустить потери воды больше 2 % массы тела: дальше страдает результат. Для бегуна 70 кг это 1,4 кг.",
+      "source_name": "ACSM Position Stand: Exercise and Fluid Replacement (Med Sci Sports Exerc, 2007)",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/17277604/",
+      "months": [5, 6, 7, 8, 9],
+      "condition": "heat"
+    },
+    {
+      "id": "sweat-rate",
+      "title": "Сколько вы теряете с потом",
+      "text": "Потоотделение у всех разное, поэтому питьё стоит подбирать под себя. Оценить свои потери можно, взвесившись до и после тренировки.",
+      "source_name": "ACSM Position Stand: Exercise and Fluid Replacement (Med Sci Sports Exerc, 2007)",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/17277604/",
+      "months": [5, 6, 7, 8, 9]
+    },
+    {
+      "id": "prehydration",
+      "title": "Пить заранее",
+      "text": "Начинать нагрузку стоит без обезвоживания. Если нужно допить, делайте это хотя бы за несколько часов до тренировки, чтобы жидкость успела усвоиться.",
+      "source_name": "ACSM Position Stand: Exercise and Fluid Replacement (Med Sci Sports Exerc, 2007)",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/17277604/",
+      "months": [5, 6, 7, 8, 9]
+    },
+    {
+      "id": "sports-drinks",
+      "title": "Вода или изотоник",
+      "text": "В ряде случаев напиток с электролитами и углеводами полезнее на тренировке, чем чистая вода. Что подходит вам, проверяйте на тренировках, а не на старте.",
+      "source_name": "ACSM Position Stand: Exercise and Fluid Replacement (Med Sci Sports Exerc, 2007)",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/17277604/",
+      "months": [4, 5, 6, 7, 8, 9]
+    },
+    {
+      "id": "uv-index",
+      "title": "УФ-индекс 3 и выше",
+      "text": "ВОЗ рекомендует защищаться от солнца, когда ультрафиолетовый индекс 3 и выше.",
+      "source_name": "ВОЗ — Ultraviolet radiation (fact sheet)",
+      "source_url": "https://www.who.int/news-room/fact-sheets/detail/ultraviolet-radiation",
+      "months": [4, 5, 6, 7, 8, 9]
+    },
+    {
+      "id": "taper",
+      "title": "Подводка: две недели",
+      "text": "По метаанализу 27 исследований лучше всего работает подводка около двух недель: объём снижается на 41–60 %, а интенсивность и число тренировок остаются прежними.",
+      "source_name": "Bosquet et al. Effects of tapering on performance: a meta-analysis (Med Sci Sports Exerc, 2007)",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/17762369/",
+      "months": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    }
+  ],
+  "race_week": [
+    "Заберите стартовый пакет заранее: проверьте номер, чип и время своего старта.",
+    "Ничего нового в день старта: обувь, одежда, еда и напитки — только проверенные на тренировках.",
+    "Объём на неделе старта снижен по плану — свежесть важнее последней длинной тренировки.",
+    "Еда накануне — привычная и не тяжёлая, с упором на углеводы.",
+    "Узнайте, где старт, камера хранения и туалеты, и выезжайте с запасом времени.",
+    "Одежду и номер подготовьте с вечера, проверьте прогноз на утро старта.",
+    "Разминка — 10–15 минут лёгкого бега и несколько ускорений, закончите её за несколько минут до старта."
+  ]
+}

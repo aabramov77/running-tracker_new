@@ -1770,7 +1770,7 @@ def test_help_toc_links_point_at_sections():
     help_html = _help_html()
     toc = help_html[help_html.index('<ul class="help-toc">'):help_html.index("</ul>")]
     links = re.findall(r'href="#help-([\w-]+)" onclick="showHelp\(\'([\w-]+)\'\); return false"', toc)
-    assert len(links) == 11
+    assert len(links) == 12
     for href, anchor in links:
         assert href == anchor
         assert f'<section class="card help-section" id="help-{anchor}"' in help_html, anchor
@@ -2068,6 +2068,18 @@ def test_old_taper_label_is_still_accepted():
     assert "'тейпер': 'taper'" in js
 
 
+def test_start_day_matches_between_server_and_interface():
+    """#30: день старта на сервере (starts.is_start_day) — то же правило, что
+    тип «Старт» у workoutKind во фронтенде (#94)."""
+    import starts
+    texts = [t for t, _ in WORKOUT_KIND_CASES] + [
+        "СТАРТ 10 КМ", "Забег 5 км", "Соревнование 3 км", "Гонка 10 км", "Старт: полумарафон 21,1 км",
+        "Марафон", "Разминка перед стартом", "4 км в темпе старта", "Стартовый пакет получить"]
+    kinds = _workout_kinds(texts)
+    wrong = [(t, k) for t, k in zip(texts, kinds) if (k == "race") != starts.is_start_day(t)]
+    assert not wrong, wrong
+
+
 def test_long_run_threshold_matches_backend():
     """Порог длительной один у плашки дня и у советов по погоде (#72)."""
     js = APP_JS.read_text(encoding="utf-8")
@@ -2144,3 +2156,88 @@ def test_label_year_windows_match_between_server_and_interface():
     interface = _run_js(script)
     for (card, weeks), srv, ui in zip(cases, server, interface):
         assert srv == ui, (card, weeks[:2], srv[:3], ui[:3])
+
+
+# ── Старты из планов и лента новостей (#30) ───────────────────────────────────
+
+def _starts_section(js):
+    return _js_section(js, "// ── Старты из планов и лента новостей (#30)", "function renderRaces(")
+
+
+def test_news_tab_is_wired():
+    html = INDEX.read_text(encoding="utf-8")
+    js = APP_JS.read_text(encoding="utf-8")
+    assert 'id="tab-news"' in html and 'id="news-starts"' in html and 'id="news-season"' in html
+    assert 'id="starts-list"' in html
+    # на широком экране «Новости» сразу после «Старты», на телефоне — пункт в «Ещё»
+    assert html.index("showTab('races',this)") < html.index("showTab('news',this)")
+    assert re.search(r"<button class=\"more-row\" onclick=\"showTab\('news'\)\">", html)
+    assert "if(name==='news')loadNews();" in js
+    assert "loadStarts();" in _js_section(js, "if(name==='races')", "\n")
+    assert "todayNewsHtml()" in _fn(js, "renderToday"), "карточка новости — во всех ветках «Сегодня»"
+
+
+def test_help_explains_starts_sites_and_facts():
+    """#30: в справке — откуда старты, как найти и подтвердить сайт и откуда факты."""
+    html = _help_html()
+    section = html[html.index('id="help-news"'):]
+    section = re.sub(r"<[^>]+>", " ", section[:section.index("</section>")])
+    for phrase in ("собирает их из планов", "из каталога", "Найти в Яндексе", "Да, это он",
+                   "ссылка на источник", "«Впереди»"):
+        assert phrase in section, phrase
+
+
+def test_starts_generated_handlers_exist():
+    """Кнопки стартов и ленты рисует app.js — проверка index.html их не видит."""
+    js = APP_JS.read_text(encoding="utf-8")
+    defined = set(re.findall(r"^(?:async\s+)?function\s+(\w+)\s*\(", js, re.M))
+    called = set()
+    for handler in re.findall(r'onclick="([^"]*)"', _starts_section(js)):
+        handler = re.sub(r"\$\{[^}]*\}", "", handler)
+        called.update(re.findall(r"(?<![.\w])([A-Za-z_]\w*)\s*\(", handler))
+    assert {"startEdit", "startCandidate", "startSearch", "startManual", "startClear",
+            "startResult", "openStart"} <= called
+    assert not (called - defined), sorted(called - defined)
+
+
+def test_start_keys_reach_inline_handlers_only_after_the_check():
+    """Внутри onclick escapeHtml не спасает: ключ старта попадает туда только
+    после startKeyArg — тот же алфавит, что у ключа на сервере."""
+    js = APP_JS.read_text(encoding="utf-8")
+    section = _starts_section(js)
+    args = set()
+    for handler in re.findall(r'onclick="([^"]*)"', section):
+        args.update(re.findall(r"\$\{([^}]*)\}", handler))
+    assert args <= {"key", "Number(i)"}, sorted(args)
+    for name in ("startSiteHtml", "startCardHtml", "newsItemHtml"):
+        assert re.search(r"const key = startKeyArg\(", _fn(js, name)), name
+    assert "return /^[0-9a-z-]+$/.test(String(key || '')) ? key : '';" in _fn(js, "startKeyArg")
+    from storage import START_KEY_RE
+    assert re.fullmatch(r"\^\\d\{4\}-\\d\{2\}-\\d\{2\}-\[0-9a-z-\]\{1,40\}\$", START_KEY_RE.pattern)
+    api_src = (REPO / "api.py").read_text(encoding="utf-8")
+    assert r'r"^/starts/([0-9a-z-]+)/site$"' in api_src
+
+
+def test_start_and_news_links_open_safely():
+    """Ссылки наружу (сайт старта, кандидаты, Яндекс, источники фактов): адрес
+    только http(s) и через escapeHtml, новая вкладка без доступа к нашей."""
+    section = _starts_section(APP_JS.read_text(encoding="utf-8"))
+    anchors = re.findall(r"<a [^>]*>", section)
+    assert len(anchors) >= 4
+    for a in anchors:
+        assert 'target="_blank" rel="noopener"' in a, a
+        assert re.search(r'href="\$\{escapeHtml\(', a), a
+    assert "/^https?:\\/\\//i.test" in section, "safeUrl пропускает только http(s)"
+
+
+def test_start_distance_labels_are_the_result_form_options():
+    """«Внести результат» подставляет дистанцию из списка формы — других API не примет."""
+    html = INDEX.read_text(encoding="utf-8")
+    js = APP_JS.read_text(encoding="utf-8")
+    labels = re.findall(r"\[[\d.]+, '([\w.]+)'\]", re.search(r"const START_DIST_LABELS = (\[.*?\]);", js).group(1))
+    form = re.search(r'<select id="r-dist">(.*?)</select>', html, re.S).group(1)
+    assert sorted(labels) == sorted(re.findall(r'value="([^"]+)"', form))
+    got = _run_js(_fn(js, "startDistLabel") + "\n}\nconst START_DIST_LABELS = "
+                  + re.search(r"const START_DIST_LABELS = (\[.*?\]);", js).group(1) + ";\n"
+                  + "console.log(JSON.stringify([21.1, 21.0975, 21.5, 42.195, 10.2, 7, null].map(startDistLabel)));")
+    assert got == ["HM", "HM", "", "M", "10km", "", ""]

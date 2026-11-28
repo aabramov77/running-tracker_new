@@ -3,7 +3,7 @@
 - Issue: https://github.com/aabramov77/running-tracker_new/issues/96
 - Ветка: `Dev`
 - Коммиты: `fix: #96 …`
-- PR: — (`Dev → main`, `Closes #96`)
+- PR: [#99](https://github.com/aabramov77/running-tracker_new/pull/99) `Dev → main`, `Closes #96`
 - OpenSpec: change `plan-label-year` в архиве —
   `openspec/changes/archive/2026-11-28-plan-label-year/` (proposal, design,
   дельта, tasks). Требования — в основной спеке `plan-compliance`
@@ -12,7 +12,7 @@
 - Статус: 2026-11-28 причина найдена на стенде #94, в тот же день
   реализовано в `Dev` и проверено на данных прода (см. «Проверка на
   данных») и пользователем на dev-стенде — всё работает. Change
-  заархивирован, PR `Dev → main`. #96 чинится до новостного
+  заархивирован, PR #99 смержен 2026-11-28. #96 чинится до новостного
   раздела (#30): от окон недель зависят промежуточные старты из планов.
 
 ## Контекст

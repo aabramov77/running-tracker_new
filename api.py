@@ -66,7 +66,11 @@ from storage import (AICoachError, ChatError, CoachLinkError, EntityDeleted,
                      set_coach_flag, set_coach_plan_edit, set_user_coach,
                      set_user_status, update_plan_meta,
                      write_ai_memory, write_athlete_version, write_llm_config_version,
-                     write_parsed_fit_to_tmp)
+                     write_parsed_fit_to_tmp,
+                     START_KEY_RE, START_SITE_SOURCES, build_user_news, build_user_starts,
+                     read_start_search,
+                     search_start_site, start_search_available, start_url_domain,
+                     write_catalog_suggestion, write_start_search, write_start_site)
 from weather import clean_geocode_query, geocode
 
 
@@ -1265,6 +1269,85 @@ def h_runs_get(c):
     return jresp(active, 200)
 
 
+# ── Старты и сайт старта (#30) ───────────────────────────────────────────────
+# Старты собираются из планов самого пользователя: чужой ключ старта не
+# найдётся в его списке — 404, отдельной проверки доступа не нужно.
+
+START_ACTIONS = {"confirm": "confirmed", "manual": "confirmed", "reject": "rejected", "clear": "cleared"}
+
+
+def _starts_view(c, cfg=None):
+    available = start_search_available(cfg if cfg is not None else read_llm_config_full(c.bucket))
+    return build_user_starts(c.bucket, c.sub, search_available=available), available
+
+
+def _find_start(c, key, cfg=None):
+    if not START_KEY_RE.match(key or ""):
+        return None
+    starts, _ = _starts_view(c, cfg)
+    return next((s for s in starts if s["key"] == key), None)
+
+
+def h_news_get(c):
+    return jresp({"items": build_user_news(c.bucket, c.sub)}, 200)
+
+
+def h_starts_get(c):
+    starts, available = _starts_view(c)
+    return jresp({"starts": starts, "search_available": available}, 200)
+
+
+def h_start_site_post(c):
+    start = _find_start(c, c.args[0])
+    if not start:
+        return jresp({"error": "start not found"}, 404)
+    body = c.body()
+    action, url = body.get("action"), body.get("url")
+    if action not in START_ACTIONS:
+        return validation_failed({"action": "одно из: " + ", ".join(START_ACTIONS)})
+    if action != "clear" and not start_url_domain(url):
+        return validation_failed({"url": "нужен адрес http:// или https:// не длиннее 500 символов"})
+    source = "manual" if action == "manual" else (
+        body.get("source") if body.get("source") in START_SITE_SOURCES else "search")
+    status = START_ACTIONS[action]
+    ref = {"name": start["name"], "date": start["date"]}
+    write_start_site(c.bucket, c.sub, start["key"], status, url, source, ref, c.sub,
+                     clean_change_reason(body.get("reason")) or "")
+    # Сайт, которого нет в каталоге, — предложение администратору (#29)
+    if status == "confirmed" and not start["catalog_id"]:
+        write_catalog_suggestion(c.bucket, c.sub, {**ref, "city": start["city"]}, url.strip(), source)
+    return jresp({"start": _find_start(c, start["key"])}, 201)
+
+
+def h_start_site_search(c):
+    cfg = read_llm_config_full(c.bucket)
+    start = _find_start(c, c.args[0], cfg)
+    if not start:
+        return jresp({"error": "start not found"}, 404)
+    if not start_search_available(cfg):
+        return jresp({"error": "search_unavailable"}, 400)
+    # Сайт уже есть или поиск уже был — повторно не ищем и попытку не тратим
+    if start["site"] or start["search"]["done"]:
+        return jresp({"start": start}, 200)
+    limit = _ai_limit(c)
+    try:
+        reserved = reserve_advice_usage(c.bucket, c.sub, limit)
+    except UsageBusy:
+        return jresp({"error": "usage_busy"}, 429)
+    if reserved is None:
+        return jresp({"error": "daily_limit_reached", "limit": limit}, 429)
+    try:
+        found = search_start_site(cfg, {"name": start["name"], "date": start["date"]},
+                                  start["city"], start["rejected"])
+    except Exception as e:
+        release_advice_usage(c.bucket, c.sub)
+        logging.warning("start site search failed: %s", e)
+        return jresp({"error": "search_failed"}, 502)
+    write_start_search(c.bucket, c.sub, start["key"], found)
+    return jresp({"start": _find_start(c, start["key"], cfg),
+                  "usage": {"count": reserved["count"], "limit": limit}}, 200)
+
+
 def h_load(c):
     # Нагрузка по двум осям (#66) — только своя: пользователь из токена,
     # параметров, меняющих, чьи данные читать, у маршрута нет.
@@ -1379,6 +1462,10 @@ ROUTES = [
     ("GET",    r"^/runs/(\d+)/history$",         h_run_history,          False),
     ("POST",   r"^/runs/(\d+)/restore$",         h_run_restore,          False),
     ("GET",    r"^/load$",                       h_load,                 False),
+    ("GET",    r"^/starts$",                     h_starts_get,           False),
+    ("GET",    r"^/news$",                       h_news_get,             False),
+    ("POST",   r"^/starts/([0-9a-z-]+)/site$",   h_start_site_post,      False),
+    ("POST",   r"^/starts/([0-9a-z-]+)/site/search$", h_start_site_search, False),
 
     ("GET",    r"^/config/llm$",                 h_llm_config_get,       True),
     ("POST",   r"^/config/llm$",                 h_llm_config_post,      True),

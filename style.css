@@ -1180,3 +1180,47 @@ table.plan tr.pt-past:hover td { background: none; }
   body:not([data-tab="stats"]) .metrics,
   body:not([data-tab="stats"]) #countdown-block { display: none !important; }
 }
+
+/* ── Старты из планов и лента новостей (#30) ── */
+.start-card { padding: 12px 0; border-bottom: 0.5px solid var(--border); }
+.start-card:last-child { border-bottom: none; }
+.start-card.start-focus { background: var(--row-now); border-radius: 8px; padding: 12px 8px; }
+.start-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.start-name { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.start-meta, .start-plans { font-size: 12px; color: var(--text-muted); }
+.start-plans { margin-top: 2px; }
+.start-site { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.start-site a:not(.btn-sm), .news-text a { color: var(--c-accent); overflow-wrap: anywhere; }
+.start-site.start-site-set { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.start-series { margin-top: 6px; font-size: 13px; }
+.start-series a { color: var(--c-accent); overflow-wrap: anywhere; }
+.start-src { font-size: 12px; color: var(--text-muted); }
+.start-label { font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
+.start-cands { display: grid; gap: 6px; }
+.start-cand { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border-radius: 8px; background: var(--bg-metric); }
+.start-cand a { overflow-wrap: anywhere; }
+.start-why { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.start-cand-act { display: flex; gap: 6px; }
+.start-find, .start-manual { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.start-find a.btn-sm { text-decoration: none; color: inherit; }
+.start-manual input {
+  flex: 1 1 200px; min-width: 0;
+  padding: 7px 10px;
+  border: 0.5px solid var(--border); border-radius: 8px;
+  font-family: inherit; font-size: 13px;
+  background: var(--bg); color: var(--text);
+}
+@media (max-width: 600px) {
+  .start-manual input { font-size: 16px; padding: 10px; }   /* 16px — без зума на iOS */
+}
+.start-card > .btn-primary { margin-top: 8px; }
+.news-item { padding: 10px 0; border-bottom: 0.5px solid var(--border); }
+.news-item:last-child { border-bottom: none; }
+.news-title { font-weight: 500; overflow-wrap: anywhere; }
+.news-text { font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+.news-list { margin: 6px 0 0 18px; font-size: 13px; }
+.news-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.news-src { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.news-foot .btn-sm:only-child, .news-foot .btn-primary:only-child { margin-left: auto; }
+.today-news .news-item { padding: 0; border: none; }
