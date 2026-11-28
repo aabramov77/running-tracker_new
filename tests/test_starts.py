@@ -175,3 +175,42 @@ def test_catalog_start_gets_a_name_independent_key():
 def test_start_not_in_catalog_has_no_entry():
     got = s.collect_starts([(_card(race_name="Забег в парке", race_date="2027-04-26"), [])], TODAY, CATALOG)
     assert got[0]["catalog"] is None
+
+
+# ── Данные в репозитории: каталог и подборка ──────────────────────────────────
+
+import json as _json
+from pathlib import Path as _Path
+
+_REPO = _Path(__file__).resolve().parent.parent
+
+
+def test_race_catalog_entries_are_complete():
+    catalog = s.load_catalog(_REPO / "race_catalog.json")
+    assert catalog and len({e["id"] for e in catalog}) == len(catalog)
+    for e in catalog:
+        assert re.fullmatch(r"[a-z0-9-]+", e["id"]), e["id"]
+        assert e["names"] and all(s.norm_name(n) for n in e["names"]), e["id"]
+        assert e["site"].startswith("https://"), e["id"]
+        assert e["months"] and all(1 <= m <= 12 for m in e["months"]), e["id"]
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", e["checked"]), e["id"]
+        if e["city"]:                                     # город — с координатами для прогноза
+            assert isinstance(e["lat"], float) and isinstance(e["lon"], float), e["id"]
+        else:
+            assert e["lat"] is None and e["lon"] is None, e["id"]
+
+
+def test_seasonal_facts_are_complete_and_sourced():
+    data = _json.loads((_REPO / "seasonal_facts.json").read_text(encoding="utf-8"))
+    facts = data["facts"]
+    assert len({f["id"] for f in facts}) == len(facts)
+    for f in facts:
+        assert f["title"] and 0 < len(f["text"]) <= s.FACT_TEXT_MAX, f["id"]
+        assert f["source_name"] and f["source_url"].startswith("https://"), f["id"]
+        assert f["months"] and all(1 <= m <= 12 for m in f["months"]), f["id"]
+        assert f.get("condition") in (None,) + s.FACT_CONDITIONS, f["id"]
+    # в любой месяц лента не пустеет: хотя бы два факта без погодного условия
+    for month in range(1, 13):
+        plain = [f for f in facts if month in f["months"] and not f.get("condition")]
+        assert len(plain) >= 2, month
+    assert data["race_week"] and all(isinstance(x, str) and x for x in data["race_week"])

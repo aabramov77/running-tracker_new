@@ -1808,7 +1808,8 @@ function renderToday() {
 
   const recent = runs.filter(r => !r.deleted)
     .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 3);
-  const recentHtml = `<div class="card">
+  // Карточка главной новости (#30) — над последними пробежками, во всех ветках экрана
+  const recentHtml = todayNewsHtml() + `<div class="card">
       <div class="week-header">
         <div class="card-title" style="margin:0">Последние пробежки</div>
         <button class="btn-sm" onclick="showTab('log')">Весь журнал</button>
@@ -1839,7 +1840,7 @@ function renderToday() {
   // правдоподобная, но чужая тренировка.
   if (!planIsDated()) {
     el.innerHTML = hero(when, 'У плана нет дат',
-      'Заполните «Старт плана» в карточке гонки — здесь появится тренировка на сегодня.',
+      'Заполните «Старт плана» в «Цели и датах плана» — здесь появится тренировка на сегодня.',
       recordBtn + planBtn) + loadHtml + recentHtml;
     return;
   }
@@ -2516,6 +2517,7 @@ async function saveRace() {
     await apiPostRace(race);
     await loadRacesFromCloud();
     loadTrainingLoad();     // по забегам оценивается пороговый темп (#66)
+    loadStarts(); loadNews();   // результат снимает «Внести результат» (#30)
     const msg = document.getElementById('race-save-msg');
     msg.style.display = 'inline';
     setTimeout(() => msg.style.display = 'none', 2500);
@@ -2616,6 +2618,286 @@ function calcRacePace(dist_label, timeStr) {
   const sec = parseTimeToSeconds(timeStr);
   if (!km || !sec) return null;
   return secondsToTime(sec / km);
+}
+
+// ── Старты из планов и лента новостей (#30) ──
+// Старты и новости считает сервер (/starts, /news), здесь только отрисовка и
+// решения о сайте старта. Ключ старта — [0-9a-z-]: в обработчик onclick он
+// уходит только после проверки startKeyArg.
+let STARTS = null;          // {starts: [...], search_available}
+let NEWS = null;            // [новости]
+let startEditKey = null;    // у какого старта открыто поле сайта
+let startFocusKey = null;   // к какому старту перешли из ленты
+
+function startKeyArg(key) { return /^[0-9a-z-]+$/.test(String(key || '')) ? key : ''; }
+function safeUrl(url) { return /^https?:\/\//i.test(String(url || '')) ? url : ''; }
+
+const START_SOURCE_LABEL = { catalog: 'из каталога', search: 'найден поиском', manual: 'указан вручную' };
+// Стандартные дистанции результата: API принимает только их (#30, решение 7)
+const START_DIST_LABELS = [[4.2, '4.2km'], [5, '5km'], [10, '10km'], [21.1, 'HM'], [42.2, 'M']];
+
+function startDistLabel(km) {
+  const hit = START_DIST_LABELS.find(([d]) => km && Math.abs(km - d) <= 0.3);
+  return hit ? hit[1] : '';
+}
+
+function startDaysLeft(st) {
+  const day = localDate(st.date);
+  return day ? Math.round((day - localDate(localIso(new Date()))) / 86400000) : st.days_left;
+}
+
+function startWhen(left) {
+  if (left === 0) return 'сегодня';
+  if (left > 0) return `через ${left} ${ruPlural(left, 'день', 'дня', 'дней')}`;
+  return `${-left} ${ruPlural(-left, 'день', 'дня', 'дней')} назад`;
+}
+
+async function loadStarts() {
+  try {
+    const res = await fetch(API_URL + 'starts', { headers: authHeaders() });
+    if (res.status === 401) { handleAuthError(); return; }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    STARTS = await res.json();
+  } catch (e) {
+    STARTS = STARTS || { starts: [], search_available: false, error: true };
+  }
+  renderStarts();
+}
+
+async function loadNews() {
+  try {
+    const res = await fetch(API_URL + 'news', { headers: authHeaders() });
+    if (res.status === 401) { handleAuthError(); return; }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    NEWS = (await res.json()).items || [];
+  } catch (e) {
+    NEWS = NEWS || [];
+  }
+  renderNews();
+  renderToday();
+}
+
+// Строка сайта старта: ссылка с источником, кандидаты поиска или поиск и поле
+function startSiteHtml(st) {
+  const key = startKeyArg(st.key);
+  const site = st.site;
+  const editing = startEditKey === st.key;
+  if (site && !editing) {
+    const url = safeUrl(site.url);
+    return `<div class="start-site start-site-set">
+        <a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(site.domain || url)}</a>
+        <span class="start-src">${START_SOURCE_LABEL[site.source] || ''}</span>
+        <button class="btn-sm" onclick="startEdit('${key}')">Изменить</button>
+      </div>`;
+  }
+  const cands = (st.search && st.search.candidates) || [];
+  const candHtml = cands.map((c, i) => `<div class="start-cand">
+        <div><a href="${escapeHtml(safeUrl(c.url))}" target="_blank" rel="noopener">${escapeHtml(c.domain)}</a>
+          ${c.title ? `<span class="start-src">${escapeHtml(c.title)}</span>` : ''}
+          ${c.why ? `<div class="start-why">${escapeHtml(c.why)}</div>` : ''}</div>
+        <div class="start-cand-act">
+          <button class="btn-sm" onclick="startCandidate('${key}',${Number(i)},true)">Да, это он</button>
+          <button class="btn-sm" onclick="startCandidate('${key}',${Number(i)},false)">Нет</button>
+        </div>
+      </div>`).join('');
+  const searchBtn = st.search && st.search.available && !st.search.done
+    ? `<button class="btn-sm" onclick="startSearch('${key}')">Найти сайт</button>` : '';
+  const noneFound = st.search && st.search.done && !cands.length
+    ? '<div class="hint" style="margin:4px 0 0">Поиск ничего не нашёл — попробуйте Яндекс.</div>' : '';
+  const year = String(st.date).slice(0, 4);
+  const query = `${st.name} ${year} официальный сайт`;
+  const yandex = `https://yandex.ru/search/?text=${encodeURIComponent(query)}`;
+  return `<div class="start-site">
+      ${candHtml ? `<div class="start-cands"><div class="start-label">Это сайт старта?</div>${candHtml}</div>` : ''}
+      ${noneFound}
+      <div class="start-find">
+        ${searchBtn}
+        <a class="btn-sm" href="${escapeHtml(yandex)}" target="_blank" rel="noopener">Найти в Яндексе</a>
+      </div>
+      <div class="start-manual">
+        <input type="url" id="start-url-${key}" maxlength="500" placeholder="Ссылка на сайт старта"
+               aria-label="Ссылка на сайт старта «${escapeHtml(st.name)}»">
+        <button class="btn-sm" onclick="startManual('${key}')">Сохранить</button>
+        ${editing && site ? `<button class="btn-sm" onclick="startClear('${key}')">Убрать сайт</button>
+          <button class="btn-sm" onclick="startEdit('')">Отмена</button>` : ''}
+      </div>
+      <span class="save-msg" id="start-msg-${key}"></span>
+    </div>`;
+}
+
+function startCardHtml(st) {
+  const key = startKeyArg(st.key);
+  const left = startDaysLeft(st);
+  const day = localDate(st.date);
+  const date = day ? `${ddmm(day)}.${day.getFullYear()}` : escapeHtml(st.date);
+  const plans = (st.plans || []).map(p => escapeHtml(p.name || 'план')).join(', ');
+  const km = st.distance_km ? ` · ${km1(st.distance_km)} км` : '';
+  const result = left < 0 && !st.has_result
+    ? `<button class="btn-primary" onclick="startResult('${key}')">Внести результат</button>` : '';
+  return `<div class="start-card" id="start-${key}">
+      <div class="start-head">
+        <div><div class="start-name">${escapeHtml(st.name)}</div>
+          <div class="start-meta">${date} · ${startWhen(left)}${escapeHtml(km)}${st.city ? ' · ' + escapeHtml(st.city) : ''}</div></div>
+        <span class="badge ${st.kind === 'main' ? 'badge-race' : 'badge-dev'}">${st.kind === 'main' ? 'главный' : 'промежуточный'}</span>
+      </div>
+      ${plans ? `<div class="start-plans">План: ${plans}</div>` : ''}
+      ${left >= 0 ? startSiteHtml(st) : ''}
+      ${result}
+    </div>`;
+}
+
+function renderStarts() {
+  const el = document.getElementById('starts-list');
+  if (!el) return;
+  if (!STARTS) { el.innerHTML = '<div class="empty">Загрузка…</div>'; return; }
+  const list = STARTS.starts || [];
+  el.innerHTML = list.length ? list.map(startCardHtml).join('')
+    : '<div class="empty">Стартов пока нет. Они берутся из планов: дата гонки в «Цели и датах плана» и дни «СТАРТ …» в неделях.</div>';
+  focusStartCard();
+}
+
+function findStart(key) { return ((STARTS && STARTS.starts) || []).find(s => s.key === key); }
+
+function startMsg(key, text, ok) {
+  const el = document.getElementById('start-msg-' + key);
+  if (el) flashMsg(el, text, ok, 4000);
+}
+
+async function startSiteAction(key, body) {
+  try {
+    const res = await fetch(`${API_URL}starts/${encodeURIComponent(key)}/site`, {
+      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body),
+    });
+    if (res.status === 401) { handleAuthError(); return; }
+    if (!res.ok) throw await apiError(res);
+    const data = await res.json();
+    startEditKey = null;
+    replaceStart(data.start);
+  } catch (e) {
+    startMsg(key, '⚠ ' + e.message, false);
+  }
+}
+
+function replaceStart(start) {
+  if (!start || !STARTS) return;
+  STARTS.starts = STARTS.starts.map(s => s.key === start.key ? start : s);
+  renderStarts();
+}
+
+function startEdit(key) { startEditKey = key || null; renderStarts(); }
+
+function startCandidate(key, idx, yes) {
+  const st = findStart(key);
+  const cand = st && st.search && st.search.candidates[idx];
+  if (!cand) return;
+  startSiteAction(key, { action: yes ? 'confirm' : 'reject', url: cand.url, source: 'search' });
+}
+
+function startManual(key) {
+  const input = document.getElementById('start-url-' + key);
+  const url = (input && input.value || '').trim();
+  if (!safeUrl(url)) { startMsg(key, '⚠ Нужна ссылка, начинающаяся с http:// или https://', false); return; }
+  startSiteAction(key, { action: 'manual', url });
+}
+
+function startClear(key) {
+  if (!confirm('Убрать сайт этого старта? Его можно будет указать снова.')) return;
+  startSiteAction(key, { action: 'clear' });
+}
+
+async function startSearch(key) {
+  startMsg(key, 'Ищем сайт…', true);
+  try {
+    const res = await fetch(`${API_URL}starts/${encodeURIComponent(key)}/site/search`, {
+      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: '{}',
+    });
+    if (res.status === 401) { handleAuthError(); return; }
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 429 && data.error === 'daily_limit_reached') throw new Error('дневной лимит обращений к ИИ исчерпан');
+    if (res.status === 429) throw new Error('сервер занят, попробуйте ещё раз');
+    if (!res.ok) throw new Error(data.error === 'search_failed' ? 'поиск не удался, попробуйте позже' : 'HTTP ' + res.status);
+    replaceStart(data.start);
+  } catch (e) {
+    startMsg(key, '⚠ ' + e.message, false);
+  }
+}
+
+// «Внести результат»: форма результата с названием, датой и стандартной дистанцией
+function startResult(key) {
+  const st = findStart(key);
+  if (!st) return;
+  if (typeof endRaceEdit === 'function') endRaceEdit();
+  showTab('races');
+  document.getElementById('r-name').value = st.name;
+  document.getElementById('r-date').value = st.date;
+  const label = startDistLabel(st.distance_km);
+  if (label) document.getElementById('r-dist').value = label;
+  const card = document.getElementById('r-card');
+  if (card) card.scrollIntoView({ block: 'start' });
+  document.getElementById('r-time').focus();
+}
+
+// Переход из новости к старту в «Впереди»
+// Подсветку ставит renderStarts: showTab('races') перезапрашивает старты, и
+// список перерисовывается уже после перехода.
+function openStart(key) {
+  startFocusKey = startKeyArg(key) || null;
+  showTab('races');
+}
+
+function focusStartCard() {
+  if (!startFocusKey) return;
+  const card = document.getElementById('start-' + startFocusKey);
+  if (!card) return;
+  startFocusKey = null;
+  card.scrollIntoView({ block: 'center' });
+  card.classList.add('start-focus');
+  setTimeout(() => card.classList.remove('start-focus'), 2000);
+}
+
+// ── Лента ──
+function newsItemHtml(n) {
+  const key = startKeyArg(n.start_key);
+  const toStart = key ? `<button class="btn-sm" onclick="openStart('${key}')">К старту</button>` : '';
+  const src = n.source && safeUrl(n.source.url)
+    ? `<a class="news-src" href="${escapeHtml(n.source.url)}" target="_blank" rel="noopener">${escapeHtml(n.source.name)}</a>` : '';
+  let body = n.text ? `<div class="news-text">${escapeHtml(n.text)}</div>` : '';
+  if (n.kind === 'checklist') {
+    const lines = (n.items || []).map(i => '<li>' + escapeHtml(i) + '</li>').join('');
+    body += `<ul class="news-list">${lines}</ul>`;
+  }
+  if (n.kind === 'forecast' && n.weather) {
+    const r = n.weather.at_run || {};
+    const wear = Object.values(n.clothing || {}).flat().filter(Boolean).map(String);
+    body = `<div class="news-text">${escapeHtml(n.weather.icon || '')} ${escapeHtml(n.weather.summary || '')} · в ${escapeHtml(r.time || '')} ${wxDeg(r.t)} (ощущается ${wxDeg(r.feels)})</div>`
+      + (wear.length ? `<div class="news-text">Надеть: ${escapeHtml(wear.join(', '))}</div>` : '');
+  }
+  const action = n.kind === 'result'
+    ? `<button class="btn-primary" onclick="startResult('${key}')">Внести результат</button>` : toStart;
+  return `<div class="news-item news-${escapeHtml(n.kind)}">
+      <div class="news-title">${escapeHtml(n.title)}</div>
+      ${body}
+      <div class="news-foot">${src}${action}</div>
+    </div>`;
+}
+
+function renderNews() {
+  const mine = document.getElementById('news-starts');
+  const season = document.getElementById('news-season');
+  if (!mine || !season) return;
+  if (!NEWS) { mine.innerHTML = season.innerHTML = '<div class="empty">Загрузка…</div>'; return; }
+  const own = NEWS.filter(n => n.kind !== 'season');
+  const facts = NEWS.filter(n => n.kind === 'season');
+  mine.innerHTML = own.length ? own.map(newsItemHtml).join('')
+    : '<div class="empty">Новостей о стартах нет. Старты берутся из планов — укажите дату гонки в «Цели и датах плана».</div>';
+  season.innerHTML = facts.length ? facts.map(newsItemHtml).join('')
+    : '<div class="empty">Сезонных фактов на сегодня нет.</div>';
+}
+
+// Карточка главной новости на «Сегодня»
+function todayNewsHtml() {
+  const top = (NEWS || [])[0];
+  return top ? `<div class="card today-news">${newsItemHtml(top)}</div>` : '';
 }
 
 function renderRaces() {
@@ -5128,7 +5410,8 @@ function showTab(name){
   if(isMobile())window.scrollTo(0, 0);
   if(name==='stats')renderCharts();
   if(name==='aicoach')openAiCoachTab();   // #46
-  if(name==='races')renderRaces();
+  if(name==='races'){renderRaces(); loadStarts();}   // #30: «Впереди» — свежие старты из планов
+  if(name==='news')loadNews();
   if(name==='profile'){loadProfile(); loadLlmSettings(); loadMyCoach();}   // #32; loadLlmSettings сам пропустит не-админа
   if(name==='users')loadUsers();
   // #44: открытого спортсмена перерисовываем (график в скрытой вкладке не имел размера)
@@ -5194,7 +5477,7 @@ function helpBack() {
 const TAB_GROUP = {
   today: 'today', plan: 'plan', add: 'add',
   log: 'progress', stats: 'progress',
-  more: 'more', aicoach: 'more', races: 'more', profile: 'more', coach: 'more', users: 'more',
+  more: 'more', aicoach: 'more', races: 'more', news: 'more', profile: 'more', coach: 'more', users: 'more',
   help: 'more',
 };
 const MOBILE_ONLY_TABS = ['today', 'more'];   // у десктопа в меню таких пунктов нет
@@ -6684,6 +6967,7 @@ function initApp() {
   loadPlans().then(loadPlan);   // сначала реестр планов, потом недели активного
   loadRunsFromCloud();
   loadRacesFromCloud();
+  loadNews();                   // #30: карточка главной новости на «Сегодня»
 }
 
 // ── Запуск с авторизацией ──

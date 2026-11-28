@@ -121,6 +121,24 @@ def test_race_day_forecast_for_a_start_within_the_window(storage_module, patched
     assert forecast["source"]["url"] == "https://open-meteo.com/" and forecast["clothing"]
 
 
+def test_forecast_uses_the_catalog_city_before_the_profile(storage_module, patched_api, fake_bucket, monkeypatch):
+    today = date.today()
+    day = today + timedelta(days=5)
+    _offline_forecast(monkeypatch, today - timedelta(days=1))
+    _profile(storage_module, monkeypatch)                                   # в профиле — Москва
+    monkeypatch.setattr(storage_module, "_race_catalog", [{
+        "id": "valencia-half", "names": ["Полумарафон Валенсия"], "city": "Валенсия",
+        "lat": 39.47, "lon": -0.38, "months": [day.month], "site": "https://example.org/", "checked": "2026-11-28"}])
+    asked = []
+    import weather
+    real = weather._http_get
+    monkeypatch.setattr(weather, "_http_get", lambda url, params: asked.append(params) or real(url, params))
+    patched_api.create_plan(fake_bucket, "u1", {"race_name": "Полумарафон Валенсия", "race_date": day.isoformat()})
+    forecast = next(i for i in storage_module.build_user_news(fake_bucket, "u1", today) if i["kind"] == "forecast")
+    assert forecast["title"] == "Прогноз на старт «Полумарафон Валенсия» · Валенсия"
+    assert any(float(p.get("latitude", 0)) == 39.47 for p in asked)
+
+
 def test_no_forecast_without_a_city(storage_module, patched_api, fake_bucket, monkeypatch):
     today = date.today()
     _offline_forecast(monkeypatch, today - timedelta(days=1))

@@ -1,0 +1,58 @@
+[
+  {
+    "id": "moscow-marathon",
+    "names": ["Московский марафон", "Moscow Marathon"],
+    "city": "Москва", "lat": 55.7558, "lon": 37.6176,
+    "months": [9],
+    "site": "https://moscowmarathon.runc.run/",
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "moscow-half",
+    "names": ["Московский полумарафон", "Moscow Half Marathon", "Moscow Half"],
+    "city": "Москва", "lat": 55.7558, "lon": 37.6176,
+    "months": [4, 5],
+    "site": "https://moscowhalf.runc.run/",
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "white-nights",
+    "names": ["Белые ночи", "White Nights"],
+    "city": "Санкт-Петербург", "lat": 59.9386, "lon": 30.3141,
+    "months": [6, 7],
+    "site": "https://wnmarathon.runc.run/",
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "spb-half",
+    "names": ["Северная столица", "СПБ полумарафон"],
+    "city": "Санкт-Петербург", "lat": 59.9386, "lon": 30.3141,
+    "months": [8],
+    "site": "https://spbhalf.runc.run/",
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "green-marathon",
+    "names": ["Зелёный марафон", "Green Marathon"],
+    "city": null, "lat": null, "lon": null,
+    "months": [5, 6],
+    "site": "https://greenmarathon.sberbank.ru/",
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "valencia-half",
+    "names": ["Полумарафон Валенсия", "Валенсийский полумарафон", "Valencia Half Marathon", "Medio Maratón Valencia"],
+    "city": "Валенсия", "lat": 39.4699, "lon": -0.3763,
+    "months": [10],
+    "site": "https://www.valenciaciudaddelrunning.com/en/half/",
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "valencia-marathon",
+    "names": ["Марафон Валенсия", "Валенсийский марафон", "Valencia Marathon", "Maratón Valencia"],
+    "city": "Валенсия", "lat": 39.4699, "lon": -0.3763,
+    "months": [12],
+    "site": "https://www.valenciaciudaddelrunning.com/en/marathon/",
+    "checked": "2026-11-28"
+  }
+]

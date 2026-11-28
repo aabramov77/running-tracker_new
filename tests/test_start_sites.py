@@ -168,6 +168,20 @@ def test_starts_route_lists_plan_starts(api, patched_api, fake_bucket):
     assert st["site"] is None and st["search"] == {"available": False, "done": False, "candidates": []}
 
 
+def test_past_start_offers_the_result_until_one_is_saved(api, patched_api, fake_bucket):
+    """«Внести результат» — пока среди результатов нет забега в пределах дня
+    от даты старта."""
+    from conftest import FakeRequest
+    from datetime import date, timedelta
+    day = date.today() - timedelta(days=3)
+    _half_plan(patched_api, fake_bucket, race_date=day.isoformat())
+    assert _get_starts(api)["starts"][0]["has_result"] is False
+    api(FakeRequest("POST", "/races", {"id": 7, "name": "Полумарафон в парке",
+                                       "date": (day + timedelta(days=1)).isoformat(),
+                                       "dist_label": "HM", "time": "1:45:00"}))
+    assert _get_starts(api)["starts"][0]["has_result"] is True
+
+
 def test_manual_site_is_saved_and_suggested_for_the_catalog(api, patched_api, fake_bucket):
     _half_plan(patched_api, fake_bucket)
     key = _get_starts(api)["starts"][0]["key"]

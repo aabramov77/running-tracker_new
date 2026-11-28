@@ -13,7 +13,7 @@
 <meta property="og:title" content="Running Tracker — план, журнал и ИИ-тренер для бегуна">
 <meta property="og:description" content="План к забегу, журнал пробежек из Garmin, нагрузка по темпу и пульсу и ИИ-тренер, который видит ваши данные.">
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=41">
+<link rel="stylesheet" href="style.css?v=42">
 <link rel="stylesheet" href="landing.css?v=1">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -269,6 +269,7 @@
     <button class="nav-btn" data-tab="stats" onclick="showTab('stats',this)">Аналитика</button>
     <button class="nav-btn" id="nav-aicoach-btn" data-tab="aicoach" onclick="showTab('aicoach',this)">🤖 ИИ-тренер</button>
     <button class="nav-btn" data-tab="races" onclick="showTab('races',this)">🏅 Старты</button>
+    <button class="nav-btn" data-tab="news" onclick="showTab('news',this)">📰 Новости</button>
     <button class="nav-btn" data-tab="profile" onclick="showTab('profile',this)">👤 Профиль</button>
     <button class="nav-btn" id="nav-coach-btn" data-tab="coach" data-gate="coach" onclick="showTab('coach',this)" style="display:none">⏱ Тренер<span id="nav-coach-badge" class="nav-badge coach-unread" style="display:none"></span></button>
     <button class="nav-btn" id="nav-users-btn" data-tab="users" data-gate="admin" onclick="showTab('users',this)" style="display:none">👥 Пользователи</button>
@@ -1167,6 +1168,11 @@
 
   <!-- СТАРТЫ -->
   <div id="tab-races" class="tab">
+    <!-- Впереди (#30): старты из планов — главные и промежуточные, с сайтом старта -->
+    <div class="card" id="starts-card" style="margin-bottom:12px">
+      <div class="card-title">Впереди</div>
+      <div id="starts-list"></div>
+    </div>
     <div class="card" id="r-card" style="margin-bottom:12px">
       <div class="card-title" id="r-title">Записать результат забега</div>
       <!-- Правка старта (#76). id с префиксом r-, как у полей формы: race-* уже
@@ -1225,6 +1231,18 @@
     </div>
   </div>
 
+  <!-- НОВОСТИ (#30): события по стартам из своих данных и сезонные факты -->
+  <div id="tab-news" class="tab">
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-title">Мои старты</div>
+      <div id="news-starts"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Сезон</div>
+      <div id="news-season"></div>
+    </div>
+  </div>
+
   <!-- СПРАВКА (#64): статика, без обращений к API. Переходы — showHelp('<якорь>')
        на id="help-<якорь>"; «Для тренера» и «Для администратора» — по data-gate -->
   <div id="tab-help" class="tab">
@@ -1236,6 +1254,7 @@
           <li><a href="#help-start" onclick="showHelp('start'); return false">Как начать</a></li>
           <li><a href="#help-plans" onclick="showHelp('plans'); return false">Планы</a></li>
           <li><a href="#help-runs" onclick="showHelp('runs'); return false">Пробежки и старты</a></li>
+          <li><a href="#help-news" onclick="showHelp('news'); return false">Старты и новости</a></li>
           <li><a href="#help-load" onclick="showHelp('load'); return false">Нагрузка</a></li>
           <li><a href="#help-ai" onclick="showHelp('ai'); return false">ИИ-тренер</a></li>
           <li><a href="#help-coach" onclick="showHelp('coach'); return false">Тренер</a></li>
@@ -1295,6 +1314,17 @@
         <li><b>Карточка пробежки.</b> Нажмите на пробежку в журнале: графики пульса и темпа по дистанции, круги, нагрузка («≈» — оценка по средним значениям).</li>
         <li><b>Правка.</b> «✎ Изменить» в карточке — с причиной правки; «🕘 История правок» — все версии и что в них поменялось. Скрытая пробежка уходит из журнала; вернуть — «Скрытые пробежки» под журналом → «Восстановить».</li>
         <li><b>Старты.</b> «🏅 Старты» — результаты забегов: название, дата, дистанция (4,2 км, 5 км, 10 км, полумарафон, марафон), время. По ним считаются личные рекорды в профиле и оценивается пороговый темп, если вы его не указали. Правка, история и скрытие — как у пробежек.</li>
+      </ul>
+    </section>
+
+    <section class="card help-section" id="help-news">
+      <h2>Старты и новости</h2>
+      <ul>
+        <li><b>Откуда старты.</b> Вводить их отдельно не нужно: раздел «Впереди» на вкладке «🏅 Старты» собирает их из планов. Главный старт — дата и название гонки в «Цели и датах плана», промежуточные — дни плана со словами «Старт», «Забег», «Гонка», «Полумарафон», «Марафон» или «Соревнование». Если один старт есть в двух планах, он показывается один раз.</li>
+        <li><b>Сайт старта.</b> Известные старты берутся из каталога — сайт подставляется сам, с пометкой «из каталога». Для остальных есть «Найти в Яндексе» — поиск по названию и году — и поле, куда можно вставить ссылку. Если ИИ-тренер умеет искать в интернете, появляется «Найти сайт»: ИИ предложит до трёх сайтов, вы отвечаете «Да, это он» или «Нет». Поиск делается один раз на старт и расходует одно обращение из дневного лимита ИИ.</li>
+        <li><b>Внести результат.</b> В течение 30 дней после старта, пока результата нет, у старта есть «Внести результат»: форма заполнится названием, датой и дистанцией, если она стандартная, — останется время.</li>
+        <li><b>Новости.</b> «📰 Новости» (на телефоне — в «Ещё») — лента о ваших стартах: сколько дней осталось — начиная за 60 дней до старта, начало подводки по плану, прогноз и одежда на день старта, если до него меньше недели и известен город (из каталога или профиля), чек-лист недели старта и напоминание внести результат. Главная новость видна и на экране «Сегодня». «К старту» открывает старт в разделе «Впереди».</li>
+        <li><b>Сезонные факты.</b> В разделе «Сезон» — до двух коротких фактов о беге в это время года, у каждого ссылка на источник. Если по прогнозу мороз, жара, гололёд или сильный ветер, первым идёт факт о них. Факты не заменяют совета врача.</li>
       </ul>
     </section>
 
@@ -1418,6 +1448,7 @@
     <div class="card more-list">
       <button class="more-row" onclick="showTab('aicoach')"><span>🤖 ИИ-тренер</span><span class="more-chev">›</span></button>
       <button class="more-row" onclick="showTab('races')"><span>🏅 Старты</span><span class="more-chev">›</span></button>
+      <button class="more-row" onclick="showTab('news')"><span>📰 Новости</span><span class="more-chev">›</span></button>
       <button class="more-row" onclick="showTab('profile')"><span>👤 Профиль</span><span class="more-chev">›</span></button>
       <button class="more-row" data-gate="coach" onclick="showTab('coach')" style="display:none"><span>⏱ Тренер<span class="nav-badge coach-unread" style="display:none"></span></span><span class="more-chev">›</span></button>
       <button class="more-row" data-gate="admin" onclick="showTab('users')" style="display:none"><span>👥 Пользователи</span><span class="more-chev">›</span></button>
@@ -1591,6 +1622,6 @@
   </button>
 </nav>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<script src="app.js?v=63"></script>
+<script src="app.js?v=64"></script>
 </body>
 </html>
