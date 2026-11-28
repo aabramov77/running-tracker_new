@@ -7,7 +7,7 @@
 """
 from datetime import timedelta
 
-from compliance import plan_compliance, to_date
+from compliance import dating_start, plan_compliance, to_date
 from domain import parse_time_to_sec
 
 HISTORY_MONTHS = 12
@@ -158,7 +158,10 @@ def past_plans(plans, weeks_by_plan, runs, races):
         weeks = weeks_by_plan.get(plan["id"]) or []
         totals = None
         if weeks:
-            full = plan_compliance(weeks, runs, plan.get("plan_start"), plan["id"])
+            # Начало для окон недель (#96): без «Старта плана» — по подписи первой строки
+            start = dating_start(plan.get("plan_start"), weeks,
+                                 plan.get("race_date"), plan.get("created_at"))
+            full = plan_compliance(weeks, runs, start, plan["id"])
             totals = full["totals"] if full["dated"] else None
         result.append({
             "race_name": plan.get("race_name") or "",

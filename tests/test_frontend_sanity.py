@@ -2089,3 +2089,58 @@ def test_workout_kind_covers_sample_plan():
     assert days
     kinds = _workout_kinds(days)
     assert None not in kinds, [d for d, k in zip(days, kinds) if k is None]
+
+
+# ── Год подписи недели (#96): сервер и интерфейс считают одинаково ────────────
+
+def _dd_mm(first, count, fmt="%d.%m"):
+    from datetime import timedelta
+    return [{"start": (first + timedelta(days=7 * i)).strftime(fmt),
+             "end": (first + timedelta(days=7 * i + 6)).strftime(fmt)} for i in range(count)]
+
+
+def _label_year_cases():
+    from datetime import date
+    skipped = _dd_mm(date(2026, 9, 7), 30)
+    del skipped[15]
+    middle = _dd_mm(date(2026, 9, 7), 30)
+    middle[10] = {}
+    return [
+        ({"plan_start": "2026-01-05"}, _dd_mm(date(2026, 1, 5), 30)),
+        ({"plan_start": "2026-09-07"}, _dd_mm(date(2026, 9, 7), 52)),
+        ({"created_at": "2026-10-15T09:00:00Z"}, _dd_mm(date(2026, 10, 19), 13)),
+        ({"race_date": "2027-04-26", "created_at": "2025-01-01T00:00:00Z"}, _dd_mm(date(2026, 11, 23), 22)),
+        ({"plan_start": "2026-11-30"}, _dd_mm(date(2026, 11, 30), 6)),
+        ({}, _dd_mm(date(2026, 1, 5), 30, "%d.%m.%Y")),
+        ({"race_date": "2030-01-01"}, _dd_mm(date(2026, 1, 5), 10, "%Y-%m-%d")),
+        ({"plan_start": "2026-09-07"}, skipped),
+        ({"plan_start": "2026-09-07"}, middle),
+        ({"race_date": "2027-01-10", "created_at": "2026-11-28"}, [{}] + _dd_mm(date(2026, 12, 7), 5)),
+        ({"plan_start": "2026-10-04"}, [{"start": "04.10", "end": "04.10"}, {"start": "05.10", "end": "11.10"},
+                                        {"start": "10.10", "end": "16.10"}]),
+        ({"plan_start": "2026-05-04"}, [{"mon": "10 км"}, {"mon": "12 км"}]),
+        ({}, _dd_mm(date(2026, 5, 10), 6)),
+        ({"plan_start": "не дата", "created_at": "2026-10-15"}, _dd_mm(date(2026, 10, 19), 13)),
+    ]
+
+
+def test_label_year_windows_match_between_server_and_interface():
+    import json
+    import compliance
+    cases = _label_year_cases()
+    server = []
+    for card, weeks in cases:
+        start = compliance.dating_start(card.get("plan_start"), weeks, card.get("race_date"),
+                                        card.get("created_at"))
+        server.append([[s.isoformat(), e.isoformat()] for s, e in compliance.week_windows(weeks, start)])
+    js = APP_JS.read_text(encoding="utf-8")
+    funcs = "\n}\n".join(_fn(js, name) for name in (
+        "localDate", "localIso", "addDays", "labelToDate", "datingCard", "datingStart",
+        "planStartDate", "planAnchor", "weekStarts", "weekWindows")) + "\n}\n"
+    script = ("let PLAN = null, ACTIVE_PLAN = null, _planBackup = null, _importedRace = null;\n" + funcs
+              + f"const CASES = {json.dumps(cases, ensure_ascii=False)};\n"
+              + "console.log(JSON.stringify(CASES.map(([card, weeks]) => { ACTIVE_PLAN = card; PLAN = weeks;"
+              + " return weekWindows().map(([s, e]) => [localIso(s), localIso(e)]); })));")
+    interface = _run_js(script)
+    for (card, weeks), srv, ui in zip(cases, server, interface):
+        assert srv == ui, (card, weeks[:2], srv[:3], ui[:3])

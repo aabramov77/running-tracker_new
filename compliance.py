@@ -51,7 +51,8 @@ _LABEL_RE = re.compile(r"^\s*(\d{1,2})[.\-/](\d{1,2})(?:[.\-/](\d{2,4}))?\s*$")
 
 def label_to_date(label, year_hint=None):
     """Подпись недели → date. Год в «11.05» отсутствует — берём ближайший
-    к plan_start, чтобы план, переходящий через Новый год, не разъезжался.
+    к year_hint, ожидаемой дате строки: план через Новый год не разъезжается.
+    Какой ориентир у какой строки — решает week_windows (#96).
     """
     iso = to_date(label)
     if iso:
@@ -113,9 +114,18 @@ def week_windows(weeks, plan_start=None):
     """
     weeks = weeks or []
     zero = plan_week_zero(plan_start, weeks)
-    starts = [label_to_date((row or {}).get("start"), plan_start)
-              or zero + timedelta(days=7 * idx)
-              for idx, row in enumerate(weeks)]
+    # Год подписи «ДД.ММ» — ближайший к ожидаемой дате строки (#96): у первой
+    # подписанной — по началу плана, у следующих — по предыдущей подписанной
+    # строке плюс неделя на каждую строку между ними. С одним ориентиром на
+    # все строки всё, что дальше полугода от него, уезжало в соседний год.
+    starts, prev = [], None
+    for idx, row in enumerate(weeks):
+        hint = (prev[1] + timedelta(days=7 * (idx - prev[0])) if prev
+                else zero + timedelta(days=7 * idx))
+        labelled = label_to_date((row or {}).get("start"), hint)
+        if labelled:
+            prev = (idx, labelled)
+        starts.append(labelled or zero + timedelta(days=7 * idx))
 
     windows = []
     for row, first in zip(weeks, starts):
@@ -128,6 +138,31 @@ def week_windows(weeks, plan_start=None):
                 last = other - timedelta(days=1)
         windows.append((first, last))
     return windows
+
+
+def dating_start(plan_start=None, weeks=None, race_date=None, created_at=None):
+    """Начало плана, от которого читается год подписей «ДД.ММ» (#96), — ISO
+    или None. Его передают в расчёт окон вместо голого plan_start.
+
+    «Старт плана» из карточки — если он задан. Без него — подпись первой
+    строки: год для неё ближайший к дате гонки за вычетом недель плана
+    (последняя строка — неделя гонки), а без даты гонки — к дате создания
+    плана. Прежде ориентиром была одна дата 10.05.2026 на всех, и с конца
+    2026 года новые планы без старта уезжали в прошлый год. Дата гонки
+    важнее даты создания: план могут завести задним числом.
+
+    Подписи у первой строки нет или подсказать нечем — None: план читается
+    как раньше, а без подписи первой строки и старта остаётся недатированным.
+    """
+    explicit = to_date(plan_start)
+    if explicit:
+        return explicit.isoformat()
+    weeks = weeks or []
+    first = (weeks[0] or {}).get("start") if weeks else None
+    race = to_date(race_date)
+    hint = race - timedelta(days=7 * (len(weeks) - 1)) if race else to_date(created_at)
+    labelled = label_to_date(first, hint) if first and hint else None
+    return labelled.isoformat() if labelled else None
 
 
 def week_window(weeks, idx, plan_start=None):

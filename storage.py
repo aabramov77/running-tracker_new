@@ -25,7 +25,7 @@ from config import (ADMIN_EMAILS, AI_PLAN_CHUNK_WEEKS, AI_PLAN_PARALLEL, BUCKET_
                     LLM_DEFAULT_EFFORT, LLM_EFFORT_LEVELS, LLM_MAX_TOKENS,
                     MAX_PENDING, REGISTRY_TTL_SEC, USERS_REGISTRY)
 from compliance import (DEFAULT as UNDATED, anchor_source,
-                        current_week_idx, plan_compliance,
+                        current_week_idx, dating_start, plan_compliance,
                         planned_for_date, to_date, week_days, week_window,
                         week_windows)
 from domain import (DIST_LABEL_KM, FEEL_LABELS, HR_ZONE_BOUNDS, MEMORY_FACTS_MAX,
@@ -1862,7 +1862,7 @@ def plan_for_date(bucket, sub, index, day):
     for plan in index.get("plans", []):
         plan_id = plan.get("id")
         weeks = read_plan_weeks(bucket, sub, plan_id) if plan_id else []
-        plan_start = plan.get("plan_start")
+        plan_start = plan_dating_start(plan, weeks)
         if not weeks or anchor_source(plan_start, weeks) == UNDATED:
             continue
         active_dated = active_dated or plan_id == active_id
@@ -2290,12 +2290,22 @@ def build_plan_compliance(bucket, sub, plan_id):
         return None
 
     weeks = read_plan_weeks(bucket, sub, plan_id)
-    plan_start = plan.get("plan_start")
-    result = plan_compliance(weeks, read_runs(bucket, sub), plan_start, plan_id)
+    start = plan_dating_start(plan, weeks)
+    result = plan_compliance(weeks, read_runs(bucket, sub), start, plan_id)
     result["plan_id"] = plan_id
-    result["plan_start"] = plan_start or ""
-    result["current_week"] = current_week_idx(plan_start, len(weeks), weeks=weeks)
+    result["plan_start"] = plan.get("plan_start") or ""     # как в карточке — для формы
+    result["current_week"] = current_week_idx(start, len(weeks), weeks=weeks)
     return result
+
+
+def plan_dating_start(plan, weeks):
+    """Начало плана для расчёта окон недель (#96): «Старт плана» карточки, а
+    без него — подпись первой строки с годом по дате гонки или по дате
+    создания плана (compliance.dating_start). Окна недель считаются только от
+    него: голый plan_start без старта уводил подписи «ДД.ММ» в чужой год."""
+    plan = plan or {}
+    return dating_start(plan.get("plan_start"), weeks,
+                        plan.get("race_date"), plan.get("created_at"))
 
 
 def build_plan_weather(bucket, sub, plan_id):
@@ -2308,8 +2318,8 @@ def build_plan_weather(bucket, sub, plan_id):
     if not plan:
         return None
     profile = read_athlete_profile(bucket, sub)[0]
-    report = weather_report(profile, read_plan_weeks(bucket, sub, plan_id),
-                            plan.get("plan_start"))
+    weeks = read_plan_weeks(bucket, sub, plan_id)
+    report = weather_report(profile, weeks, plan_dating_start(plan, weeks))
     report["plan_id"] = plan_id
     return report
 
@@ -2619,17 +2629,19 @@ def build_llm_context(bucket, sub):
                 plan = plan_data["weeks"]
                 plan_version = plan_data["version"]
 
+    # Начало плана для окон недель (#96) — одно на погоду, неделю и план/факт
+    plan_start = plan_dating_start(active_plan, plan or [])
+
     # Погода (#72) к дням активного плана. Сбой провайдера не роняет ход ИИ:
     # блока прогноза в промпте просто не будет.
     weather = None
     if profile.get("location"):
         try:
-            weather = weather_report(profile, plan or [], (active_plan or {}).get("plan_start"))
+            weather = weather_report(profile, plan or [], plan_start)
         except Exception:
             logging.exception("weather: прогноз для контекста ИИ не собран")
 
-    week_idx = current_plan_week_idx(active_plan.get("plan_start") if active_plan else None,
-                                     len(plan) if plan else 0, weeks=plan)
+    week_idx = current_plan_week_idx(plan_start, len(plan) if plan else 0, weeks=plan)
     current_week = plan[week_idx] if plan and 0 <= week_idx < len(plan) else None
     next_week = plan[week_idx + 1] if plan and (week_idx + 1) < len(plan) else None
 
@@ -2653,8 +2665,7 @@ def build_llm_context(bucket, sub):
     # от чего отталкиваются на ближайшей неделе.
     compliance = None
     if plan:
-        full = plan_compliance(plan, all_runs,
-                               (active_plan or {}).get("plan_start"), plan_id)
+        full = plan_compliance(plan, all_runs, plan_start, plan_id)
         if full["dated"]:
             first = max(0, week_idx - 3)
             compliance = {
@@ -2681,7 +2692,7 @@ def build_llm_context(bucket, sub):
         "plan_id": plan_id,
         "plan_version": plan_version,
         "plan_weeks": plan or [],
-        "plan_start": (active_plan or {}).get("plan_start"),
+        "plan_start": plan_start,       # начало для окон недель (#96), не поле карточки
         "race": {f: (active_plan or {}).get(f, "") for f in PLAN_META_FIELDS},
         "heuristics": {
             "avg_pace_min_per_km": avg_pace,
@@ -3623,7 +3634,7 @@ def build_run_focus(bucket, sub, run, ctx):
     elif plan_id:
         plan = find_plan(read_plans_index(bucket, sub), plan_id)
         weeks = read_plan_weeks(bucket, sub, plan_id) if plan else []
-        plan_start = (plan or {}).get("plan_start")
+        plan_start = plan_dating_start(plan, weeks)
     else:
         weeks, plan_start = [], None
     hit = planned_for_date(weeks, run.get("date"), plan_start)

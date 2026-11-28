@@ -212,15 +212,34 @@ function localIso(d) {
   const p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
-// В предпросмотре импорта и черновика ИИ (#69) недели — чужого плана: подписи
-// «ДД.ММ» читаются с годом от его начала, а не от начала активного.
+// Карточка, по которой читается год подписей (#96). В предпросмотре импорта и
+// черновика ИИ (#69) недели — чужие: гонка из файла, а без неё — даты
+// активного плана, куда импорт можно сохранить; создаётся план сейчас.
+function datingCard() {
+  if (_planBackup === null) return ACTIVE_PLAN || {};
+  const race = _importedRace || {};
+  return { plan_start: race.plan_start || ACTIVE_PLAN?.plan_start,
+           race_date: race.race_date || ACTIVE_PLAN?.race_date,
+           created_at: localIso(new Date()) };
+}
+// Начало плана, от которого читается год подписей «ДД.ММ», — зеркало
+// dating_start в compliance.py (#96): «Старт плана», иначе подпись первой
+// строки с годом по дате гонки минус недели плана, а без неё — по дате
+// создания плана. null — подсказать нечем.
+function datingStart(card, weeks) {
+  const explicit = localDate(card.plan_start);
+  if (explicit) return explicit;
+  const first = weeks && weeks.length ? (weeks[0] || {}).start : null;
+  const race = localDate(card.race_date);
+  const hint = race ? addDays(race, -7 * (weeks.length - 1)) : localDate(card.created_at);
+  return first && hint ? labelToDate(first, hint) : null;
+}
 function planStartDate() {
-  return localDate((_importedRace && _importedRace.plan_start) || ACTIVE_PLAN?.plan_start)
-    || localDate('2026-05-10');
+  return datingStart(datingCard(), PLAN || []) || localDate('2026-05-10');
 }
 // Подпись недели «11.05» / «11.05.2026» / «2026-05-11» → Date. Год у первого
-// формата отсутствует — берём ближайший к plan_start, чтобы план через
-// Новый год не разъезжался.
+// формата отсутствует — берём ближайший к hint, ожидаемой дате строки: план
+// через Новый год не разъезжается. Какой hint у какой строки — weekStarts.
 function labelToDate(label, hint) {
   const iso = localDate(label);
   if (iso) return iso;
@@ -242,13 +261,20 @@ function planAnchor() {
   const labelled = PLAN && PLAN.length ? labelToDate(PLAN[0].start, start) : null;
   return labelled || start;
 }
-// Первый день строки i — из её собственной подписи, чтобы подпись и расчёт
-// не разъезжались. Без подписи отсчитываем по семь дней от начала плана.
-function weekStart(i) {
+// Первые дни строк — из их собственных подписей, чтобы подпись и расчёт не
+// разъезжались. Без подписи отсчитываем по семь дней от начала плана. Год
+// подписи «ДД.ММ» — ближайший к ожидаемой дате (#96): у первой подписанной
+// строки — по началу плана, у следующих — по предыдущей подписанной плюс
+// неделя на каждую строку между ними. Зеркало week_windows в compliance.py.
+function weekStarts() {
   const anchor = planAnchor();
-  const labelled = (PLAN && PLAN[i]) ? labelToDate(PLAN[i].start, anchor) : null;
-  return labelled ||
-    new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + 7 * i);
+  let prev = null;          // [индекс, дата] последней подписанной строки
+  return (PLAN || []).map((row, i) => {
+    const hint = prev ? addDays(prev[1], 7 * (i - prev[0])) : addDays(anchor, 7 * i);
+    const labelled = labelToDate((row || {}).start, hint);
+    if (labelled) prev = [i, labelled];
+    return labelled || addDays(anchor, 7 * i);
+  });
 }
 function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
 // Окна строк плана: [[первый день, последний], …] — зеркало week_windows из
@@ -257,7 +283,7 @@ function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDat
 // Иначе день принадлежал бы двум строкам сразу.
 //   naive — окна по одним подписям, без обрезки по соседним строкам.
 function weekWindows(naive) {
-  const starts = (PLAN || []).map((_, i) => weekStart(i));
+  const starts = weekStarts();
   return starts.map((s, i) => {
     let e = addDays(s, 6);
     const labelled = labelToDate(PLAN[i].end, s);
@@ -2982,8 +3008,9 @@ async function restoreRace(id) {
 // с подписями недель не совпадала.
 function weekBuckets(runsList, n) {
   const wins = weekWindows();
+  const anchor = planAnchor();     // недели за концом плана — по семь дней от начала
   const bounds = Array.from({length: n}, (_, i) =>
-    wins[i] || [weekStart(i), addDays(weekStart(i), 6)]);
+    wins[i] || [addDays(anchor, 7 * i), addDays(anchor, 7 * i + 6)]);
   const km = Array(n).fill(0);
   runsList.forEach(r => {
     const d = localDate(r.date);

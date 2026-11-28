@@ -502,3 +502,137 @@ def test_storage_delegates_to_compliance(storage_module):
     """storage.current_plan_week_idx остаётся публичным именем (#36)."""
     assert storage_module.current_plan_week_idx("2026-05-10", 13) == \
         c.current_week_idx("2026-05-10", 13)
+
+
+# ── Год подписи недели (#96) ──────────────────────────────────────────────────
+#
+# Подпись «ДД.ММ» без года получает год, ближайший к ожидаемой дате строки:
+# у первой — к началу плана, у следующих — к предыдущей подписанной строке.
+# Начало плана без «Старта плана» — подпись первой строки с годом по дате
+# гонки, а без неё — по дате создания плана.
+
+def _dd_mm_plan(first, count, step=7, fmt="%d.%m"):
+    from datetime import timedelta
+    return [{"start": (first + timedelta(days=step * i)).strftime(fmt),
+             "end": (first + timedelta(days=step * i + 6)).strftime(fmt)}
+            for i in range(count)]
+
+
+def _windows(weeks, plan_start=None, race_date=None, created_at=None):
+    return c.week_windows(weeks, c.dating_start(plan_start, weeks, race_date, created_at))
+
+
+def test_long_plan_from_january_stays_in_its_year():
+    """Сценарий из #96: 30 недель от 05.01.2026, недели 28–30 — июль 2026."""
+    weeks = _dd_mm_plan(date(2026, 1, 5), 30)
+    wins = _windows(weeks, "2026-01-05")
+    assert all(s.year == 2026 and e.year == 2026 for s, e in wins)
+    assert wins[27][0] == date(2026, 7, 13) and wins[29][1] == date(2026, 8, 2)
+
+
+def test_long_plan_binds_runs_of_its_own_year_only():
+    weeks = _dd_mm_plan(date(2026, 1, 5), 30)
+    start = c.dating_start("2026-01-05", weeks)
+    weeks[28]["mon"] = "8 км легко"
+    assert c.planned_for_date(weeks, "2026-07-20", start) == (28, "mon", "8 км легко")
+    assert c.planned_for_date(weeks, "2025-07-20", start) is None
+
+
+def test_year_long_plan_from_september():
+    weeks = _dd_mm_plan(date(2026, 9, 7), 52)
+    wins = _windows(weeks, "2026-09-07")
+    march = next(s for s, _ in wins if (s.month, s.day) == (3, 15))
+    assert march == date(2027, 3, 15)
+    assert wins[-1][0] == date(2027, 8, 30)
+
+
+def test_plan_without_start_reads_year_from_creation_date():
+    """Найдено на стенде #94: 13 недель с 19.10.2026 без «Старта плана»."""
+    weeks = _dd_mm_plan(date(2026, 10, 19), 13)
+    start = c.dating_start("", weeks, race_date="", created_at="2026-10-15T09:00:00Z")
+    assert start == "2026-10-19"
+    wins = c.week_windows(weeks, start)
+    assert [s.year for s, _ in wins] == [2026] * 11 + [2027] * 2
+    assert c.current_week_idx(start, len(weeks), today="2026-11-28", weeks=weeks) == 5
+
+
+def test_plan_without_start_reads_year_from_race_date():
+    weeks = _dd_mm_plan(date(2026, 11, 23), 22)
+    start = c.dating_start(None, weeks, race_date="2027-04-26", created_at="2025-01-01T00:00:00Z")
+    assert start == "2026-11-23"                      # дата гонки важнее даты создания
+    assert c.week_windows(weeks, start)[-1][0] == date(2027, 4, 19)
+
+
+def test_plan_across_new_year_reads_as_before():
+    weeks = _dd_mm_plan(date(2026, 11, 30), 6)
+    wins = _windows(weeks, "2026-11-30")
+    assert wins[5][0] == date(2027, 1, 4)
+    assert c.label_to_date("05.01", "2026-11-30") == date(2027, 1, 5)
+
+
+@pytest.mark.parametrize("fmt", ["%d.%m.%Y", "%Y-%m-%d"])
+def test_labels_with_year_ignore_the_hints(fmt):
+    weeks = _dd_mm_plan(date(2026, 1, 5), 30, fmt=fmt)
+    assert _windows(weeks, "", race_date="2030-01-01", created_at="2010-01-01") == \
+        _windows(weeks, "2026-01-05")
+    assert _windows(weeks)[29][0] == date(2026, 7, 27)
+
+
+def test_skipped_week_in_labels_keeps_the_year():
+    """Неделя пропущена в подписях: ожидаемая дата идёт от предыдущей строки."""
+    weeks = _dd_mm_plan(date(2026, 9, 7), 30)
+    del weeks[15]                                     # 21.12 пропущена
+    wins = _windows(weeks, "2026-09-07")
+    assert wins[15][0] == date(2026, 12, 28) and wins[16][0] == date(2027, 1, 4)
+
+
+def test_unlabelled_row_in_the_middle_counts_from_the_anchor():
+    weeks = _dd_mm_plan(date(2026, 9, 7), 30)
+    weeks[10] = {}
+    wins = _windows(weeks, "2026-09-07")
+    assert wins[10][0] == date(2026, 11, 16)
+    assert wins[29][0] == date(2027, 3, 29)
+
+
+def test_plan_without_first_label_and_start_stays_undated():
+    weeks = [{}] + _dd_mm_plan(date(2026, 12, 7), 5)
+    assert c.dating_start("", weeks, race_date="2027-01-10", created_at="2026-11-28") is None
+    assert c.anchor_source(None, weeks) == c.DEFAULT
+
+
+def test_dating_start_keeps_an_explicit_plan_start():
+    weeks = _dd_mm_plan(date(2026, 10, 19), 13)
+    assert c.dating_start("2026-10-12", weeks, "2027-01-17", "2025-01-01") == "2026-10-12"
+    assert c.dating_start("не дата", weeks, None, "2026-10-15") == "2026-10-19"
+    assert c.dating_start("", weeks) is None           # подсказать нечем — как раньше
+
+
+_DATING_CALLS = ("week_windows", "plan_compliance", "current_week_idx", "current_plan_week_idx",
+                 "planned_for_date", "weather_report", "ai_plan_window", "anchor_source",
+                 "week_window", "plan_week_zero")
+
+
+def _call_args(src, name):
+    """Тексты аргументов всех вызовов name(...) в src, со вложенными скобками."""
+    import re
+    out = []
+    for m in re.finditer(r"(?<![\w.])%s\(" % name, src):
+        depth, j = 1, m.end()
+        while j < len(src) and depth:
+            depth += {"(": 1, ")": -1}.get(src[j], 0)
+            j += 1
+        out.append(src[m.end():j - 1])
+    return out
+
+
+@pytest.mark.parametrize("module", ["storage.py", "history.py"])
+def test_week_windows_never_get_a_bare_plan_start(module):
+    """#96: окна недель считаются от plan_dating_start / dating_start, а не от
+    поля карточки: без «Старта плана» оно уводило подписи «ДД.ММ» в чужой год."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / module).read_text(encoding="utf-8")
+    for name in _DATING_CALLS:
+        for args in _call_args(src, name):
+            assert 'get("plan_start")' not in args, f"{module}: {name}({args})"
+    assert '"plan_start": (active_plan or {}).get("plan_start")' not in src
+    assert "plan_start = plan.get(\"plan_start\")" not in src

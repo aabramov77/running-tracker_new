@@ -431,6 +431,57 @@ def test_new_run_without_plan_is_bound_by_its_date(api, patched_api, fake_bucket
     assert _save_run(api, id=2, date="2026-09-10")["plan_id"] is None   # план закончился
 
 
+def _dd_mm_weeks(first, count):
+    """Недели плана с подписями «ДД.ММ» без года, по семь дней от first."""
+    from datetime import timedelta
+    return [{"w": i + 1, "start": (first + timedelta(days=7 * i)).strftime("%d.%m"),
+             "end": (first + timedelta(days=7 * i + 6)).strftime("%d.%m"), "mon": "8 км легко"}
+            for i in range(count)]
+
+
+def test_long_plan_binds_runs_of_its_own_year(api, patched_api, fake_bucket):
+    """#96: план с 05.01.2026 на 30 недель — пробежка 20.07.2026 в нём, а
+    20.07.2025 — нет (год подписи «20.07» больше не уезжает в прошлый)."""
+    from datetime import date
+    plan = patched_api.create_plan(fake_bucket, "u1", {"race_name": "Long", "plan_start": "2026-01-05"})
+    patched_api.save_plan_weeks(fake_bucket, "u1", plan["id"], _dd_mm_weeks(date(2026, 1, 5), 30), "seed")
+    assert _save_run(api, id=1, date="2026-07-20")["plan_id"] == plan["id"]
+    assert _save_run(api, id=2, date="2025-07-20")["plan_id"] is None
+
+
+def test_plan_without_start_takes_the_year_from_the_race_date(api, patched_api, fake_bucket):
+    """#96: без «Старта плана» год первой строки — по дате гонки минус недели плана."""
+    from datetime import date
+    plan = patched_api.create_plan(fake_bucket, "u1", {"race_name": "HM", "race_date": "2027-04-26"})
+    patched_api.save_plan_weeks(fake_bucket, "u1", plan["id"], _dd_mm_weeks(date(2026, 11, 23), 22), "seed")
+    data = json.loads(api(FakeRequest("GET", f"/plans/{plan['id']}/compliance"))[0])
+    assert data["dated"] is True and data["plan_start"] == ""      # поле карточки — как было
+    assert data["weeks"][0]["start"] == "2026-11-23"
+    assert data["weeks"][-1]["start"] == "2027-04-19"
+
+
+def test_plan_without_start_and_race_takes_the_year_from_its_creation(
+        api, patched_api, fake_bucket, storage_module, monkeypatch):
+    """#96, найдено на стенде #94: 13 недель с 19.10.2026 без старта и даты гонки,
+    план создан 15.10.2026 — недели 4–11 больше не уезжают в 2025 год."""
+    from datetime import date, datetime
+
+    class Created(datetime):
+        @classmethod
+        def utcnow(cls):
+            return datetime(2026, 10, 15, 9, 0)
+
+    with monkeypatch.context() as m:
+        m.setattr(storage_module, "datetime", Created)
+        plan = patched_api.create_plan(fake_bucket, "u1", {"race_name": "Осень"})
+    assert plan["created_at"].startswith("2026-10-15")
+    patched_api.save_plan_weeks(fake_bucket, "u1", plan["id"], _dd_mm_weeks(date(2026, 10, 19), 13), "seed")
+    data = json.loads(api(FakeRequest("GET", f"/plans/{plan['id']}/compliance"))[0])
+    starts = [w["start"] for w in data["weeks"]]
+    assert starts[3] == "2026-11-09" and starts[10] == "2026-12-28" and starts[12] == "2027-01-11"
+    assert _save_run(api, id=1, date="2026-11-24")["plan_id"] == plan["id"]
+
+
 def test_explicit_null_saves_a_run_without_a_plan(api, patched_api, fake_bucket):
     _dated_plan(patched_api, fake_bucket)
     assert _save_run(api, id=1, plan_id=None)["plan_id"] is None
