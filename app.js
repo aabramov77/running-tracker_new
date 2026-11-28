@@ -1000,7 +1000,7 @@ function clearLog() {
 const PLAN_TYPES = [['dev','Развитие'],['peak','Пик'],['taper','Тейпер'],['load','Разгрузка'],['race','Старт']];
 // Порядок дней недели плана (7 дней, Пн→Вс). #23
 const PLAN_DAYS = [['mon','Пн'],['tue','Вт'],['wed','Ср'],['thu','Чт'],['fri','Пт'],['sat','Сб'],['sun','Вс']];
-const PLAN_COLSPAN = 4 + PLAN_DAYS.length;   // Нед + Даты + Акцент + км + дни = 11
+const PLAN_COLSPAN = 3 + PLAN_DAYS.length;   // Неделя + Фаза + Км + дни = 10 (#94)
 
 // План против факта (#41). Считается на бэкенде, здесь только отображается.
 let COMPLIANCE = null;
@@ -1104,25 +1104,13 @@ function wxShortHtml(day) {
   return `<div class="pw-wx wx-${escapeHtml(day.level)}">${parts.join(' · ')}</div>`;
 }
 
-// Одежда одной строкой для ячейки таблицы: обычные кроссовки не называем.
-function wxWearText(c) {
-  if (!c) return '';
-  return [c.top, c.bottom, c.hands, c.head, c.feet === 'кроссовки' ? '' : c.feet, ...(c.extra || [])]
-    .filter(Boolean).join(', ');
-}
-
-// Ячейка строки «Погода» под неделей в таблице плана.
-function wxCellHtml(day) {
+// Кратко — в ячейке дня таблицы плана (#94): значок и температура, место —
+// только если правила увели с улицы. Подробности — в листе дня.
+function wxCellShortHtml(day) {
   if (!day) return '';
-  const r = day.weather.at_run;
-  const venue = wxVenueHtml(day);
-  const wear = wxWearText(day.clothing);
-  return `<div class="wx-cell wx-${escapeHtml(day.level)}">
-      <div class="wx-t">${escapeHtml(day.weather.icon)} ${wxDeg(r.t)}</div>
-      <div class="wx-sub">ощ. ${wxDeg(r.feels)}${r.wind >= 5 ? `, ${Number(r.wind)} м/с` : ''}</div>
-      ${venue ? `<div class="wx-venue">${venue}</div>` : ''}
-      ${wear ? `<div class="wx-wear">${escapeHtml(wear)}</div>` : ''}
-    </div>`;
+  const v = day.venue;
+  const moved = v && v.code !== 'outdoor' ? ` · ${VENUE_ICON[v.code] || ''} ${escapeHtml(v.label)}` : '';
+  return `<span class="pd-wx wx-${escapeHtml(day.level)}">${escapeHtml(day.weather.icon)} ${wxDeg(day.weather.at_run.t)}${moved}</span>`;
 }
 
 // Полностью — лист дня и экран «Сегодня»: погода, место, одежда по зонам, пометки.
@@ -1180,9 +1168,21 @@ function renderPlan() {
   renderToday();
 }
 
+// Прошедшие недели свёрнуты (#94). Раскрытие помнится до смены плана.
+let planPastOpen = false;
+let planPastPlanId = null;
+
+function togglePlanPast() {
+  planPastOpen = !planPastOpen;
+  renderPlanTable();
+}
+
 function renderPlanTable() {
   const body = document.getElementById('plan-body');
+  const legend = document.getElementById('plan-legend');
   renderWeatherNote();
+  document.getElementById('plan-head').innerHTML = planHeadHtml(planEditMode);
+  legend.innerHTML = '';
 
   // ── Режим конструктора (может быть 0 строк) ──
   if (planEditMode) {
@@ -1201,7 +1201,35 @@ function renderPlanTable() {
 
   // ── Обычный просмотр ──
   renderComplianceNote();
-  body.innerHTML = planViewRowsHtml(PLAN, compliantWeeks(), getCurrentWeek(), WEATHER);
+  if (planPastPlanId !== activePlanId()) { planPastOpen = false; planPastPlanId = activePlanId(); }
+  legend.innerHTML = planLegendHtml(WEATHER);
+  body.innerHTML = planViewRowsHtml(PLAN, compliantWeeks(), getCurrentWeek(), WEATHER,
+    { onDay: 'openDaySheet', pastOpen: planPastOpen, onTogglePast: 'togglePlanPast' });
+}
+
+// Шапка таблицы плана — общая у спортсмена и тренера (#94). В конструкторе
+// вместо «Км» поля фазы и фокуса, колонок столько же — 10.
+function planHeadHtml(editing) {
+  const days = PLAN_DAYS.map(([, label]) => `<th>${label}</th>`).join('');
+  return editing
+    ? `<tr><th>Нед</th><th>Даты</th><th>Фокус и фаза</th>${days}</tr>`
+    : `<tr><th class="pc-week">Неделя</th><th class="pc-phase">Фаза</th>`
+      + `<th class="pc-km" title="Факт и план за неделю, км">Км</th>${days}</tr>`;
+}
+
+// Легенда над планом (#94): типы тренировок, отметки факта и подпись
+// прогноза — источник Open-Meteo обязан быть подписан.
+function planLegendHtml(weather) {
+  const kinds = WORKOUT_KINDS.map(([k, label]) =>
+    `<span class="lg-item"><span class="lg-swatch kind-${k}"></span>${label}</span>`).join('');
+  const marks = '<span class="lg-item"><b class="pd-done">✓</b> выполнено, км</span>'
+    + '<span class="lg-item"><b class="pd-missed">−</b> пропущено</span>'
+    + '<span class="lg-item"><b class="pd-extra">+</b> вне плана</span>';
+  const hasWx = weather && weather.status === 'ok' && (weather.days || []).length;
+  const where = hasWx && weather.location?.name ? ` · ${escapeHtml(weather.location.name)}` : '';
+  const wx = hasWx
+    ? `<span class="lg-item lg-wx">🌦 Погода на ${escapeHtml(weather.run_time)}${where} · ${WX_SOURCE}</span>` : '';
+  return `<div class="plan-legend-row" aria-label="Обозначения">${kinds}${marks}${wx}</div>`;
 }
 
 // Строки конструктора плана. Как и planViewRowsHtml, зависит только от
@@ -1222,7 +1250,6 @@ function planEditRowsHtml(weeks, { onDelete, onAdd }) {
       </td>
       <td class="editable" style="min-width:64px">${inp(i,'start',r.start)}${inp(i,'end',r.end)}</td>
       <td class="editable" style="min-width:96px">${inp(i,'accent',r.accent)}${typeSel(i,r.type)}</td>
-      <td></td>
       ${PLAN_DAYS.map(([f]) => dayCell(i, f, r[f])).join('')}
     </tr>`).join('') +
     `<tr><td colspan="${PLAN_COLSPAN}" style="text-align:center;padding:10px">
@@ -1245,19 +1272,70 @@ function newPlanWeek(n) {
 
 // Общее для таблицы плана и мобильного списка дней (#48).
 const PLAN_BADGE = {dev:'badge-dev',peak:'badge-peak',taper:'badge-taper',load:'badge-load',race:'badge-race'};
-const PLAN_TYPE_LABEL = {dev:'Развитие',peak:'Пик',taper:'Тейпер',load:'Разгрузка',race:'Старт'};
+const PLAN_TYPE_LABEL = {dev:'Развитие',peak:'Пик',taper:'Подводка',load:'Разгрузка',race:'Старт'};
 
-// Отметка факта у дня. Показываем только для прошедших и текущей недели: у
-// будущих факта быть не может, и прочерки там читались бы как пропуски.
+// ── Тип тренировки дня (#94) ──
+// Подписи плашек в порядке легенды. Тип выводится из текста дня — в данных
+// плана его нет.
+const WORKOUT_KINDS = [['easy','Лёгкий'],['steady','Средний'],['intervals','Интервалы'],['long','Длительная'],['race','Старт']];
+
+// Объём, начиная с которого бег считается длительной. Тот же порог у
+// workout_kind в compliance.py (#72): плашка и совет по погоде не спорят.
+const LONG_RUN_KM = 16;
+
+/** Тип тренировки по тексту дня: 'race', 'long', 'intervals', 'steady',
+ *  'easy' или null. null — тип не распознан: плашки не будет, неверная
+ *  пометка хуже никакой. Пустой текст (отдых) — тоже null.
+ *  Правила проверяются по порядку, первое совпадение решает. */
+function workoutKind(text) {
+  let s = String(text ?? '').toLowerCase().replace(/ё/g, 'е');
+  if (!s.trim()) return null;
+  s = s.replace(/(\d)\s*[xх*]\s*(\d)/g, '$1×$2');
+  // «в темпе гонки», «темп старта» — это темп, а не сам старт
+  s = s.replace(/темп[а-я]*\s+(гонки|старта|забега|соревновани[йя])/g, 'темп');
+  const word = w => new RegExp(`(?<![а-я])(${w})(?![а-я])`).test(s);
+  if (word('старт|забег|соревнование|гонка|полумарафон|марафон')) return 'race';
+  if (/длительн|длинн|долг(ий|ая|ое)/.test(s)) return 'long';
+  // Объём дня — как parse_planned_day в compliance.py: у диапазона нижняя
+  // граница, несколько чисел с «км», повторы и время — объёма нет.
+  if (!/\d\s*×\s*\d|\d\s*(мин|ч(?![а-я])|час)/.test(s)) {
+    const range = s.match(/(?<![\d,.])(\d+(?:[.,]\d+)?)\s*[-–—]\s*\d+(?:[.,]\d+)?\s*км(?![а-я])/);
+    const single = s.match(/(?<![\d,.])\d+(?:[.,]\d+)?\s*км(?![а-я])/g) || [];
+    const km = range ? parseFloat(range[1].replace(',', '.'))
+      : single.length === 1 ? parseFloat(single[0].replace(',', '.')) : 0;
+    if (km >= LONG_RUN_KM) return 'long';
+  }
+  if (/интервал|повтор|фартлек|отрезк|пирамид/.test(s)) return 'intervals';
+  // Повторы N×D: отрезки в км и минутах, в метрах — от 200 м. 6×100 м и
+  // 4×80 м — ускорения после лёгкого бега, а не интервальная работа.
+  for (const m of s.matchAll(/\d+\s*×\s*(\d+(?:[.,]\d+)?)\s*(км|мин|м)(?![а-я])/g)) {
+    if (m[2] !== 'м' || parseFloat(m[1].replace(',', '.')) >= 200) return 'intervals';
+  }
+  if (/средн|темпов|темпе(?![а-я])|порог|пано|прогрессив/.test(s)) return 'steady';
+  if (/легк|восстанов|трусц|спокойн/.test(s)) return 'easy';
+  // Только целевой темп («8 км по 5:05–5:15») — ровный бег в заданном темпе
+  if (/(?<![а-я])по\s+\d{1,2}:\d\d/.test(s)) return 'steady';
+  return null;
+}
+
+// Отметка факта у дня — значком и словом (#94). Только у прошедших и текущей
+// недели: у будущих факта быть не может, и прочерки там читались бы как
+// пропуски. Сегодняшний и будущие дни текущей недели ещё не пропущены.
 function dayFactHtml(day, past) {
   if (!day || !past) return '';
   if (day.status === 'done')
-    return `<div style="font-size:11px;color:var(--c-accent)">✓ ${km1(day.actual_km)}</div>`;
-  if (day.status === 'missed')
-    return `<div style="font-size:11px;opacity:.45">—</div>`;
+    return `<span class="pd-fact pd-done">✓ ${km1(day.actual_km)}</span>`;
+  if (day.status === 'missed' && day.date < localIso(new Date()))
+    return `<span class="pd-fact pd-missed">− пропущено</span>`;
   if (day.status === 'extra')
-    return `<div style="font-size:11px;color:var(--c-blue)" title="Не было в плане">+${km1(day.actual_km)}</div>`;
+    return `<span class="pd-fact pd-extra" title="Не было в плане">+${km1(day.actual_km)} вне плана</span>`;
   return '';
+}
+
+// Плашка типа тренировки дня (#94); тип не распознан — пусто.
+function workoutKindHtml(text) {
+  const kind = workoutKind(text);
+  return kind ? `<span class="kind kind-${kind}">${Object.fromEntries(WORKOUT_KINDS)[kind]}</span>` : '';
 }
 
 // Плановый объём недели. «≥32» — точный объём из текста плана не вывести,
@@ -1268,27 +1346,35 @@ function plannedKmLabel(week) {
     : (week.complete ? '' : '?');
 }
 
+// Сводка недель до текущей для свёрнутой строки (#94). План — с «≥», если
+// среди недель есть неточная; процент — только по неделям с точным планом,
+// иначе неточная неделя занизила бы его знаменатель.
+function pastWeeksSummary(weeks) {
+  const sum = (list, key) => list.reduce((s, w) => s + (Number(w[key]) || 0), 0);
+  const exact = weeks.filter(w => w.complete && w.planned_km);
+  const planned = sum(weeks, 'planned_km');
+  return {
+    actual: sum(weeks, 'actual_km'),
+    planned: planned ? `${weeks.some(w => !w.complete) ? '≥' : ''}${km1(planned)}` : '',
+    pct: exact.length && sum(exact, 'planned_km')
+      ? Math.round(sum(exact, 'actual_km') / sum(exact, 'planned_km') * 100) : null,
+  };
+}
+
 // Строки таблицы плана с план/фактом. Зависит только от аргументов, поэтому
 // ею же рисуется план спортсмена на экране тренера (#44).
 //   plan  — недели плана; weeks — недели compliance или null; cw — индекс текущей;
-//   weather — ответ /weather или null (#72).
-function planViewRowsHtml(plan, weeks, cw, weather) {
+//   weather — ответ /weather или null (#72);
+//   onDay — имя обработчика нажатия на день (правка), onView — нажатие на день
+//   с прогнозом без права правки; без обоих дни только для чтения (#94);
+//   pastOpen, onTogglePast — раскрыты ли прошедшие недели и имя переключателя.
+function planViewRowsHtml(plan, weeks, cw, weather, { onDay, onView, pastOpen, onTogglePast } = {}) {
   const wx = weatherByDate(weather);
-  // Строка «Погода» под неделей (#72) — в тех же колонках дней. Прошедшие дни
-  // и дни без прогноза пустые; неделя без единого дня с прогнозом — без строки.
-  const wxRow = byField => {
-    const days = PLAN_DAYS.map(([f]) => wx[byField[f]?.date]);
-    if (!days.some(Boolean)) return '';
-    const where = weather.location?.name ? ` · ${escapeHtml(weather.location.name)}` : '';
-    return `<tr class="wx-row">
-      <td colspan="4" class="wx-label">🌦 Погода на ${escapeHtml(weather.run_time)}${where}
-        <div class="wx-src">${WX_SOURCE}</div></td>
-      ${days.map(d => `<td>${wxCellHtml(d)}</td>`).join('')}
-    </tr>`;
-  };
+  const today = localIso(new Date());
+  const label = Object.fromEntries(PLAN_DAYS);
 
-  const kmCell = (week, past) => {
-    if (!week) return '<td></td>';
+  const kmCell = (week, i) => {
+    if (!week) return '<td class="pc-km"></td>';
     const planned = plannedKmLabel(week);
     const reasons = [];
     if (week.unparsed) reasons.push(`интервалы или время (${Number(week.unparsed)})`);
@@ -1300,37 +1386,67 @@ function planViewRowsHtml(plan, weeks, cw, weather) {
       : week.planned_km
         ? ` title="Минимум по плану: ${km1(week.planned_km)} км. Точнее из текста не вывести${why}."`
         : ` title="Объём из текста плана не вывести${why}."`;
-    const head = `<div style="font-weight:500"${title}>${planned}</div>`;
-    if (!past) return `<td style="font-size:12px;white-space:nowrap">${head}</td>`;
+    if (i > cw)
+      return `<td class="pc-km"><div class="km-main"${title}>${planned}</div>`
+        + `${planned ? '<div class="km-sub">по плану</div>' : ''}</td>`;
     const over = week.complete && week.delta_km > 0;
-    const color = week.complete
-      ? (over ? 'var(--c-blue)' : 'var(--c-accent)') : 'var(--text-muted)';
-    const pct = week.pct === null ? '' :
-      `<div style="font-size:10px;opacity:.6">${Number(week.pct)}%</div>`;
-    return `<td style="font-size:12px;white-space:nowrap">${head}
-      <div style="color:${color}">${km1(week.actual_km)}</div>${pct}</td>`;
+    const color = week.complete ? (over ? 'var(--c-blue)' : 'var(--c-accent)') : 'var(--text-muted)';
+    const pct = i < cw && week.pct !== null ? ` · ${Number(week.pct)}%` : '';
+    return `<td class="pc-km"><div class="km-main" style="color:${color}">${km1(week.actual_km)}</div>`
+      + `${planned ? `<div class="km-sub"${title}>из ${planned}${pct}</div>` : ''}</td>`;
   };
 
-  const dayCell = (val, day, fact) =>
-    `<td style="font-size:12px${day==='wed'?';color:var(--c-blue)':''}${day==='sat'?';font-weight:500':''}">${escapeHtml(val ?? '')}${fact}</td>`;
+  const dayCell = (r, i, f, day, past) => {
+    const text = r[f] || '';
+    const forecast = day ? wx[day.date] : null;
+    const isToday = day && day.date === today;
+    const body = `<span class="sr-only">${label[f]}, неделя ${escapeHtml(r.w ?? i + 1)}: </span>`
+      + workoutKindHtml(text)
+      + `<span class="pd-text${text ? '' : ' pd-rest'}">${escapeHtml(text) || 'отдых'}</span>`
+      + dayFactHtml(day, past) + wxCellShortHtml(forecast);
+    const cls = `pd${isToday ? ' today' : ''}`;
+    const handler = onDay || (forecast && onView);
+    return handler
+      ? `<td class="pd-cell"><button type="button" class="${cls}" onclick="${handler}(${i},'${f}')">${body}</button></td>`
+      : `<td class="pd-cell"><div class="${cls}">${body}</div></td>`;
+  };
 
-  return plan.map((r,i) => {
+  // Недели до текущей сворачиваются в одну строку — только у датированного
+  // плана: без дат «прошедшие» недели угаданы (#94).
+  const collapse = !!(weeks && onTogglePast && cw > 0);
+  let pastRow = '';
+  if (collapse) {
+    const s = pastWeeksSummary(weeks.slice(0, cw));
+    const first = escapeHtml(plan[0].w ?? 1), last = escapeHtml(plan[cw - 1].w ?? cw);
+    const what = cw === 1 ? `Неделя ${first} пройдена` : `Недели ${first}–${last} пройдены`;
+    const km = `${km1(s.actual)}${s.planned ? ` из ${s.planned}` : ''} км${s.pct !== null ? ` · ${s.pct}%` : ''}`;
+    pastRow = `<tr class="pt-past"><td colspan="${PLAN_COLSPAN}">
+      <button type="button" class="pt-past-btn" onclick="${onTogglePast}()" aria-expanded="${pastOpen ? 'true' : 'false'}">
+        <span class="pt-chev" aria-hidden="true">›</span><span class="pt-what">${what}</span>
+        <span class="pt-km">${km}</span><span class="pt-act">${pastOpen ? 'Свернуть' : 'Показать'}</span>
+      </button></td></tr>`;
+  }
+
+  return pastRow + plan.map((r, i) => {
+    if (collapse && !pastOpen && i < cw) return '';
     const week = weeks ? weeks[i] : null;
     const past = i <= cw;
     const byField = {};
     (week?.days || []).forEach(d => { byField[d.field] = d; });
+    const dates = [r.start, r.end].filter(Boolean).map(escapeHtml).join('–');
     return `
-    <tr class="${i===cw?'current-week':''} ${r.type==='race'?'race-week':''}">
-      <td style="font-family:'DM Mono',monospace;font-weight:500">${escapeHtml(r.w ?? i+1)}</td>
-      <td style="white-space:nowrap;font-family:'DM Mono',monospace;font-size:11px">${escapeHtml(r.start ?? '')}<br>${escapeHtml(r.end ?? '')}</td>
-      <td><span class="badge ${PLAN_BADGE[r.type]||''}">${PLAN_TYPE_LABEL[r.type]||escapeHtml(r.type||'')}</span><br><span style="font-size:11px;opacity:.7">${escapeHtml(r.accent ?? '')}</span></td>
-      ${kmCell(week, past)}
-      ${PLAN_DAYS.map(([f]) => dayCell(r[f], f, dayFactHtml(byField[f], past))).join('')}
-    </tr>${wxRow(byField)}`;
+    <tr class="${i === cw ? 'current-week' : ''} ${r.type === 'race' ? 'race-week' : ''}">
+      <td class="pc-week"><div class="wk-n">${escapeHtml(r.w ?? i + 1)}</div><div class="wk-dates">${dates}</div>${
+        i === cw ? '<span class="wk-now">сейчас</span>' : ''}</td>
+      <td class="pc-phase"><span class="badge ${PLAN_BADGE[r.type] || ''}">${PLAN_TYPE_LABEL[r.type] || escapeHtml(r.type || '')}</span>${
+        r.accent ? `<div class="wk-focus">${escapeHtml(r.accent)}</div>` : ''}</td>
+      ${kmCell(week, i)}
+      ${PLAN_DAYS.map(([f]) => dayCell(r, i, f, byField[f], past)).join('')}
+    </tr>`;
   }).join('');
 }
 
-// ── План неделей (#48): на телефоне вместо таблицы из 11 колонок ──
+// ── План неделей (#48): на телефоне вместо таблицы ──
 let planWeekIdx = null;       // null — показывать текущую неделю
 let planWeekPlanId = null;    // для какого плана выбран planWeekIdx
 
@@ -1380,15 +1496,14 @@ function planWeekHtml(plan, weeks, cw, idx, { onStep, onToday, onDay, onView, we
   const rows = fields.map(f => {
     const day = byField[f];
     const date = day ? `${day.date.slice(8)}.${day.date.slice(5, 7)}` : '';
-    // Сегодняшний и будущие дни текущей недели ещё не пропущены
-    const pending = day && day.status === 'missed' && day.date >= today;
     const forecast = day ? wx[day.date] : null;
     const handler = onDay ? onDay : (forecast && onView);
     const open = handler ? ` onclick="${handler}(${idx},'${f}')"` : '';
+    // Сегодняшний и будущие дни текущей недели не пропущены — это решает dayFactHtml
     return `<div class="pw-day${day && day.date === today ? ' today' : ''}"${open}>
         <div class="pw-dow">${label[f]}<span>${escapeHtml(date)}</span></div>
-        <div class="pw-text">${escapeHtml(r[f] || '') || '<span class="pw-rest">—</span>'}${wxShortHtml(forecast)}</div>
-        <div class="pw-fact">${dayFactHtml(day, past && !pending)}</div>
+        <div class="pw-text">${workoutKindHtml(r[f])}${escapeHtml(r[f] || '') || '<span class="pw-rest">—</span>'}${wxShortHtml(forecast)}</div>
+        <div class="pw-fact">${dayFactHtml(day, past)}</div>
       </div>`;
   }).join('');
 
@@ -1419,12 +1534,23 @@ function dayNote(text, isError = false, id = 'day-sheet-msg') {
   el.style.display = text ? 'inline' : 'none';
 }
 
+// Заголовок листа дня (#94): день недели, дата, если план датирован, и неделя —
+// «Чт, 26 ноября · неделя 6». Общий у спортсмена и тренера.
+const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля',
+                    'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+function daySheetTitle(weeks, idx, field, weekLabel) {
+  const day = (((weeks || [])[idx] || {}).days || []).find(d => d.field === field);
+  const date = day ? localDate(day.date) : null;
+  return `${Object.fromEntries(PLAN_DAYS)[field]}${
+    date ? `, ${date.getDate()} ${MONTHS_GEN[date.getMonth()]}` : ''} · неделя ${weekLabel}`;
+}
+
 function openDaySheet(idx, field) {
   if (planEditMode || !PLAN || !PLAN[idx]) return;
   const r = PLAN[idx];
   dayEdit = { idx, field, was: r[field] || '' };
   document.getElementById('day-sheet-title').textContent =
-    `${Object.fromEntries(PLAN_DAYS)[field]} · неделя ${r.w ?? idx + 1}`;
+    daySheetTitle(compliantWeeks(), idx, field, r.w ?? idx + 1);
   document.getElementById('day-sheet-text').value = dayEdit.was;
   document.getElementById('day-sheet-wx').innerHTML =
     wxDetailHtml(dayWeather(compliantWeeks(), WEATHER, idx, field));
@@ -5146,6 +5272,8 @@ const COACH = { athletes: [], athlete: null, plans: [], activePlanId: null, plan
                 // План неделей на телефоне (#62): показанная неделя (null — текущая),
                 // для какого плана она выбрана, и открытый в листе день.
                 weekIdx: null, weekPlanId: null, dayEdit: null,
+                // Таблица (#94): раскрыты ли прошедшие недели и для какого плана
+                pastOpen: false, pastPlanId: null,
                 // Нагрузка (#66): открытого спортсмена и отметки списка
                 // {sub: {at, data, promise}}, см. coachCachedLoad.
                 load: null, loadError: false, loads: {} };
@@ -5408,8 +5536,7 @@ function coachOpenDay(idx, field) {
   if (!r || COACH.editing || !coachPlanEditable()) return;
   COACH.dayEdit = { athlete: COACH.athlete, planId: COACH.planId, idx, field,
                     was: r[field] || '', readOnly: false };
-  document.getElementById('coach-day-title').textContent =
-    `${Object.fromEntries(PLAN_DAYS)[field]} · неделя ${r.w ?? idx + 1}`;
+  document.getElementById('coach-day-title').textContent = coachDayTitle(idx, field);
   document.getElementById('coach-day-text').value = COACH.dayEdit.was;
   document.getElementById('coach-day-note').value = '';
   const btn = document.getElementById('coach-day-save');
@@ -5434,19 +5561,24 @@ function coachDaySheetMode(view) {
   });
 }
 
-// Тренер без права правки открывает день ради погоды (#72): лист только
-// для чтения, сохранить из него нечего.
+// Заголовок листа дня у тренера — с датой, если план датирован (#94).
+function coachDayTitle(idx, field) {
+  const c = COACH.compliance;
+  return daySheetTitle(c && c.dated ? c.weeks : null, idx, field, COACH.weeks[idx].w ?? idx + 1);
+}
+
+// Тренер без права правки открывает день только для чтения: ради погоды
+// (#72) и, на широком экране, чтобы прочитать день целиком (#94) — поэтому
+// и без прогноза. Сохранить из такого листа нечего.
 function coachViewDay(idx, field) {
   const r = COACH.weeks[idx];
-  const day = r ? coachDayWeather(idx, field) : null;
-  if (!day) return;
+  if (!r) return;
   COACH.dayEdit = { athlete: COACH.athlete, planId: COACH.planId, idx, field,
                     was: r[field] || '', readOnly: true };
-  document.getElementById('coach-day-title').textContent =
-    `${Object.fromEntries(PLAN_DAYS)[field]} · неделя ${r.w ?? idx + 1}`;
+  document.getElementById('coach-day-title').textContent = coachDayTitle(idx, field);
   document.getElementById('coach-day-text').value = COACH.dayEdit.was;
   coachDaySheetMode(true);
-  document.getElementById('coach-day-wx').innerHTML = wxDetailHtml(day);
+  document.getElementById('coach-day-wx').innerHTML = wxDetailHtml(coachDayWeather(idx, field));
   coachDayMsg('');
   document.getElementById('coach-day-sheet').classList.add('active');
 }
@@ -5809,7 +5941,8 @@ async function openCoachAthlete(index) {
   const cachedLoad = COACH.loads[athlete.sub];
   Object.assign(COACH, { athlete, plans: [], activePlanId: null, planId: null, weeks: [],
                          base: null, compliance: null, runs: [], runScope: 'plan',
-                         weekIdx: null, weekPlanId: null, error: 'Загрузка…',
+                         weekIdx: null, weekPlanId: null, pastOpen: false, pastPlanId: null,
+                         error: 'Загрузка…',
                          load: cachedLoad ? cachedLoad.data : null, loadError: false });
   chatClose('my');
   syncCoachTab();
@@ -6009,10 +6142,11 @@ function coachEmptyPlanHtml() {
 // конструктор (#60).
 function renderCoachPlanTable() {
   const body = document.getElementById('coach-plan-body');
-  document.getElementById('coach-plan-head').innerHTML =
-    `<tr><th>Нед</th><th>Даты</th><th>Акцент</th><th title="План и факт за неделю, км">км</th>${
-      PLAN_DAYS.map(([, label]) => `<th>${label}</th>`).join('')}</tr>`;
-  if (COACH.editing && COACH.draft) {
+  const legend = document.getElementById('coach-plan-legend');
+  const editing = !!(COACH.editing && COACH.draft);
+  document.getElementById('coach-plan-head').innerHTML = planHeadHtml(editing);
+  legend.innerHTML = !editing && COACH.weeks.length ? planLegendHtml(COACH.weather) : '';
+  if (editing) {
     coachCollect();               // перерисовка не должна терять набранное
     body.innerHTML = planEditRowsHtml(COACH.draft, { onDelete: 'coachDeleteWeek', onAdd: 'coachAddWeek' });
     body.dataset.draft = String(COACH.draftToken);
@@ -6021,9 +6155,19 @@ function renderCoachPlanTable() {
   body.dataset.draft = '';
   const c = COACH.compliance;
   const dated = !!(c && c.dated);
+  // Прошедшие недели свёрнуты (#94); раскрытие помнится до смены плана
+  if (COACH.pastPlanId !== COACH.planId) { COACH.pastOpen = false; COACH.pastPlanId = COACH.planId; }
+  // День по нажатию (#94): с правом правки — правка, без — просмотр
   body.innerHTML = COACH.weeks.length
-    ? planViewRowsHtml(COACH.weeks, dated ? c.weeks : null, c ? c.current_week : -1, COACH.weather)
+    ? planViewRowsHtml(COACH.weeks, dated ? c.weeks : null, c ? c.current_week : -1, COACH.weather,
+        { onDay: coachPlanEditable() ? 'coachOpenDay' : 'coachViewDay',
+          pastOpen: COACH.pastOpen, onTogglePast: 'coachTogglePast' })
     : coachEmptyPlanHtml();
+}
+
+function coachTogglePast() {
+  COACH.pastOpen = !COACH.pastOpen;
+  renderCoachPlanTable();
 }
 
 // План неделей (#62): на телефоне вместо таблицы, тем же кодом, что у

@@ -189,20 +189,25 @@ def test_plan_table_columns_match_colspan():
     Расхождение ломает пустое состояние и строку «+ Неделя» молча — ячейка
     с colspan просто встаёт не на всю ширину, ошибок в консоли нет.
     """
+    # Шапку рисует planHeadHtml (#94) — у спортсмена и у тренера одна и та же
     html = INDEX.read_text(encoding="utf-8")
-    thead = re.search(r'<table class="plan">\s*<thead><tr>(.*?)</tr>', html, re.S)
-    assert thead, "не найдена шапка таблицы плана"
-    columns = len(re.findall(r"<th[ >]", thead.group(1)))
-
+    assert '<thead id="plan-head"></thead>' in html
+    assert '<thead id="coach-plan-head"></thead>' in html
     js = APP_JS.read_text(encoding="utf-8")
+    assert "planHeadHtml(planEditMode)" in _fn(js, "renderPlanTable")
+    assert "planHeadHtml(editing)" in _fn(js, "renderCoachPlanTable")
+    head = _fn(js, "planHeadHtml")
+    edit, view = head[head.index("return editing"):].split("\n    : ")
     fixed = re.search(r"const PLAN_COLSPAN\s*=\s*(\d+)\s*\+\s*PLAN_DAYS\.length", js)
     assert fixed, "PLAN_COLSPAN не найден или записан иначе"
-    days_decl = re.search(r"const PLAN_DAYS = \[(.*?)\];", js, re.S)
-    assert days_decl, "PLAN_DAYS не найден"
-    days = days_decl.group(1).count("[")
-
-    assert int(fixed.group(1)) + days == columns, (
-        f"в шапке {columns} колонок, PLAN_COLSPAN даёт {int(fixed.group(1)) + days}")
+    for name, part in (("просмотр", view), ("конструктор", edit)):
+        columns = len(re.findall(r"<th[ >]", part.split("${days}")[0]))
+        assert columns == int(fixed.group(1)), (
+            f"{name}: в шапке {columns} колонок до дней, PLAN_COLSPAN даёт {fixed.group(1)}")
+    # в строке конструктора столько же ячеек до дней, сколько колонок в шапке
+    rows = _fn(js, "planEditRowsHtml")
+    row = rows[rows.index("<tr>"):rows.index("${PLAN_DAYS.map")]
+    assert len(re.findall(r"<td[ >]", row)) == int(fixed.group(1))
 
 
 def test_frontend_reads_the_statuses_backend_emits():
@@ -506,7 +511,8 @@ def js_templates(src):
 _SAFE_CALLS = ("escapeHtml", "Number", "km1", "chatTime", "mdLite", "ddmm", "secondsToTime",
                "plannedKmLabel", "dayFactHtml", "aiRunChipHtml", "aiProposalHtml",
                "runItemHtml", "kmCell", "dayCell", "inp", "typeSel", "hero",
-               "wxDeg", "wxVenueHtml", "wxCellHtml", "wxShortHtml", "wxDetailHtml",
+               "wxDeg", "wxVenueHtml", "wxCellShortHtml", "wxShortHtml", "wxDetailHtml",
+               "workoutKindHtml",
                "aiWarningsHtml", "aiDraftWeeksHtml")
 # Словари подписей в коде: значение берётся из них, а не из данных.
 _SAFE_MAPS = r"(?:[A-Z][A-Z_0-9]*|label|feelEmoji|typeLabels|statusLabel)"
@@ -1404,7 +1410,10 @@ def test_weather_reaches_every_view_of_the_plan():
     assert "day-sheet-wx" in _fn(js, "openDaySheet")
     assert 'id="day-sheet-wx"' in INDEX.read_text(encoding="utf-8")
     assert "wxShortHtml(" in _js_section(js, "function planWeekHtml(", "\n}\n")
-    assert "wxRow(" in _js_section(js, "function planViewRowsHtml(", "\n}\n")
+    # #94: кратко в ячейке дня, отдельной строки «Погода» под неделей нет
+    rows = _js_section(js, "function planViewRowsHtml(", "\n}\n")
+    assert "wxCellShortHtml(forecast)" in rows
+    assert "wx-row" not in rows and "wxRow" not in js
 
 
 def test_profile_sends_weather_fields():
@@ -1423,7 +1432,10 @@ def test_weather_credits_the_provider():
     js = APP_JS.read_text(encoding="utf-8")
     assert "https://open-meteo.com/" in js
     assert "WX_SOURCE" in _js_section(js, "function wxDetailHtml(", "\n}\n")
-    assert "WX_SOURCE" in _js_section(js, "function planViewRowsHtml(", "\n}\n")
+    # #94: подпись — в легенде над таблицей, у спортсмена и у тренера
+    assert "WX_SOURCE" in _fn(js, "planLegendHtml")
+    assert "planLegendHtml(WEATHER)" in _fn(js, "renderPlanTable")
+    assert "planLegendHtml(COACH.weather)" in _fn(js, "renderCoachPlanTable")
 
 
 def test_coach_gets_weather_for_the_athletes_plan():
@@ -1855,3 +1867,126 @@ def test_help_float_buttons_are_wired():
     assert "updateHelpFloat();" in _fn(js, "helpToTop")
     css = STYLE.read_text(encoding="utf-8")
     assert ".help-float.shown { display: flex; }" in css
+
+
+# ── Вкладка «План», вариант B (#94) ──────────────────────────────────────────
+
+def _run_js(source):
+    """Выполняет JS в Node и возвращает разобранный JSON из stdout. Node есть
+    на машине разработки и на раннере GitHub Actions; без него — пропуск."""
+    import json
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node не установлен — функции app.js не выполнить")
+    res = subprocess.run([node], input=source.encode("utf-8"), capture_output=True, timeout=30)
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")
+    return json.loads(res.stdout.decode("utf-8"))
+
+
+def _workout_kinds(texts):
+    import json
+    js = APP_JS.read_text(encoding="utf-8")
+    const = re.search(r"const LONG_RUN_KM = \d+;", js).group(0)
+    return _run_js(const + "\n" + _fn(js, "workoutKind") + "\n}\n"
+                   + f"console.log(JSON.stringify({json.dumps(texts, ensure_ascii=False)}.map(workoutKind)));")
+
+
+# Текст дня → тип. Сценарии спеки, примеры ячеек из промпта генерации недель
+# (llm_prompt.py), образцы docs/samples и формулировки реальных планов.
+WORKOUT_KIND_CASES = [
+    # сценарии спеки training-plans «Тип тренировки дня»
+    ("10 км: 3×2 км по 4:50", "intervals"),
+    ("16 км длительный, последние 3 км в темпе М", "long"),
+    ("3×1 км в темпе гонки", "intervals"),
+    ("4 км трусцой + 6×100 м", "easy"),
+    ("ОФП 40 мин", None),
+    ("6×1 км по 4:30", "intervals"),
+    # промпт генерации недель
+    ("10 км легко", "easy"),
+    ("9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка", "intervals"),
+    ("6 км восстановительный", "easy"),
+    ("16 км длительный", "long"),
+    # образцы и реальные планы
+    ("3×7 мин по 4:35–4:40", "intervals"),
+    ("8–10 км средний", "steady"),
+    ("8 км по 5:05–5:15", "steady"),
+    ("6–8 км очень легко", "easy"),
+    ("СТАРТ 10 км", "race"),
+    ("Старт: полумарафон 21,1 км", "race"),
+    ("5 км трусцой", "easy"),
+    ("5 км легко + 4×80 м ускорений", "easy"),
+    ("5×400 м по 4:00–4:08 / пауза 400 м трусца", "intervals"),
+    ("Пирамида 1+2+3+2+1 км", "intervals"),
+    ("10 км средний, последние 3 по 4:45", "steady"),
+    ("10 км по 4:46–4:50 ровно", "steady"),
+    ("4x1 км по 4:35", "intervals"),            # латинская x
+    ("12 км в марафонском темпе", "steady"),    # «марафонском» — не старт
+    # длительная по объёму — порог LONG_RUN_KM, как у workout_kind в compliance.py
+    ("18 км легко", "long"),
+    ("16–18 км легко", "long"),                 # нижняя граница диапазона — 16
+    ("14–16 км легко", "easy"),
+    ("18–20 км, последние 3 км до 5:10", "long"),
+    ("20 км, последние 4 км до 5:10", None),    # два числа с км — объём не вывести
+    ("СТАРТ 21,1 КМ", "race"),
+    ("Разминка перед стартом 3 км", None),     # «стартом» — не слово «старт»
+    ("", None),
+    ("   ", None),
+]
+
+
+def test_workout_kind_rules():
+    texts = [t for t, _ in WORKOUT_KIND_CASES]
+    got = _workout_kinds(texts)
+    wrong = [(t, want, kind) for (t, want), kind in zip(WORKOUT_KIND_CASES, got) if kind != want]
+    assert not wrong, wrong
+
+
+def test_plan_table_handlers_are_passed_by_name():
+    """Таблицу спортсмена и тренера рисует один planViewRowsHtml (#94):
+    обработчики дня и свёрнутых недель приходят по имени, внутри не зашиты."""
+    js = APP_JS.read_text(encoding="utf-8")
+    rows = _js_section(js, "function planViewRowsHtml(", "\n}\n")
+    for name in ("openDaySheet", "coachOpenDay", "coachViewDay", "togglePlanPast", "coachTogglePast"):
+        assert name not in rows, f"{name} зашит в planViewRowsHtml"
+    assert "${handler}(${i},'${f}')" in rows and "${onTogglePast}()" in rows
+    own = _fn(js, "renderPlanTable")
+    assert "onDay: 'openDaySheet'" in own and "onTogglePast: 'togglePlanPast'" in own
+    coach = _fn(js, "renderCoachPlanTable")
+    assert "onDay: coachPlanEditable() ? 'coachOpenDay' : 'coachViewDay'" in coach
+    assert "onTogglePast: 'coachTogglePast'" in coach
+    defined = set(re.findall(r"^(?:async\s+)?function\s+(\w+)\s*\(", js, re.M))
+    assert {"openDaySheet", "coachOpenDay", "coachViewDay", "togglePlanPast", "coachTogglePast"} <= defined
+    # в конструкторе дни не открываются; без прогноза тренер всё равно видит день
+    assert "if (planEditMode" in _fn(js, "openDaySheet")
+    view = _fn(js, "coachViewDay")
+    assert "if (!day) return" not in view and "wxDetailHtml(coachDayWeather(idx, field))" in view
+    # дата в заголовке листа — у спортсмена и у тренера
+    assert "daySheetTitle(" in _fn(js, "openDaySheet")
+    assert "coachDayTitle(idx, field)" in _fn(js, "coachOpenDay") and "coachDayTitle(idx, field)" in view
+    # день недели не красит ячейку: синей среды и жирной субботы больше нет
+    assert "'wed'" not in rows and "'sat'" not in rows
+
+
+def test_long_run_threshold_matches_backend():
+    """Порог длительной один у плашки дня и у советов по погоде (#72)."""
+    js = APP_JS.read_text(encoding="utf-8")
+    py = (REPO / "compliance.py").read_text(encoding="utf-8")
+    front = re.search(r"const LONG_RUN_KM = (\d+);", js)
+    back = re.search(r"^LONG_RUN_KM = (\d+)$", py, re.M)
+    assert front and back and front.group(1) == back.group(1)
+
+
+def test_workout_kind_covers_sample_plan():
+    """Каждый непустой день образца плана из документации получает тип."""
+    import csv
+    import io
+    text = (REPO / "docs" / "samples" / "plan-example.csv").read_text(encoding="utf-8-sig")
+    rows = list(csv.reader(io.StringIO(text)))
+    head = [h.strip().lower() for h in rows[0]]
+    cols = [i for i, h in enumerate(head) if h in ("пн", "вт", "ср", "чт", "пт", "сб", "вс")]
+    days = [r[i] for r in rows[1:] for i in cols if i < len(r) and r[i].strip()]
+    assert days
+    kinds = _workout_kinds(days)
+    assert None not in kinds, [d for d, k in zip(days, kinds) if k is None]

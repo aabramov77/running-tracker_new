@@ -16,6 +16,15 @@
   --text: #1a1a18;
   --text-muted: #6b6a65;
   --border: rgba(0,0,0,0.1);
+  /* Типы тренировок дня (#94): плашка — фон и текст */
+  --k-easy-bg: #E1F5EE;      --k-easy-fg: #085041;
+  --k-steady-bg: #FAEEDA;    --k-steady-fg: #7A4A0C;
+  --k-intervals-bg: #FCEBEB; --k-intervals-fg: #A32D2D;
+  --k-long-bg: #E6F1FB;      --k-long-fg: #185FA5;
+  --k-race-bg: #EDE7F8;      --k-race-fg: #5A3A9E;
+  /* Строки таблицы плана: текущая неделя и неделя старта */
+  --row-now: var(--c-accent-light);
+  --row-race: var(--c-warn-light);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -26,6 +35,13 @@
     --text: #e8e6de;
     --text-muted: #888780;
     --border: rgba(255,255,255,0.1);
+    --k-easy-bg: #12382C;      --k-easy-fg: #8FE0C2;
+    --k-steady-bg: #3D2C10;    --k-steady-fg: #F2C37A;
+    --k-intervals-bg: #44201F; --k-intervals-fg: #F4A3A3;
+    --k-long-bg: #16304A;      --k-long-fg: #9CC8F2;
+    --k-race-bg: #33284A;      --k-race-fg: #C9B6F2;
+    --row-now: #16352B;
+    --row-race: #3A2E17;
   }
 }
 
@@ -133,8 +149,8 @@ table.plan td {
   vertical-align: top; line-height: 1.4;
 }
 table.plan tr:last-child td { border-bottom: none; }
-table.plan tr.current-week td { background: var(--c-accent-light); }
-table.plan tr.race-week td { background: var(--c-warn-light); }
+table.plan tr.current-week td { background: var(--row-now); }
+table.plan tr.race-week td { background: var(--row-race); }
 table.plan tr:hover td { background: var(--bg-metric); }
 
 .badge {
@@ -146,6 +162,17 @@ table.plan tr:hover td { background: var(--bg-metric); }
 .badge-taper { background: var(--c-warn-light); color: var(--c-warn); }
 .badge-load { background: var(--c-accent-light); color: var(--c-accent-dark); }
 .badge-race { background: var(--c-danger-light); color: var(--c-danger); }
+
+/* Плашка типа тренировки дня (#94): цвет и подпись, тип — из текста дня */
+.kind {
+  display: inline-block; align-self: flex-start; padding: 1px 6px;
+  border-radius: 20px; font-size: 10px; font-weight: 500; line-height: 1.5; white-space: nowrap;
+}
+.kind-easy      { background: var(--k-easy-bg);      color: var(--k-easy-fg); }
+.kind-steady    { background: var(--k-steady-bg);    color: var(--k-steady-fg); }
+.kind-intervals { background: var(--k-intervals-bg); color: var(--k-intervals-fg); }
+.kind-long      { background: var(--k-long-bg);      color: var(--k-long-fg); }
+.kind-race      { background: var(--k-race-bg);      color: var(--k-race-fg); }
 
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .form-group { display: flex; flex-direction: column; gap: 4px; }
@@ -936,13 +963,6 @@ table.pb-table td:last-child { text-align: right; }
 .field-hint { margin: 4px 0 0; font-size: 12px; }
 
 /* Погода и советы к тренировке (#72) */
-table.plan tr.wx-row td { background: var(--bg-card); vertical-align: top; font-size: 11px; line-height: 1.35; }
-table.plan tr.wx-row:hover td { background: var(--bg-card); }
-.wx-label { color: var(--text-muted); }
-.wx-cell .wx-t { font-size: 12px; font-weight: 500; white-space: nowrap; }
-.wx-cell .wx-sub, .wx-cell .wx-wear { color: var(--text-muted); }
-.wx-cell .wx-venue { margin-top: 2px; }
-.wx-cell .wx-wear { margin-top: 2px; }
 .wx-hard .wx-venue, .pw-wx.wx-hard { color: var(--c-warn); }
 .wx-danger .wx-venue, .pw-wx.wx-danger { color: var(--c-danger); font-weight: 500; }
 .wx-src { margin-top: 4px; font-size: 11px; color: var(--text-muted); }
@@ -1029,3 +1049,72 @@ table.plan tr.wx-row:hover td { background: var(--bg-card); }
   /* над нижней панелью, на высоте DEV-бейджа (он слева) */
   .help-float { right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); }
 }
+
+/* ── Вкладка «План», вариант B (#94) ── */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.plan-table-wrap { overflow-x: auto; }
+@media (min-width: 601px) {
+  .plan-table-wrap table.plan { min-width: 820px; }   /* уже — прокрутка внутри карточки */
+}
+table.plan th.pc-week { width: 78px; }
+table.plan th.pc-phase { width: 108px; }
+table.plan th.pc-km { width: 78px; }
+table.plan td.pd-cell { padding: 3px; }
+.wk-n { font-family: 'DM Mono', monospace; font-weight: 500; font-size: 13px; }
+.wk-dates { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.wk-now {
+  display: inline-block; margin-top: 4px; padding: 1px 6px; border-radius: 20px;
+  background: var(--c-accent-dark); color: #fff; font-size: 10px; font-weight: 500;
+}
+.wk-focus { margin-top: 4px; font-size: 11px; line-height: 1.3; color: var(--text-muted); }
+.km-main { font-family: 'DM Mono', monospace; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.km-sub { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+
+/* День плана: кнопка, если день можно открыть; иначе тот же вид без нажатия */
+.pd {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; min-height: 60px;
+  padding: 5px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--text); font: inherit; font-size: 12px; line-height: 1.35; text-align: left;
+}
+button.pd { cursor: pointer; }
+button.pd:hover { background: var(--bg-card); box-shadow: inset 0 0 0 1px var(--border); }
+button.pd:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
+.pd.today { background: var(--bg-card); box-shadow: inset 0 0 0 1.5px var(--c-accent); }
+.pd-text { overflow-wrap: break-word; hyphens: auto; }   /* «восстанови-тельный» в узкой колонке */
+.pd-rest { color: var(--text-muted); }
+.pd-fact { font-family: 'DM Mono', monospace; font-size: 11px; white-space: nowrap; }
+.pd-done { color: var(--k-easy-fg); }
+.pd-missed { color: var(--k-intervals-fg); }
+.pd-extra { color: var(--k-long-fg); }
+.pd-wx { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--text-muted); }
+.pd-wx.wx-hard { color: var(--c-warn); }
+.pd-wx.wx-danger { color: var(--c-danger); font-weight: 500; }
+.pw-text .kind { margin-right: 6px; vertical-align: 1px; }
+
+/* Строка свёрнутых прошедших недель */
+table.plan tr.pt-past td { padding: 0 0 4px; border-bottom: none; }
+table.plan tr.pt-past:hover td { background: none; }
+.pt-past-btn {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 8px;
+  border: 0; border-radius: 8px; background: var(--bg-metric); color: var(--text);
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.pt-past-btn:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
+.pt-chev { display: inline-block; font-size: 16px; line-height: 1; transition: transform .15s; }
+.pt-past-btn[aria-expanded="true"] .pt-chev { transform: rotate(90deg); }
+.pt-what { font-weight: 500; }
+.pt-km { font-family: 'DM Mono', monospace; color: var(--text-muted); }
+.pt-act { margin-left: auto; font-weight: 500; color: var(--k-easy-fg); }
+
+/* Легенда над планом: типы, отметки, источник прогноза */
+.plan-legend:empty { display: none; }
+.plan-legend-row {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px;
+  font-size: 12px; color: var(--text-muted);
+}
+.lg-item { display: inline-flex; align-items: center; gap: 5px; }
+.lg-swatch { width: 10px; height: 10px; border-radius: 3px; box-shadow: inset 0 0 0 1px currentColor; }
+.lg-wx a { color: inherit; }

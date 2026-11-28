@@ -362,10 +362,11 @@
       </div>
       <div id="plan-compliance-note" class="hint" style="display:none;margin:0 0 8px"></div>
       <div id="plan-weather-note" class="hint" style="display:none;margin:0 0 8px"></div>
+      <div id="plan-legend" class="plan-legend"></div>
       <div id="plan-week" class="plan-week"></div>
-      <div class="plan-table-wrap" style="overflow-x:auto">
+      <div class="plan-table-wrap">
         <table class="plan">
-          <thead><tr><th>Нед</th><th>Даты</th><th>Акцент</th><th title="План и факт за неделю, км">км</th><th>Пн</th><th>Вт</th><th>Ср</th><th>Чт</th><th>Пт</th><th>Сб</th><th>Вс</th></tr></thead>
+          <thead id="plan-head"></thead>
           <tbody id="plan-body"></tbody>
         </table>
       </div>
@@ -1105,8 +1106,9 @@
           <button class="btn-sm" onclick="coachToggleEdit()">Отмена</button>
         </div>
         <!-- На телефоне — неделя списком вместо таблицы (#62) -->
+        <div id="coach-plan-legend" class="plan-legend"></div>
         <div id="coach-plan-week" class="plan-week"></div>
-        <div class="plan-table-wrap" style="overflow-x:auto">
+        <div class="plan-table-wrap">
           <table class="plan">
             <thead id="coach-plan-head"></thead>
             <tbody id="coach-plan-body"></tbody>
