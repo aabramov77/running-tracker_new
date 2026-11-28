@@ -2068,6 +2068,18 @@ def test_old_taper_label_is_still_accepted():
     assert "'тейпер': 'taper'" in js
 
 
+def test_start_day_matches_between_server_and_interface():
+    """#30: день старта на сервере (starts.is_start_day) — то же правило, что
+    тип «Старт» у workoutKind во фронтенде (#94)."""
+    import starts
+    texts = [t for t, _ in WORKOUT_KIND_CASES] + [
+        "СТАРТ 10 КМ", "Забег 5 км", "Соревнование 3 км", "Гонка 10 км", "Старт: полумарафон 21,1 км",
+        "Марафон", "Разминка перед стартом", "4 км в темпе старта", "Стартовый пакет получить"]
+    kinds = _workout_kinds(texts)
+    wrong = [(t, k) for t, k in zip(texts, kinds) if (k == "race") != starts.is_start_day(t)]
+    assert not wrong, wrong
+
+
 def test_long_run_threshold_matches_backend():
     """Порог длительной один у плашки дня и у советов по погоде (#72)."""
     js = APP_JS.read_text(encoding="utf-8")
