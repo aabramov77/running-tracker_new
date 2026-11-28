@@ -3,7 +3,7 @@
 - Issue: https://github.com/aabramov77/running-tracker_new/issues/94
 - Ветка: `Dev`
 - Коммиты: `feat: #94 …`
-- PR: — (`Dev → main`, `Closes #94`)
+- PR: [#98](https://github.com/aabramov77/running-tracker_new/pull/98) `Dev → main`, `Closes #94`
 - OpenSpec: change `plan-tab-table` в архиве —
   `openspec/changes/archive/2026-11-28-plan-tab-table/` (proposal, design,
   дельты, tasks). Требования — в основных спеках `training-plans`,
@@ -16,7 +16,7 @@
   2026-11-28 пользователь выбрал B и ответил на три открытых вопроса. В тот
   же день реализовано в `Dev`, проверено на стенде (см. «Верификация» и
   «Отличия от плана») и пользователем на dev-стенде — всё работает. Change
-  заархивирован, PR `Dev → main`.
+  заархивирован, PR #98 смержен 2026-11-28.
 
 ## Контекст
 
