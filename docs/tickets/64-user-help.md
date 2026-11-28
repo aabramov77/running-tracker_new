@@ -3,7 +3,7 @@
 - Issue: https://github.com/aabramov77/running-tracker_new/issues/64
 - Ветка: `Dev`
 - Коммиты: `feat: #64 …`
-- PR: — (`Dev → main`, `Closes #64`)
+- PR: https://github.com/aabramov77/running-tracker_new/pull/95 (`Dev → main`, `Closes #64`, смержен 2026-11-16)
 - OpenSpec: change `user-help` — `openspec/changes/user-help/` (proposal,
   design, дельты `user-help` и `mobile-layout`, tasks). Требования — там;
   этот файл — контекст, история решений и верификация.
