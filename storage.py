@@ -4762,6 +4762,8 @@ def build_user_starts(bucket, sub, today=None, search_available=False):
             "distance_km": st["distance_km"], "days_left": st["days_left"], "plans": st["plans"],
             "city": entry and entry.get("city"), "catalog_id": entry and entry["id"],
             "lat": entry and entry.get("lat"), "lon": entry and entry.get("lon"),
+            # Серия из каталога (SuperHalfs): вторая ссылка — новости серии
+            "series": (entry or {}).get("series"),
             "site": site, "rejected": state["rejected"],
             "search": {"available": bool(search_available and not site), "done": found is not None,
                        "candidates": [c for c in (found or {}).get("candidates", [])

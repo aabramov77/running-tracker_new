@@ -21,6 +21,9 @@
 - Фактов 18 вместо 30–40: взяты только те, что удалось сверить с текстом
   источника (см. «Сезонные факты»).
 - В каталог не вошли Казанский и Берлинский марафоны — сайты не проверены.
+- Добавлено по ходу: серия в каталоге (SuperHalfs, 12 полумарафонов) —
+  ссылка «Новости серии» рядом с сайтом старта; требование «Серия стартов»
+  в дельте `race-starts`, задача 2.3.
 
 ## Контекст
 
@@ -86,8 +89,31 @@ Issue: новостной раздел для спортсмена. В перв�
 | white-nights | Белые ночи, White Nights | Санкт-Петербург | 6, 7 | https://wnmarathon.runc.run/ |
 | spb-half | Северная столица, СПБ полумарафон | Санкт-Петербург | 8 | https://spbhalf.runc.run/ |
 | green-marathon | Зелёный марафон, Green Marathon | — (много городов) | 5, 6 | https://greenmarathon.sberbank.ru/ |
-| valencia-half | Полумарафон Валенсия, Валенсийский полумарафон, Valencia Half Marathon, Medio Maratón Valencia | Валенсия | 10 | https://www.valenciaciudaddelrunning.com/en/half/ |
+| valencia-half | Полумарафон Валенсия, Валенсийский полумарафон, Полумарафон в Валенсии, Valencia Half Marathon, Medio Maratón Valencia | Валенсия | 10 | https://www.valenciaciudaddelrunning.com/en/half/ |
 | valencia-marathon | Марафон Валенсия, Валенсийский марафон, Valencia Marathon, Maratón Valencia | Валенсия | 12 | https://www.valenciaciudaddelrunning.com/en/marathon/ |
+| lisbon-half | Лиссабонский полумарафон, Полумарафон Лиссабон, …, Lisbon Half Marathon | Лиссабон | 3 | https://maratonaclubedeportugal.com/en/corrida-marco/edp-lisbon-half-marathon/ |
+| prague-half | Пражский полумарафон, Полумарафон Прага, …, Prague Half Marathon | Прага | 3, 4 | https://www.runczech.com/en/events/generali-prague-half-marathon-2027-2 |
+| berlin-half | Берлинский полумарафон, …, Berlin Half Marathon, Berliner Halbmarathon | Берлин | 3, 4 | https://www.generali-berliner-halbmarathon.de/en/ |
+| copenhagen-half | Копенгагенский полумарафон, …, Copenhagen Half Marathon, CPH Half | Копенгаген | 9 | https://cphhalf.dk/en/ |
+| cardiff-half | Кардиффский полумарафон, …, Cardiff Half Marathon | Кардифф | 10 | https://www.cardiffhalfmarathon.co.uk/ |
+| naples-half | Неаполитанский полумарафон, …, Napoli City Half Marathon | Неаполь | 2 | https://www.napolirunning.com/cnchm/?lang=en |
+| warsaw-half | Варшавский полумарафон, …, Warsaw Half Marathon, Półmaraton Warszawski | Варшава | 3 | https://polmaratonwarszawski.com/en/ |
+| belgrade-half | Белградский полумарафон, …, Belgrade Half Marathon | Белград | 4 | https://bgdmarathon.org/superhalfs-europa/?lang=en |
+| vienna-half | Венский полумарафон, …, Vienna Half Marathon | Вена | 4 | https://www.vienna-marathon.com/?go=halfmarathon&lang=en |
+| riga-half | Рижский полумарафон, …, Rimi Riga Half Marathon | Рига | 5 | https://rimirigamarathon.com/en/riga-half/ |
+| stockholm-half | Стокгольмский полумарафон, …, Stockholm Half Marathon | Стокгольм | 8, 9 | https://stockholmhalfmarathon.se/ |
+
+**Серия SuperHalfs** (по просьбе пользователя, 2026-11-28): 12 полумарафонов —
+Originals (Лиссабон, Прага, Берлин, Копенгаген, Кардифф, Валенсия) и Europa
+(Неаполь, Варшава, Белград, Вена, Рига, Стокгольм), список — с
+https://www.superhalfs.com/en/. У каждой записи поле `series` — «Новости
+серии SuperHalfs», https://www.superhalfs.com/en/articles/news/; в «Впереди»
+это вторая ссылка под сайтом старта. Сайты забегов взяты из ссылок на
+superhalfs.com и открыты: на каждом — страница этого полумарафона с датой
+2027 года. Месяцы с запасом там, где забег переходит из месяца в месяц
+(Прага и Берлин — конец марта или начало апреля, Стокгольм в 2027 году —
+август вместо сентября). У Праги адрес — страница забега 2027 года: общей
+страницы полумарафона у RunCzech нет, после 2027 года адрес нужно обновить.
 
 Не вошли: Казанский марафон (kazanmarathon.org отвечает 403 — не проверить),
 Берлинский марафон (сайт переехал на generali-berlin-marathon.com, новый
@@ -139,7 +165,8 @@ ACSM «Exercising in cold weather» (403), ATS о бронхоспазме на�
 | · Ближайший старт сверху | `test_starts_are_sorted_by_date_and_keys_are_path_safe`; стенд: будущие по дате, прошедший с «Внести результат» — первым |
 | · Результат полумарафона | стенд `starts`: форма — «Осенний полумарафон», 2026-11-25, «HM», фокус на времени |
 | · Результат уже есть | `test_past_start_offers_the_result_until_one_is_saved` |
-| · Старт из каталога | `test_catalog_match_needs_the_whole_name_and_the_month`; стенд: «moscowhalf.runc.run из каталога» |
+| · Старт из каталога | `test_catalog_match_needs_the_whole_name_and_the_month`, `test_real_catalog_matches`; стенд: «moscowhalf.runc.run из каталога» |
+| · Старт серии SuperHalfs | `test_series_start_carries_the_series_news_link`; стенд: «Пражский полумарафон» — «runczech.com из каталога» и «Новости серии SuperHalfs» |
 | · Провайдер без поиска | `test_search_is_not_called_without_a_searching_provider`; стенд: «Найти сайт» нет, есть «Найти в Яндексе» и поле |
 | · Повторное открытие | `test_search_uses_one_attempt_and_is_cached` |
 | · Вставленная ссылка | `test_manual_site_is_saved_and_suggested_for_the_catalog`; стенд: «park-run.example.org указан вручную» |

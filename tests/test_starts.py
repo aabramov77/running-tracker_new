@@ -198,6 +198,28 @@ def test_race_catalog_entries_are_complete():
             assert isinstance(e["lat"], float) and isinstance(e["lon"], float), e["id"]
         else:
             assert e["lat"] is None and e["lon"] is None, e["id"]
+        if "series" in e:                                 # серия: название и https-ссылка на новости
+            assert e["series"]["name"] and e["series"]["url"].startswith("https://"), e["id"]
+    # у одного варианта названия — одна запись на месяц, иначе сайт выбирался бы наугад
+    seen = {}
+    for e in catalog:
+        for name in e["names"]:
+            for m in e["months"]:
+                key = (s.norm_name(name), m)
+                assert key not in seen, (key, seen.get(key), e["id"])
+                seen[key] = e["id"]
+
+
+@pytest.mark.parametrize("name,day,entry", [
+    ("Венский полумарафон", date(2027, 4, 18), "vienna-half"),
+    ("СТАРТ Пражский полумарафон 21 км", date(2027, 4, 3), "prague-half"),
+    ("Polmaraton Warszawski", date(2027, 3, 14), "warsaw-half"),
+    ("Венский марафон", date(2027, 4, 18), None),          # марафон — не полумарафон
+    ("Рижский полумарафон", date(2027, 9, 1), None),       # не тот месяц
+])
+def test_real_catalog_matches(name, day, entry):
+    got = s.match_catalog(name, day, s.load_catalog(_REPO / "race_catalog.json"))
+    assert (got and got["id"]) == entry
 
 
 def test_seasonal_facts_are_complete_and_sourced():

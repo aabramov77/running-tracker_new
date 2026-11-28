@@ -168,6 +168,16 @@ def test_starts_route_lists_plan_starts(api, patched_api, fake_bucket):
     assert st["site"] is None and st["search"] == {"available": False, "done": False, "candidates": []}
 
 
+def test_series_start_carries_the_series_news_link(api, patched_api, fake_bucket):
+    """Старт из каталога, входящий в серию (SuperHalfs): сайт забега и ссылка на серию."""
+    _half_plan(patched_api, fake_bucket, name="Пражский полумарафон", race_date="2027-04-03")
+    [st] = _get_starts(api)["starts"]
+    assert st["catalog_id"] == "prague-half" and st["site"]["source"] == "catalog"
+    assert st["series"] == {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"}
+    _half_plan(patched_api, fake_bucket, name="Полумарафон в парке", race_date="2027-05-02")
+    assert [x["series"] for x in _get_starts(api)["starts"]][1] is None
+
+
 def test_past_start_offers_the_result_until_one_is_saved(api, patched_api, fake_bucket):
     """«Внести результат» — пока среди результатов нет забега в пределах дня
     от даты старта."""

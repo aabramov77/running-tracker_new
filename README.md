@@ -218,7 +218,8 @@
 раз. У старта — дата, дистанция, сколько дней осталось, из какого плана и
 сайт старта:
 - **из каталога** — `race_catalog.json`: известные старты с официальным
-  сайтом, проверенным при добавлении; совпадают название и обычный месяц;
+  сайтом, проверенным при добавлении; совпадают название и обычный месяц.
+  У стартов серии (12 полумарафонов SuperHalfs) ещё ссылка «Новости серии»;
 - **«Найти сайт»** — поиск через ИИ, только если провайдер умеет искать в
   интернете (сейчас OpenAI): до трёх кандидатов «Да / Нет», результат
   кэшируется на старт, тратит одну попытку дневного лимита ИИ;
@@ -487,7 +488,8 @@ config/llm/…                      конфиг и ключ LLM (только �
 `ГГГГ-ММ-ДД-<id каталога или хэш названия>`, алфавит `[0-9a-z-]`.
 - `GET /starts` → `{starts: [{key, kind: main|intermediate, name, date,
   distance_km, days_left, plans: [{id, name, kind}], city, catalog_id, lat,
-  lon, site: {url, domain, source: catalog|search|manual, version} | null,
+  lon, series: {name, url} | null,
+  site: {url, domain, source: catalog|search|manual, version} | null,
   rejected, search: {available, done, candidates: [{url, domain, title,
   why}]}, has_result}], search_available}` — прошедшие не старше 30 дней и
   будущие, по дате.

@@ -2725,6 +2725,15 @@ function startSiteHtml(st) {
     </div>`;
 }
 
+// Старт из серии (каталог, например SuperHalfs): ссылка на новости серии
+function startSeriesHtml(st) {
+  const s = st.series;
+  if (!s || !safeUrl(s.url)) return '';
+  return `<div class="start-series">
+      <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">Новости серии ${escapeHtml(s.name || '')}</a>
+    </div>`;
+}
+
 function startCardHtml(st) {
   const key = startKeyArg(st.key);
   const left = startDaysLeft(st);
@@ -2742,6 +2751,7 @@ function startCardHtml(st) {
       </div>
       ${plans ? `<div class="start-plans">План: ${plans}</div>` : ''}
       ${left >= 0 ? startSiteHtml(st) : ''}
+      ${startSeriesHtml(st)}
       ${result}
     </div>`;
 }

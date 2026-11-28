@@ -41,10 +41,11 @@
   },
   {
     "id": "valencia-half",
-    "names": ["Полумарафон Валенсия", "Валенсийский полумарафон", "Valencia Half Marathon", "Medio Maratón Valencia"],
+    "names": ["Полумарафон Валенсия", "Валенсийский полумарафон", "Полумарафон в Валенсии", "Valencia Half Marathon", "Medio Maratón Valencia"],
     "city": "Валенсия", "lat": 39.4699, "lon": -0.3763,
     "months": [10],
     "site": "https://www.valenciaciudaddelrunning.com/en/half/",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
     "checked": "2026-11-28"
   },
   {
@@ -53,6 +54,105 @@
     "city": "Валенсия", "lat": 39.4699, "lon": -0.3763,
     "months": [12],
     "site": "https://www.valenciaciudaddelrunning.com/en/marathon/",
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "lisbon-half",
+    "names": ["Лиссабонский полумарафон", "Полумарафон Лиссабон", "Полумарафон в Лиссабоне", "Lisbon Half Marathon", "Lisbon Half"],
+    "city": "Лиссабон", "lat": 38.7223, "lon": -9.1393,
+    "months": [3],
+    "site": "https://maratonaclubedeportugal.com/en/corrida-marco/edp-lisbon-half-marathon/",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "prague-half",
+    "names": ["Пражский полумарафон", "Полумарафон Прага", "Полумарафон в Праге", "Prague Half Marathon", "Prague Half"],
+    "city": "Прага", "lat": 50.0755, "lon": 14.4378,
+    "months": [3, 4],
+    "site": "https://www.runczech.com/en/events/generali-prague-half-marathon-2027-2",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "berlin-half",
+    "names": ["Берлинский полумарафон", "Полумарафон Берлин", "Полумарафон в Берлине", "Berlin Half Marathon", "Berliner Halbmarathon", "Berlin Half"],
+    "city": "Берлин", "lat": 52.52, "lon": 13.405,
+    "months": [3, 4],
+    "site": "https://www.generali-berliner-halbmarathon.de/en/",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "copenhagen-half",
+    "names": ["Копенгагенский полумарафон", "Полумарафон Копенгаген", "Полумарафон в Копенгагене", "Copenhagen Half Marathon", "Copenhagen Half", "CPH Half"],
+    "city": "Копенгаген", "lat": 55.6761, "lon": 12.5683,
+    "months": [9],
+    "site": "https://cphhalf.dk/en/",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "cardiff-half",
+    "names": ["Кардиффский полумарафон", "Полумарафон Кардифф", "Полумарафон в Кардиффе", "Cardiff Half Marathon", "Cardiff Half"],
+    "city": "Кардифф", "lat": 51.4816, "lon": -3.1791,
+    "months": [10],
+    "site": "https://www.cardiffhalfmarathon.co.uk/",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "naples-half",
+    "names": ["Неаполитанский полумарафон", "Полумарафон Неаполь", "Полумарафон в Неаполе", "Napoli City Half Marathon", "Naples Half Marathon", "Napoli Half"],
+    "city": "Неаполь", "lat": 40.8518, "lon": 14.2681,
+    "months": [2],
+    "site": "https://www.napolirunning.com/cnchm/?lang=en",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "warsaw-half",
+    "names": ["Варшавский полумарафон", "Полумарафон Варшава", "Полумарафон в Варшаве", "Warsaw Half Marathon", "Warsaw Half", "Półmaraton Warszawski", "Polmaraton Warszawski"],
+    "city": "Варшава", "lat": 52.2297, "lon": 21.0122,
+    "months": [3],
+    "site": "https://polmaratonwarszawski.com/en/",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "belgrade-half",
+    "names": ["Белградский полумарафон", "Полумарафон Белград", "Полумарафон в Белграде", "Belgrade Half Marathon", "Belgrade Half"],
+    "city": "Белград", "lat": 44.7866, "lon": 20.4489,
+    "months": [4],
+    "site": "https://bgdmarathon.org/superhalfs-europa/?lang=en",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "vienna-half",
+    "names": ["Венский полумарафон", "Полумарафон Вена", "Полумарафон в Вене", "Vienna Half Marathon", "Vienna City Half Marathon", "Vienna Half"],
+    "city": "Вена", "lat": 48.2082, "lon": 16.3738,
+    "months": [4],
+    "site": "https://www.vienna-marathon.com/?go=halfmarathon&lang=en",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "riga-half",
+    "names": ["Рижский полумарафон", "Полумарафон Рига", "Полумарафон в Риге", "Riga Half Marathon", "Rimi Riga Half Marathon", "Riga Half"],
+    "city": "Рига", "lat": 56.9496, "lon": 24.1052,
+    "months": [5],
+    "site": "https://rimirigamarathon.com/en/riga-half/",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
+    "checked": "2026-11-28"
+  },
+  {
+    "id": "stockholm-half",
+    "names": ["Стокгольмский полумарафон", "Полумарафон Стокгольм", "Полумарафон в Стокгольме", "Stockholm Half Marathon", "Stockholm Half"],
+    "city": "Стокгольм", "lat": 59.3293, "lon": 18.0686,
+    "months": [8, 9],
+    "site": "https://stockholmhalfmarathon.se/",
+    "series": {"name": "SuperHalfs", "url": "https://www.superhalfs.com/en/articles/news/"},
     "checked": "2026-11-28"
   }
 ]
