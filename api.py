@@ -19,6 +19,7 @@ from config import (ADMIN_DAILY_AI_COACH_LIMIT, BUCKET_NAME, CLIENT_ID,
                     MAX_FIT_BODY_BYTES, MAX_JSON_BODY_BYTES)
 from domain import personal_bests
 from fit_parser import _fmt_pace, parse_fit_file
+from gcs_store import StorageBusy, get_storage_client
 from llm_client import LLMRefused, LLMTruncated, call_llm, clean_effort
 from llm_prompt import format_profile_block
 from plan_builder import draft_summary
@@ -27,7 +28,7 @@ from storage import (AICoachError, ChatError, CoachLinkError, EntityDeleted,
                      PlanAlreadyCreated, PlanDraftIncomplete, PlanDraftInvalid,
                      PlansIndexBusy, PlanStale, RaceStale,
                      RegistrationClosed, RunStale,
-                     StorageBusy, UsageBusy, LATE_PROFILE_FIELDS, RACE_FIELDS, RUN_FIELDS,
+                     UsageBusy, LATE_PROFILE_FIELDS, RACE_FIELDS, RUN_FIELDS,
                      format_duration,
                      active_coach_sub, append_ai_message, append_chat_message,
                      apply_ai_proposal,
@@ -46,7 +47,6 @@ from storage import (AICoachError, ChatError, CoachLinkError, EntityDeleted,
                      create_ai_thread, create_plan, create_plan_from_draft,
                      current_coach, delete_race, delete_run,
                      find_own_run, find_plan, generate_plan_draft, get_active_plan,
-                     get_storage_client,
                      list_ai_threads, list_athletes_of, list_coaches,
                      mark_draft_states, mark_proposal_states, mask_key, memory_facts,
                      memory_view,

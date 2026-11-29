@@ -90,6 +90,13 @@ def api_module():
 
 
 @pytest.fixture(scope="session")
+def gcs_store_module():
+    """Нижний слой (#103): клиент GCS, пути, запись с предусловием, ветки сообщений."""
+    import gcs_store
+    return gcs_store
+
+
+@pytest.fixture(scope="session")
 def fit_module():
     """Разбор FIT: байты файла → сводка, круги, сэмплы (вынесен из storage)."""
     import fit_parser

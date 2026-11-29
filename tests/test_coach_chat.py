@@ -52,7 +52,8 @@ def test_every_message_is_its_own_immutable_object(storage_module, fake_bucket):
     assert len([n for n in fake_bucket._store if n.startswith(prefix)]) == 6
 
 
-def test_ids_keep_growing_even_when_the_clock_does_not(storage_module, fake_bucket, monkeypatch):
+def test_ids_keep_growing_even_when_the_clock_does_not(storage_module, gcs_store_module,
+                                                       fake_bucket, monkeypatch):
     """Грубые или отстающие часы инстанса не должны ставить новое сообщение
     раньше уже показанного — иначе опрос по after его пропустит."""
     import datetime as dt
@@ -62,6 +63,8 @@ def test_ids_keep_growing_even_when_the_clock_does_not(storage_module, fake_buck
         def utcnow(cls):
             return cls(2026, 10, 3, 12, 0, 0)
 
+    # Идентификатор и его время даёт gcs_store._next_message_id (#103)
+    monkeypatch.setattr(gcs_store_module, "datetime", FrozenClock)
     monkeypatch.setattr(storage_module, "datetime", FrozenClock)
     ids = [_say(storage_module, fake_bucket, "athlete", f"m{i}")["id"] for i in range(4)]
     assert ids == sorted(ids) and len(set(ids)) == 4

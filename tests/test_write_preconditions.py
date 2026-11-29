@@ -44,13 +44,20 @@ def _calls(module_file, method):
     return found
 
 
+# Все модули бэкенда в корне: storage.py делится на части (#103), и сторож
+# должен видеть каждую, в том числе вынесенные позже.
+BACKEND = sorted(p.name for p in REPO.glob("*.py"))
+
+
 def test_the_guard_sees_the_writes():
-    """Сторож не проходит впустую: записи в storage.py он находит."""
-    assert len(_calls("storage.py", "upload_from_string")) >= 4
-    assert _calls("storage.py", "copy_blob")
+    """Сторож не проходит впустую: записи нижнего слоя и storage он находит."""
+    assert len(_calls("gcs_store.py", "upload_from_string")) >= 3
+    assert _calls("gcs_store.py", "copy_blob")
+    assert _calls("storage.py", "upload_from_string")       # tmp/ и кэш нагрузки
+    assert {"gcs_store.py", "storage.py", "api.py"} <= set(BACKEND)
 
 
-@pytest.mark.parametrize("module_file", ["storage.py", "api.py"])
+@pytest.mark.parametrize("module_file", BACKEND)
 @pytest.mark.parametrize("method", ["upload_from_string", "copy_blob"])
 def test_every_write_has_a_precondition(module_file, method):
     bare = [f"{module_file}:{call.lineno} в {'.'.join(scope) or 'модуле'}"
@@ -60,7 +67,7 @@ def test_every_write_has_a_precondition(module_file, method):
     assert bare == []
 
 
-@pytest.mark.parametrize("module_file", ["storage.py", "api.py"])
+@pytest.mark.parametrize("module_file", BACKEND)
 def test_only_temporary_objects_are_deleted(module_file):
     deletes = [f"{module_file}:{call.lineno}" for scope, call in _calls(module_file, "delete")
                if not TMP_DELETERS & set(scope)]
