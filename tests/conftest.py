@@ -97,6 +97,13 @@ def gcs_store_module():
 
 
 @pytest.fixture(scope="session")
+def starts_store_module():
+    """Старты пользователя и лента (#30), вынесены из storage (#103)."""
+    import starts_store
+    return starts_store
+
+
+@pytest.fixture(scope="session")
 def fit_module():
     """Разбор FIT: байты файла → сводка, круги, сэмплы (вынесен из storage)."""
     import fit_parser

@@ -23,6 +23,10 @@ from gcs_store import StorageBusy, get_storage_client
 from llm_client import LLMRefused, LLMTruncated, call_llm, clean_effort
 from llm_prompt import format_profile_block
 from plan_builder import draft_summary
+from starts_store import (START_KEY_RE, START_SITE_SOURCES, build_user_news, build_user_starts,
+                          read_start_search,
+                          search_start_site, start_search_available, start_url_domain,
+                          write_catalog_suggestion, write_start_search, write_start_site)
 from storage import (AICoachError, ChatError, CoachLinkError, EntityDeleted,
                      FitTokenInvalid, MemoryStale,
                      PlanAlreadyCreated, PlanDraftIncomplete, PlanDraftInvalid,
@@ -68,11 +72,7 @@ from storage import (AICoachError, ChatError, CoachLinkError, EntityDeleted,
                      set_coach_flag, set_coach_plan_edit, set_user_coach,
                      set_user_status, update_plan_meta,
                      write_ai_memory, write_athlete_version, write_llm_config_version,
-                     write_parsed_fit_to_tmp,
-                     START_KEY_RE, START_SITE_SOURCES, build_user_news, build_user_starts,
-                     read_start_search,
-                     search_start_site, start_search_available, start_url_domain,
-                     write_catalog_suggestion, write_start_search, write_start_site)
+                     write_parsed_fit_to_tmp)
 from weather import clean_geocode_query, geocode
 
 

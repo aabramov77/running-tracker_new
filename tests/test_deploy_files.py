@@ -37,14 +37,14 @@ def _excluded(name):
     return excluded
 
 
-def _backend_files(storage):
-    data = [Path(storage.RACE_CATALOG_PATH), Path(storage.SEASONAL_FACTS_PATH)]
+def _backend_files(starts_store):
+    data = [Path(starts_store.RACE_CATALOG_PATH), Path(starts_store.SEASONAL_FACTS_PATH)]
     assert all(p.parent == REPO and p.is_file() for p in data)
     return sorted(p.name for p in REPO.glob("*.py")) + ["requirements.txt"] + [p.name for p in data]
 
 
-def test_backend_files_reach_the_image(storage_module):
-    assert [f for f in _backend_files(storage_module) if _excluded(f)] == []
+def test_backend_files_reach_the_image(starts_store_module):
+    assert [f for f in _backend_files(starts_store_module) if _excluded(f)] == []
 
 
 @pytest.mark.parametrize("name", ["gha-creds-1a2b.json", "client_secret_123.apps.googleusercontent.com.json"])

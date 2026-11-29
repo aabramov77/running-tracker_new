@@ -3,6 +3,7 @@
 Модуль чистый — ни GCS, ни сети, поэтому импортируется напрямую.
 """
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -625,7 +626,12 @@ def _call_args(src, name):
     return out
 
 
-@pytest.mark.parametrize("module", ["storage.py", "history.py"])
+# Все модули бэкенда в корне: код из storage.py разъезжается по модулям (#103),
+# а подводку в ленте (starts_store) уже считает plan_compliance.
+_BACKEND = sorted(p.name for p in Path(__file__).resolve().parent.parent.glob("*.py"))
+
+
+@pytest.mark.parametrize("module", _BACKEND)
 def test_week_windows_never_get_a_bare_plan_start(module):
     """#96: окна недель считаются от plan_dating_start / dating_start, а не от
     поля карточки: без «Старта плана» оно уводило подписи «ДД.ММ» в чужой год."""

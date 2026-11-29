@@ -104,29 +104,29 @@ def _offline_forecast(monkeypatch, first):
     monkeypatch.setattr(weather, "_http_get", lambda url, params: raw)
 
 
-def _profile(storage_module, monkeypatch, **fields):
+def _profile(starts_store_module, monkeypatch, **fields):
     profile = {"location": {"name": "Москва", "lat": 55.75, "lon": 37.62}, "run_time": "08:00", **fields}
-    monkeypatch.setattr(storage_module, "read_athlete_profile", lambda bucket, sub: (profile, 1))
+    monkeypatch.setattr(starts_store_module, "read_athlete_profile", lambda bucket, sub: (profile, 1))
 
 
-def test_race_day_forecast_for_a_start_within_the_window(storage_module, patched_api, fake_bucket, monkeypatch):
+def test_race_day_forecast_for_a_start_within_the_window(starts_store_module, patched_api, fake_bucket, monkeypatch):
     today = date.today()
     _offline_forecast(monkeypatch, today - timedelta(days=1))
-    _profile(storage_module, monkeypatch)
+    _profile(starts_store_module, monkeypatch)
     patched_api.create_plan(fake_bucket, "u1", {"race_name": "Забег в парке",
                                                 "race_date": (today + timedelta(days=5)).isoformat()})
-    items = storage_module.build_user_news(fake_bucket, "u1", today)
+    items = starts_store_module.build_user_news(fake_bucket, "u1", today)
     forecast = next(i for i in items if i["kind"] == "forecast")
     assert forecast["title"] == "Прогноз на старт «Забег в парке» · Москва"
     assert forecast["source"]["url"] == "https://open-meteo.com/" and forecast["clothing"]
 
 
-def test_forecast_uses_the_catalog_city_before_the_profile(storage_module, patched_api, fake_bucket, monkeypatch):
+def test_forecast_uses_the_catalog_city_before_the_profile(starts_store_module, patched_api, fake_bucket, monkeypatch):
     today = date.today()
     day = today + timedelta(days=5)
     _offline_forecast(monkeypatch, today - timedelta(days=1))
-    _profile(storage_module, monkeypatch)                                   # в профиле — Москва
-    monkeypatch.setattr(storage_module, "_race_catalog", [{
+    _profile(starts_store_module, monkeypatch)                                   # в профиле — Москва
+    monkeypatch.setattr(starts_store_module, "_race_catalog", [{
         "id": "valencia-half", "names": ["Полумарафон Валенсия"], "city": "Валенсия",
         "lat": 39.47, "lon": -0.38, "months": [day.month], "site": "https://example.org/", "checked": "2026-11-28"}])
     asked = []
@@ -134,24 +134,24 @@ def test_forecast_uses_the_catalog_city_before_the_profile(storage_module, patch
     real = weather._http_get
     monkeypatch.setattr(weather, "_http_get", lambda url, params: asked.append(params) or real(url, params))
     patched_api.create_plan(fake_bucket, "u1", {"race_name": "Полумарафон Валенсия", "race_date": day.isoformat()})
-    forecast = next(i for i in storage_module.build_user_news(fake_bucket, "u1", today) if i["kind"] == "forecast")
+    forecast = next(i for i in starts_store_module.build_user_news(fake_bucket, "u1", today) if i["kind"] == "forecast")
     assert forecast["title"] == "Прогноз на старт «Полумарафон Валенсия» · Валенсия"
     assert any(float(p.get("latitude", 0)) == 39.47 for p in asked)
 
 
-def test_no_forecast_without_a_city(storage_module, patched_api, fake_bucket, monkeypatch):
+def test_no_forecast_without_a_city(starts_store_module, patched_api, fake_bucket, monkeypatch):
     today = date.today()
     _offline_forecast(monkeypatch, today - timedelta(days=1))
-    monkeypatch.setattr(storage_module, "read_athlete_profile", lambda bucket, sub: ({}, 1))
-    monkeypatch.setattr(storage_module, "_seasonal_facts", {"facts": [], "race_week": ["Стартовый пакет"]})
+    monkeypatch.setattr(starts_store_module, "read_athlete_profile", lambda bucket, sub: ({}, 1))
+    monkeypatch.setattr(starts_store_module, "_seasonal_facts", {"facts": [], "race_week": ["Стартовый пакет"]})
     patched_api.create_plan(fake_bucket, "u1", {"race_name": "Забег в парке",
                                                 "race_date": (today + timedelta(days=5)).isoformat()})
-    kinds = [i["kind"] for i in storage_module.build_user_news(fake_bucket, "u1", today)]
+    kinds = [i["kind"] for i in starts_store_module.build_user_news(fake_bucket, "u1", today)]
     assert kinds == ["countdown", "checklist"]                # прогноза без города нет
 
 
-def test_taper_news_in_a_taper_week(storage_module, patched_api, fake_bucket, monkeypatch):
-    monkeypatch.setattr(storage_module, "read_athlete_profile", lambda bucket, sub: ({}, 1))
+def test_taper_news_in_a_taper_week(starts_store_module, patched_api, fake_bucket, monkeypatch):
+    monkeypatch.setattr(starts_store_module, "read_athlete_profile", lambda bucket, sub: ({}, 1))
     monday = TODAY - timedelta(days=TODAY.weekday())
     first = monday - timedelta(weeks=2)
     weeks = []
@@ -163,16 +163,16 @@ def test_taper_news_in_a_taper_week(storage_module, patched_api, fake_bucket, mo
                                                        "race_date": (first + timedelta(weeks=3, days=6)).isoformat(),
                                                        "plan_start": first.isoformat()})
     patched_api.save_plan_weeks(fake_bucket, "u1", plan["id"], weeks, "seed")
-    taper = next(i for i in storage_module.build_user_news(fake_bucket, "u1", TODAY) if i["kind"] == "taper")
+    taper = next(i for i in starts_store_module.build_user_news(fake_bucket, "u1", TODAY) if i["kind"] == "taper")
     assert taper["title"] == "Началась подводка к старту «Московский полумарафон»"
     assert "34 км по плану" in taper["text"]
 
 
 def test_news_route_without_plans_gives_only_season_and_writes_nothing(api, patched_api, fake_bucket,
-                                                                      storage_module, monkeypatch):
+                                                                      starts_store_module, monkeypatch):
     from conftest import FakeRequest
-    monkeypatch.setattr(storage_module, "_seasonal_facts", {"facts": FACTS, "race_week": []})
-    monkeypatch.setattr(storage_module, "read_athlete_profile", lambda bucket, sub: ({}, 1))
+    monkeypatch.setattr(starts_store_module, "_seasonal_facts", {"facts": FACTS, "race_week": []})
+    monkeypatch.setattr(starts_store_module, "read_athlete_profile", lambda bucket, sub: ({}, 1))
     api(FakeRequest("GET", "/plans"))                       # регистрация и реестр — до замера
     before = dict(fake_bucket._store)
     body, code, _ = api(FakeRequest("GET", "/news"))

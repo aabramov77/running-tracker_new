@@ -11,8 +11,8 @@ def _paths(fake_bucket, prefix):
     return sorted(n for n in fake_bucket._store if n.startswith(prefix))
 
 
-def test_confirm_replace_and_clear_are_versions(storage_module, fake_bucket):
-    st = storage_module
+def test_confirm_replace_and_clear_are_versions(starts_store_module, fake_bucket):
+    st = starts_store_module
     st.write_start_site(fake_bucket, "u1", KEY, "confirmed", "https://www.run.example.org/half", "search",
                         START, "u1")
     st.write_start_site(fake_bucket, "u1", KEY, "confirmed", "https://reg.example.org/event/1", "manual",
@@ -29,18 +29,18 @@ def test_confirm_replace_and_clear_are_versions(storage_module, fake_bucket):
         f"users/u1/starts/{KEY}/site/v3.json"]                 # ничего не удалено и не перезаписано
 
 
-def test_rejected_domains_are_remembered(storage_module, fake_bucket):
-    st = storage_module
+def test_rejected_domains_are_remembered(starts_store_module, fake_bucket):
+    st = starts_store_module
     st.write_start_site(fake_bucket, "u1", KEY, "rejected", "https://example-run.ru/x", "search", START, "u1")
     st.write_start_site(fake_bucket, "u1", KEY, "confirmed", "https://run.example.org", "search", START, "u1")
     state = st.start_site_state(st.read_start_site_versions(fake_bucket, "u1", KEY))
     assert state["rejected"] == ["example-run.ru"] and state["current"]["domain"] == "run.example.org"
 
 
-def test_two_writers_at_once_get_consecutive_versions(storage_module, fake_bucket, monkeypatch):
+def test_two_writers_at_once_get_consecutive_versions(starts_store_module, fake_bucket, monkeypatch):
     """Второй запрос прочитал список до записи первого: его версия занята —
     он перечитывает список и пишет следующую."""
-    st = storage_module
+    st = starts_store_module
     real = st.read_start_site_versions
     calls = []
 
@@ -70,20 +70,20 @@ def test_two_writers_at_once_get_consecutive_versions(storage_module, fake_bucke
     ("https://" + "a" * 600 + ".org", None),
     (None, None),
 ])
-def test_url_check(storage_module, url, domain):
-    assert storage_module.start_url_domain(url) == domain
+def test_url_check(starts_store_module, url, domain):
+    assert starts_store_module.start_url_domain(url) == domain
 
 
-def test_catalog_suggestion_is_a_separate_object(storage_module, fake_bucket):
-    storage_module.write_catalog_suggestion(fake_bucket, "u1", START, "https://run.example.org", "search")
+def test_catalog_suggestion_is_a_separate_object(starts_store_module, fake_bucket):
+    starts_store_module.write_catalog_suggestion(fake_bucket, "u1", START, "https://run.example.org", "search")
     names = _paths(fake_bucket, "starts/catalog_suggestions/")
     assert len(names) == 1 and names[0].endswith(".json") and "-u1-" in names[0]
     obj = json.loads(fake_bucket._store[names[0]])
     assert obj["start"] == START and obj["domain"] == "run.example.org" and obj["sub"] == "u1"
 
 
-def test_search_result_is_cached(storage_module, fake_bucket):
-    st = storage_module
+def test_search_result_is_cached(starts_store_module, fake_bucket):
+    st = starts_store_module
     assert st.read_start_search(fake_bucket, "u1", KEY) is None
     st.write_start_search(fake_bucket, "u1", KEY, {"candidates": [{"url": "https://run.example.org"}]})
     assert st.read_start_search(fake_bucket, "u1", KEY)["candidates"][0]["url"] == "https://run.example.org"
@@ -111,22 +111,22 @@ REPLY = _search_reply(REPLY_TEXT, [
 ])
 
 
-def test_candidates_come_only_from_citations(storage_module):
-    got = storage_module.parse_start_search(REPLY)
+def test_candidates_come_only_from_citations(starts_store_module):
+    got = starts_store_module.parse_start_search(REPLY)
     assert [c["domain"] for c in got] == ["run.example.org", "reg.example.org"]   # wiki — в чёрном списке
     assert all("fake-site" not in c["url"] for c in got)                          # адрес из текста не берётся
     assert got[0]["why"] == "Официальный сайт — run.example.org"
 
 
-def test_rejected_domains_are_not_offered_again(storage_module):
-    got = storage_module.parse_start_search(REPLY, rejected=["run.example.org"])
+def test_rejected_domains_are_not_offered_again(starts_store_module):
+    got = starts_store_module.parse_start_search(REPLY, rejected=["run.example.org"])
     assert [c["domain"] for c in got] == ["reg.example.org"]
 
 
-def test_no_more_than_three_candidates(storage_module):
+def test_no_more_than_three_candidates(starts_store_module):
     text = " ".join(f"s{i}.example.org" for i in range(6))
     reply = _search_reply(text, [(f"https://s{i}.example.org", "t", f"s{i}.example.org") for i in range(6)])
-    assert len(storage_module.parse_start_search(reply)) == 3
+    assert len(starts_store_module.parse_start_search(reply)) == 3
 
 
 # ── Маршруты /starts ──────────────────────────────────────────────────────────
@@ -218,17 +218,17 @@ def test_unknown_start_key_is_404(api, patched_api, fake_bucket):
     assert code == 404
 
 
-def test_search_is_not_called_without_a_searching_provider(api, patched_api, fake_bucket, storage_module, monkeypatch):
+def test_search_is_not_called_without_a_searching_provider(api, patched_api, fake_bucket, starts_store_module, monkeypatch):
     patched_api.write_llm_config_version(fake_bucket, "deepseek", "deepseek-chat", "sk-test")
     calls = []
-    monkeypatch.setattr(storage_module.httpx, "post", lambda *a, **k: calls.append(1))
+    monkeypatch.setattr(starts_store_module.httpx, "post", lambda *a, **k: calls.append(1))
     _half_plan(patched_api, fake_bucket)
     key = _get_starts(api)["starts"][0]["key"]
     data, code = _post(api, f"/starts/{key}/site/search")
     assert code == 400 and data["error"] == "search_unavailable" and calls == []
 
 
-def test_search_uses_one_attempt_and_is_cached(api, patched_api, fake_bucket, storage_module, monkeypatch):
+def test_search_uses_one_attempt_and_is_cached(api, patched_api, fake_bucket, starts_store_module, monkeypatch):
     patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-test")
     calls = []
 
@@ -236,7 +236,7 @@ def test_search_uses_one_attempt_and_is_cached(api, patched_api, fake_bucket, st
         calls.append({"url": url, "body": json})
         return _Resp(REPLY)
 
-    monkeypatch.setattr(storage_module.httpx, "post", fake_post)
+    monkeypatch.setattr(starts_store_module.httpx, "post", fake_post)
     _half_plan(patched_api, fake_bucket)
     key = _get_starts(api)["starts"][0]["key"]
     data, code = _post(api, f"/starts/{key}/site/search")
@@ -252,13 +252,14 @@ def test_search_uses_one_attempt_and_is_cached(api, patched_api, fake_bucket, st
     assert [c["domain"] for c in data["start"]["search"]["candidates"]] == ["reg.example.org"]
 
 
-def test_search_failure_returns_the_attempt(api, patched_api, fake_bucket, storage_module, monkeypatch):
+def test_search_failure_returns_the_attempt(api, patched_api, fake_bucket, starts_store_module,
+                                            storage_module, monkeypatch):
     patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-test")
 
     def boom(*a, **k):
-        raise storage_module.httpx.ConnectError("down")
+        raise starts_store_module.httpx.ConnectError("down")
 
-    monkeypatch.setattr(storage_module.httpx, "post", boom)
+    monkeypatch.setattr(starts_store_module.httpx, "post", boom)
     _half_plan(patched_api, fake_bucket)
     key = _get_starts(api)["starts"][0]["key"]
     data, code = _post(api, f"/starts/{key}/site/search")
