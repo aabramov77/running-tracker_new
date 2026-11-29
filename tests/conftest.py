@@ -21,6 +21,21 @@ if str(REPO) not in sys.path:
 SYNTHETIC_FIT = REPO / "tests" / "fixtures" / "synthetic_activity.fit"
 # Optional real personal run (gitignored) → richer local-only assertions.
 FIT_FIXTURE = REPO / "tests" / "fixtures" / "sample_activity.fit"
+# #101: synthetic FIT of a non-Garmin watch (committed) and the real file from
+# the issue (personal GPS track, gitignored — local-only test).
+OTHER_WATCH_FIT = REPO / "tests" / "fixtures" / "synthetic_other_watch.fit"
+OTHER_WATCH_REAL_FIT = REPO / "tests" / "fixtures" / "other_watch_activity.fit"
+
+
+def fit_generator():
+    """tests/fixtures/make_synthetic_fit.py как модуль: тесты собирают варианты
+    FIT в памяти (build_other_watch(session_hr=0) и т. п.)."""
+    import importlib.util
+    path = REPO / "tests" / "fixtures" / "make_synthetic_fit.py"
+    spec = importlib.util.spec_from_file_location("make_synthetic_fit", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _stub(name):

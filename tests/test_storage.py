@@ -3,6 +3,7 @@
 Multi-user: all data helpers are namespaced by `sub`. The fake (conftest
 FakeBucket) implements only the blob/list_blobs/copy_blob surface we use.
 """
+import io
 import json
 import time
 from datetime import date
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import domain
-from conftest import put_json
+from conftest import FakeRequest, OTHER_WATCH_FIT, fit_generator, put_json
 
 SUB = "user-abc"
 SUB2 = "user-xyz"
@@ -988,6 +989,48 @@ def test_fit_without_pulse_or_speed_is_cached_empty(storage_module, fake_bucket,
     assert result["runs"]["1"]["int_est"] is True                # оценка по среднему пульсу
     _load(storage_module, fake_bucket)
     assert sorted(details_reads.reads) == [1, 2]
+
+
+# ── FIT с часов других производителей через API (#101) ────────────────────────
+
+def _parse_fit(api, fit):
+    request = FakeRequest("POST", "/runs/parse-fit")
+    request.files = {"fit": io.BytesIO(fit)}
+    body, code, _ = api(request, sub=SUB)
+    assert code == 200, body
+    return json.loads(body)
+
+
+def _save_parsed(api, run_id, answer):
+    run = {"id": run_id, "date": answer["date"], "dist": answer["dist"], "type": "easy",
+           "time": answer["time"], "pace": answer["pace"], "hr": answer["hr"],
+           "fit_token": answer["fit_token"]}
+    body, code, _ = api(FakeRequest("POST", "/", run), sub=SUB)
+    assert code in (200, 201), body
+    return json.loads(body)
+
+
+def test_other_watch_fit_parses_and_saves_through_api(api, storage_module, fake_bucket):
+    answer = _parse_fit(api, OTHER_WATCH_FIT.read_bytes())
+    assert answer["fit_token"] and answer["date"] == "2026-11-23"
+    assert (answer["dist"], answer["time"], answer["hr"], answer["max_hr"]) == (
+        1.08, "6:16", 136, 164)
+    assert answer["avg_cadence"] is None                          # часы пишут каденс 0
+
+    run = _save_parsed(api, 101, answer)
+    assert run["details_available"] is True and run["max_hr"] == 164
+    details = storage_module.read_run_details(fake_bucket, SUB, 101)
+    assert 333 in details["samples"]["pace_sec_per_km"]           # темп по дистанции
+    assert [lap["avg_hr"] for lap in details["laps"]] == [None, None]
+    assert _cached(fake_bucket)["runs"]["101"]["spd"]             # нагрузке есть скорость
+
+
+def test_other_watch_fit_without_session_pulse_saves(api, storage_module, fake_bucket):
+    answer = _parse_fit(api, fit_generator().build_other_watch(session_hr=0, session_max_hr=0))
+    assert answer["hr"] is None and answer["max_hr"] is None      # форма пульс не заполнит
+    run = _save_parsed(api, 102, answer)
+    assert run["hr"] is None and run["max_hr"] is None
+    assert run["details_available"] is True
 
 
 def test_new_algorithm_version_rebuilds_the_cache(storage_module, fake_bucket, details_reads):

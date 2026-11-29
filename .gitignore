@@ -19,8 +19,11 @@ Thumbs.db
 
 # Test fixtures — local activity files (personal GPS data, not committed)
 tests/fixtures/*.fit
-# …except the synthetic, GPS-free fixture used by CI (committed on purpose)
+# …except the synthetic, GPS-free fixtures used by CI (committed on purpose)
 !tests/fixtures/synthetic_activity.fit
+!tests/fixtures/synthetic_other_watch.fit
+# Примеры FIT от пользователя (#101) — тоже личные треки
+docs/samples/*.fit
 
 # pytest
 .pytest_cache/
