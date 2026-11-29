@@ -4,12 +4,15 @@
 - Ветка: `Dev`
 - Коммиты: `fix: #101 …`
 - PR: — (`Dev → main`, `Closes #101`)
-- OpenSpec: change `fit-other-watches` — `openspec/changes/fit-other-watches/`
-  (proposal, design, дельта `activity-import`, tasks). Требования — в
-  дельте, этот файл держит контекст, решения и результаты проверки.
+- OpenSpec: change `fit-other-watches` в архиве —
+  `openspec/changes/archive/2026-11-29-fit-other-watches/` (proposal,
+  design, дельта, tasks). Требования — в основной спеке `activity-import`
+  («FIT с часов других производителей», «Темп по дистанции», «Нулевой пульс
+  и каденс»); этот файл — контекст, решения и результаты проверки.
 - Статус: 2026-11-29 причина найдена на файле из issue, в тот же день
   реализовано в `Dev` и проверено на файле из #101 и на FIT с Garmin (см.
-  «Проверка»). Ждёт проверки на dev-стенде.
+  «Проверка»), затем пользователем на dev-стенде (ревизия
+  `runs-api-dev-00043`) — всё работает. Change заархивирован.
 
 ## Контекст
 
