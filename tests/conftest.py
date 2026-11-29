@@ -97,6 +97,13 @@ def gcs_store_module():
 
 
 @pytest.fixture(scope="session")
+def ai_coach_store_module():
+    """ИИ-тренер: разборы, правки плана, память, новый план; вынесен из storage (#103)."""
+    import ai_coach_store
+    return ai_coach_store
+
+
+@pytest.fixture(scope="session")
 def starts_store_module():
     """Старты пользователя и лента (#30), вынесены из storage (#103)."""
     import starts_store

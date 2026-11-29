@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import domain
+import llm_prompt
 from conftest import FakeRequest, OTHER_WATCH_FIT, fit_generator, put_json
 
 SUB = "user-abc"
@@ -809,7 +810,7 @@ def test_llm_context_takes_weeks_of_the_active_plan_and_all_recent_runs(storage_
     assert [(r["id"], r["_plan"]) for r in ctx_a["last_runs"]] == \
         [(2, "план «B»"), (1, "текущий план")]
     assert ctx_a["race"]["race_name"] == "A"
-    text = storage_module.format_context_for_llm(ctx_a)
+    text = llm_prompt.format_context_for_llm(ctx_a)
     assert "A" in text and "A-неделя" in text
 
 

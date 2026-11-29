@@ -928,13 +928,15 @@ def test_load_numbers_are_always_finite(storage_module, fake_bucket):
         json.dumps(storage_module.coach_load_view(load), allow_nan=False)
 
 
-def test_ai_turn_survives_a_failing_load(storage_module, fake_bucket, monkeypatch, caplog):
+def test_ai_turn_survives_a_failing_load(storage_module, ai_coach_store_module, fake_bucket,
+                                         monkeypatch, caplog):
     def broken(*args, **kwargs):
         raise RuntimeError("users/u1/derived/run_hist.json: сбой")
 
+    # Нагрузку считает build_llm_context — он остался в storage
     monkeypatch.setattr(storage_module, "build_training_load", broken)
     with caplog.at_level(logging.ERROR):
-        turn = storage_module.build_ai_turn(fake_bucket, "u1", {"run_id": None}, [])
+        turn = ai_coach_store_module.build_ai_turn(fake_bucket, "u1", {"run_id": None}, [])
     assert "Нагрузка: посчитать не удалось." in turn["data"]
     assert "run_hist" not in turn["data"] and "run_hist" in caplog.text
 

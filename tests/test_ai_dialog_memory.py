@@ -58,32 +58,32 @@ def _talk(api, llm, title, summary, text="Вопрос"):
 
 # ── краткое содержание ────────────────────────────────────────────────────────
 
-def test_summary_is_cleaned_and_capped(storage_module):
-    clean = storage_module.clean_thread_summary
+def test_summary_is_cleaned_and_capped(ai_coach_store_module):
+    clean = ai_coach_store_module.clean_thread_summary
     assert clean("  Колено.\n\nДоговорились   о разгрузке. ") == "Колено. Договорились о разгрузке."
-    assert len(clean("очень " * 400)) == storage_module.AI_SUMMARY_MAX
+    assert len(clean("очень " * 400)) == ai_coach_store_module.AI_SUMMARY_MAX
     for bad in (None, 42, ["список"], "   "):
         assert clean(bad) == ""
 
 
-def test_latest_summary_is_taken_from_the_freshest_answer(storage_module):
+def test_latest_summary_is_taken_from_the_freshest_answer(ai_coach_store_module):
     messages = [{"role": "ai", "text": "1", "thread_summary": "старое"},
                 {"role": "athlete", "text": "2", "thread_summary": "не моё"},
                 {"role": "ai", "text": "3", "thread_summary": "свежее"},
                 {"role": "ai", "text": "4"}]
-    assert storage_module.latest_thread_summary(messages) == "свежее"
-    assert storage_module.latest_thread_summary([]) == ""
+    assert ai_coach_store_module.latest_thread_summary(messages) == "свежее"
+    assert ai_coach_store_module.latest_thread_summary([]) == ""
 
 
-def test_only_the_last_answer_carries_the_summary_in_the_history(storage_module):
+def test_only_the_last_answer_carries_the_summary_in_the_history(ai_coach_store_module):
     messages = [{"role": "athlete", "text": "в1"}, {"role": "ai", "text": "о1", "thread_summary": "с1"},
                 {"role": "athlete", "text": "в2"}, {"role": "ai", "text": "о2", "thread_summary": "с2"}]
-    history = storage_module.ai_history(messages)
+    history = ai_coach_store_module.ai_history(messages)
     assert json.loads(history[1]["content"]) == {"reply": "о1"}
     assert json.loads(history[3]["content"]) == {"reply": "о2", "summary": "с2"}
 
 
-def test_answer_stores_the_summary_from_the_model(api, llm, storage_module, fake_bucket):
+def test_answer_stores_the_summary_from_the_model(api, llm, ai_coach_store_module, fake_bucket):
     thread = _new_thread(api)
     llm["replies"].append(_reply("Ответ.", summary=f"  {KNEE}\n"))
     _, answer = _say(api, thread["id"])
@@ -118,8 +118,8 @@ def test_a_usual_thread_is_sent_whole(api, llm):
     assert "=== Начало этого разбора" not in llm["calls"][-1]["system"]
 
 
-def test_a_long_thread_gets_its_start_as_a_summary(api, llm, storage_module, monkeypatch):
-    monkeypatch.setattr(storage_module, "AI_HISTORY_CHARS", 120)
+def test_a_long_thread_gets_its_start_as_a_summary(api, llm, ai_coach_store_module, monkeypatch):
+    monkeypatch.setattr(ai_coach_store_module, "AI_HISTORY_CHARS", 120)
     thread = _new_thread(api)
     llm["replies"].append(_reply("Первый подробный ответ " * 3, summary=KNEE))
     _say(api, thread["id"], "Первый вопрос про колено")
@@ -166,13 +166,13 @@ def test_hidden_threads_are_not_remembered(api, llm):
     assert "«Скрытый»" not in system and KNEE not in system
 
 
-def test_past_threads_are_capped(api, llm, storage_module):
-    for i in range(storage_module.AI_PAST_THREADS + 2):
+def test_past_threads_are_capped(api, llm, ai_coach_store_module):
+    for i in range(ai_coach_store_module.AI_PAST_THREADS + 2):
         _talk(api, llm, f"Разбор {i}", f"Содержание {i}.")
     _say(api, _new_thread(api, "Текущий")["id"])
     block = llm["calls"][-1]["system"].split("=== Прошлые разборы")[1].split("===")[1]
     titles = [line for line in block.splitlines() if line.startswith("- «")]
-    assert len(titles) == storage_module.AI_PAST_THREADS
+    assert len(titles) == ai_coach_store_module.AI_PAST_THREADS
     assert "Содержание 0." not in block and "Содержание 6." in block
 
 

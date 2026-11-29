@@ -482,14 +482,14 @@ def test_proposal_in_a_plan_thread_is_dropped(api, llm, patched_api, fake_bucket
     assert "=== План: что можно менять ===" not in llm["calls"][0]["system"]
 
 
-def test_usual_weekly_km(storage_module):
+def test_usual_weekly_km(ai_coach_store_module):
     today = dt.date(2026, 11, 15)
     runs = [{"date": f"2026-11-{d:02d}", "dist": 10} for d in (1, 5, 9, 12)]
-    assert storage_module.usual_weekly_km({}, runs, today) == 10
-    assert storage_module.usual_weekly_km({"weekly_km_typical": 42}, runs, today) == 42
-    assert storage_module.usual_weekly_km({}, runs[:3], today) is None
+    assert ai_coach_store_module.usual_weekly_km({}, runs, today) == 10
+    assert ai_coach_store_module.usual_weekly_km({"weekly_km_typical": 42}, runs, today) == 42
+    assert ai_coach_store_module.usual_weekly_km({}, runs[:3], today) is None
     old = [{"date": "2026-09-01", "dist": 10}] * 5
-    assert storage_module.usual_weekly_km({}, old, today) is None
+    assert ai_coach_store_module.usual_weekly_km({}, old, today) is None
 
 
 def test_plan_thread_shows_up_in_past_threads_and_preview_works(api, llm):
@@ -569,10 +569,10 @@ def test_chunk_table_marks_the_days():
     assert "  sat (сб 13.03)\n" in text
 
 
-def test_sixteen_weeks_in_four_parallel_calls(storage_module):
+def test_sixteen_weeks_in_four_parallel_calls(ai_coach_store_module):
     brief, outline = _draft_inputs()
     model = FakeWeeksModel()
-    draft = storage_module.generate_plan_draft(brief, outline, model, ["Возраст: 40 лет"])
+    draft = ai_coach_store_module.generate_plan_draft(brief, outline, model, ["Возраст: 40 лет"])
     assert draft["calls"] == 4
     assert sorted(n for ns, _ in model.asked for n in ns) == list(range(1, 17))
     assert draft["input_tokens"] == 4000 and draft["output_tokens"] == 1200
@@ -586,28 +586,28 @@ def test_sixteen_weeks_in_four_parallel_calls(storage_module):
     assert "=== Расписать недели ===" in system
 
 
-def test_days_before_the_start_stay_empty(storage_module):
+def test_days_before_the_start_stay_empty(ai_coach_store_module):
     brief, outline = _draft_inputs(start_date="2026-11-19")
-    draft = storage_module.generate_plan_draft(brief, outline, FakeWeeksModel())
+    draft = ai_coach_store_module.generate_plan_draft(brief, outline, FakeWeeksModel())
     first = draft["weeks"][0]
     assert first["tue"] == "" and first["thu"] == "10 км: 3×2 км"
 
 
-def test_missing_week_is_asked_again_alone(storage_module):
+def test_missing_week_is_asked_again_alone(ai_coach_store_module):
     brief, outline = _draft_inputs()
     model = FakeWeeksModel(skip_once={7})
-    draft = storage_module.generate_plan_draft(brief, outline, model)
+    draft = ai_coach_store_module.generate_plan_draft(brief, outline, model)
     assert draft["calls"] == 5 and [7] in [ns for ns, _ in model.asked]
     assert draft["weeks"][6]["tue"] == "8 км легко н7"
 
 
-def test_week_missing_twice_fails_the_draft(storage_module):
+def test_week_missing_twice_fails_the_draft(ai_coach_store_module):
     brief, outline = _draft_inputs()
-    with pytest.raises(storage_module.PlanDraftIncomplete):
-        storage_module.generate_plan_draft(brief, outline, FakeWeeksModel(skip_always={7}))
+    with pytest.raises(ai_coach_store_module.PlanDraftIncomplete):
+        ai_coach_store_module.generate_plan_draft(brief, outline, FakeWeeksModel(skip_always={7}))
 
 
-def test_garbage_reply_counts_as_missing_weeks(storage_module):
+def test_garbage_reply_counts_as_missing_weeks(ai_coach_store_module):
     brief, outline = _draft_inputs()
     calls = []
 
@@ -615,8 +615,8 @@ def test_garbage_reply_counts_as_missing_weeks(storage_module):
         calls.append(user)
         return {"text": "не JSON", "input_tokens": 1, "output_tokens": 1}
 
-    with pytest.raises(storage_module.PlanDraftIncomplete):
-        storage_module.generate_plan_draft(brief, outline, model)
+    with pytest.raises(ai_coach_store_module.PlanDraftIncomplete):
+        ai_coach_store_module.generate_plan_draft(brief, outline, model)
     # первый провалившийся кусок отменяет ещё не начатые: лишних вызовов нет
     assert 2 <= len(calls) <= 8
 
@@ -872,36 +872,41 @@ def _race_on_index_read(fake_bucket, monkeypatch, competitor):
 
 
 def test_two_concurrent_creates_make_one_plan(api, llm, patched_api, fake_bucket, monkeypatch,
-                                              storage_module):
+                                              storage_module, ai_coach_store_module):
     thread, answer = _draft_message(api, llm, patched_api, monkeypatch)
     patched_api.create_plan(fake_bucket, SUB, {"race_name": "Текущий"})   # реестр уже есть
     results = []
 
     def competitor():
-        results.append(storage_module.create_plan_from_draft(
+        results.append(ai_coach_store_module.create_plan_from_draft(
             fake_bucket, SUB, thread["id"], answer["id"], make_active=True))
 
     _race_on_index_read(fake_bucket, monkeypatch, competitor)
-    with pytest.raises(storage_module.PlanAlreadyCreated):
-        storage_module.create_plan_from_draft(fake_bucket, SUB, thread["id"], answer["id"],
+    with pytest.raises(ai_coach_store_module.PlanAlreadyCreated):
+        ai_coach_store_module.create_plan_from_draft(fake_bucket, SUB, thread["id"], answer["id"],
                                               make_active=True)
     plans = storage_module.read_plans_index(fake_bucket, SUB)["plans"]
     assert results and len([p for p in plans if p.get("ai_source")]) == 1
 
 
 def test_plan_without_weeks_is_finished_on_retry(api, llm, patched_api, fake_bucket, monkeypatch,
-                                                 storage_module):
+                                                 storage_module, ai_coach_store_module):
     thread, answer = _draft_message(api, llm, patched_api, monkeypatch)
     real_save = storage_module.save_plan_weeks
+    # Недели пишет create_plan_from_draft (ai_coach_store, #103), а save_plan_weeks
+    # живёт в storage: сбой подставляем в оба модуля, как раньше в один.
+    modules = (storage_module, ai_coach_store_module)
 
     def broken(*args, **kwargs):
         raise RuntimeError("сбой между записями")
 
-    monkeypatch.setattr(storage_module, "save_plan_weeks", broken)
+    for module in modules:
+        monkeypatch.setattr(module, "save_plan_weeks", broken)
     with pytest.raises(RuntimeError):
-        storage_module.create_plan_from_draft(fake_bucket, SUB, thread["id"], answer["id"], True)
-    monkeypatch.setattr(storage_module, "save_plan_weeks", real_save)
-    created = storage_module.create_plan_from_draft(fake_bucket, SUB, thread["id"], answer["id"],
+        ai_coach_store_module.create_plan_from_draft(fake_bucket, SUB, thread["id"], answer["id"], True)
+    for module in modules:
+        monkeypatch.setattr(module, "save_plan_weeks", real_save)
+    created = ai_coach_store_module.create_plan_from_draft(fake_bucket, SUB, thread["id"], answer["id"],
                                                     True)
     assert created["version"] == 1
     assert len(storage_module.read_plans_index(fake_bucket, SUB)["plans"]) == 1
