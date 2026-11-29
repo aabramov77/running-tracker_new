@@ -97,6 +97,13 @@ def gcs_store_module():
 
 
 @pytest.fixture(scope="session")
+def coach_store_module():
+    """Тренер (#44): роль и связь «спортсмен → тренер»; вынесен из storage (#103)."""
+    import coach_store
+    return coach_store
+
+
+@pytest.fixture(scope="session")
 def ai_coach_store_module():
     """ИИ-тренер: разборы, правки плана, память, новый план; вынесен из storage (#103)."""
     import ai_coach_store

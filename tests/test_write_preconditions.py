@@ -379,18 +379,19 @@ def test_same_user_registering_twice_at_once_is_one_record(storage_module, fake_
     assert len(_events(fake_bucket, "anna", "register")) == 1
 
 
-def test_approval_while_an_athlete_picks_a_coach(storage_module, fake_bucket, monkeypatch):
+def test_approval_while_an_athlete_picks_a_coach(storage_module, coach_store_module, fake_bucket,
+                                                 monkeypatch):
     """Админ одобряет заявку, пока спортсмен выбирает тренера: обе правки целы,
     событие о выборе тренера — одно."""
     for sub in ("admin", "coach", "athlete", "newbie"):
         storage_module.resolve_user(fake_bucket, ADMIN_TOKEN if sub == "admin" else _token(sub))
     for sub in ("coach", "athlete"):
         storage_module.set_user_status(fake_bucket, sub, "approved", "admin-sub")
-    storage_module.set_coach_flag(fake_bucket, "coach", True, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "coach", True, "admin-sub")
     interleave(fake_bucket, monkeypatch,
                lambda: storage_module.set_user_status(fake_bucket, "newbie", "approved", "admin-sub"))
 
-    storage_module.set_user_coach(fake_bucket, "athlete", "coach")
+    coach_store_module.set_user_coach(fake_bucket, "athlete", "coach")
 
     users = _users(fake_bucket)
     assert users["newbie"]["status"] == "approved"
@@ -398,18 +399,19 @@ def test_approval_while_an_athlete_picks_a_coach(storage_module, fake_bucket, mo
     assert len(_events(fake_bucket, "athlete", "coach_select")) == 1
 
 
-def test_coach_revoke_sees_a_choice_made_meanwhile(storage_module, fake_bucket, monkeypatch):
+def test_coach_revoke_sees_a_choice_made_meanwhile(storage_module, coach_store_module, fake_bucket,
+                                                   monkeypatch):
     """Спортсмен выбрал тренера, пока админ снимал роль: отвязка видит и
     этот выбор, а не оставляет связь с уже не тренером."""
     for sub in ("admin", "coach", "athlete"):
         storage_module.resolve_user(fake_bucket, ADMIN_TOKEN if sub == "admin" else _token(sub))
     for sub in ("coach", "athlete"):
         storage_module.set_user_status(fake_bucket, sub, "approved", "admin-sub")
-    storage_module.set_coach_flag(fake_bucket, "coach", True, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "coach", True, "admin-sub")
     interleave(fake_bucket, monkeypatch,
-               lambda: storage_module.set_user_coach(fake_bucket, "athlete", "coach"))
+               lambda: coach_store_module.set_user_coach(fake_bucket, "athlete", "coach"))
 
-    storage_module.set_coach_flag(fake_bucket, "coach", False, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "coach", False, "admin-sub")
 
     users = _users(fake_bucket)
     assert users["coach"]["is_coach"] is False and users["athlete"]["coach_sub"] is None

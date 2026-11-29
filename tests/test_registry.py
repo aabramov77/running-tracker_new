@@ -213,71 +213,71 @@ def _approved(storage_module, fake_bucket, token):
     storage_module.set_user_status(fake_bucket, token["sub"], "approved", "admin-sub")
 
 
-def _coach_and_athlete(storage_module, fake_bucket):
+def _coach_and_athlete(storage_module, coach_store_module, fake_bucket):
     _approved(storage_module, fake_bucket, COACH_TOKEN)
     _approved(storage_module, fake_bucket, USER_TOKEN)
-    storage_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
 
 
 def _events(fake_bucket):
     return [b.name for b in fake_bucket.list_blobs(prefix="users/events/")]
 
 
-def test_admin_grants_and_revokes_coach(storage_module, fake_bucket):
+def test_admin_grants_and_revokes_coach(storage_module, coach_store_module, fake_bucket):
     _approved(storage_module, fake_bucket, COACH_TOKEN)
-    assert storage_module.list_coaches(fake_bucket) == []
+    assert coach_store_module.list_coaches(fake_bucket) == []
 
-    rec = storage_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
+    rec = coach_store_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
     assert rec["is_coach"] is True
-    assert [c["sub"] for c in storage_module.list_coaches(fake_bucket)] == ["c1"]
+    assert [c["sub"] for c in coach_store_module.list_coaches(fake_bucket)] == ["c1"]
 
-    storage_module.set_coach_flag(fake_bucket, "c1", False, "admin-sub")
-    assert storage_module.list_coaches(fake_bucket) == []
+    coach_store_module.set_coach_flag(fake_bucket, "c1", False, "admin-sub")
+    assert coach_store_module.list_coaches(fake_bucket) == []
     events = _events(fake_bucket)
     assert any("c1-coach_grant" in n for n in events)
     assert any("c1-coach_revoke" in n for n in events)
 
 
-def test_coach_flag_unknown_user(storage_module, fake_bucket):
-    assert storage_module.set_coach_flag(fake_bucket, "ghost", True, "admin-sub") is None
+def test_coach_flag_unknown_user(coach_store_module, fake_bucket):
+    assert coach_store_module.set_coach_flag(fake_bucket, "ghost", True, "admin-sub") is None
 
 
-def test_coach_card_shows_name_but_not_email(storage_module, fake_bucket):
+def test_coach_card_shows_name_but_not_email(storage_module, coach_store_module, fake_bucket):
     """Список тренеров видят все одобренные пользователи — почту не раздаём."""
-    _coach_and_athlete(storage_module, fake_bucket)
-    (card,) = storage_module.list_coaches(fake_bucket)
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    (card,) = coach_store_module.list_coaches(fake_bucket)
     assert card == {"sub": "c1", "name": "Пётр Тренер"}
 
 
-def test_unapproved_coach_cannot_be_selected(storage_module, fake_bucket):
+def test_unapproved_coach_cannot_be_selected(storage_module, coach_store_module, fake_bucket):
     storage_module.resolve_user(fake_bucket, COACH_TOKEN)          # pending
-    storage_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
     _approved(storage_module, fake_bucket, USER_TOKEN)
 
-    assert storage_module.list_coaches(fake_bucket) == []
-    with pytest.raises(storage_module.CoachLinkError, match="not_a_coach"):
-        storage_module.set_user_coach(fake_bucket, "u1", "c1")
+    assert coach_store_module.list_coaches(fake_bucket) == []
+    with pytest.raises(coach_store_module.CoachLinkError, match="not_a_coach"):
+        coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
 
 
-def test_athlete_selects_and_clears_coach(storage_module, fake_bucket):
-    _coach_and_athlete(storage_module, fake_bucket)
-    assert storage_module.current_coach(fake_bucket, "u1") is None
+def test_athlete_selects_and_clears_coach(storage_module, coach_store_module, fake_bucket):
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    assert coach_store_module.current_coach(fake_bucket, "u1") is None
 
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
-    assert storage_module.current_coach(fake_bucket, "u1") == {"sub": "c1", "name": "Пётр Тренер"}
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+    assert coach_store_module.current_coach(fake_bucket, "u1") == {"sub": "c1", "name": "Пётр Тренер"}
 
-    storage_module.set_user_coach(fake_bucket, "u1", None)
-    assert storage_module.current_coach(fake_bucket, "u1") is None
+    coach_store_module.set_user_coach(fake_bucket, "u1", None)
+    assert coach_store_module.current_coach(fake_bucket, "u1") is None
 
     events = _events(fake_bucket)
     assert any("u1-coach_select" in n for n in events)
     assert any("u1-coach_clear" in n for n in events)
 
 
-def test_coach_select_event_records_who_was_chosen(storage_module, fake_bucket):
+def test_coach_select_event_records_who_was_chosen(storage_module, coach_store_module, fake_bucket):
     import json
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
     (name,) = [n for n in _events(fake_bucket) if "u1-coach_select" in n]
     event = json.loads(fake_bucket.blob(name).download_as_text())
     assert event["actor"] == "u1"
@@ -289,56 +289,57 @@ def test_coach_select_event_records_who_was_chosen(storage_module, fake_bucket):
     ("admin-sub", "not_a_coach"),      # одобрен, но тренером не назначен
     ("ghost", "not_a_coach"),
 ])
-def test_coach_selection_is_validated(storage_module, fake_bucket, target, reason):
+def test_coach_selection_is_validated(storage_module, coach_store_module, fake_bucket, target, reason):
     storage_module.resolve_user(fake_bucket, ADMIN_TOKEN)
-    _coach_and_athlete(storage_module, fake_bucket)
-    with pytest.raises(storage_module.CoachLinkError, match=reason):
-        storage_module.set_user_coach(fake_bucket, "u1", target)
-    assert storage_module.current_coach(fake_bucket, "u1") is None
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    with pytest.raises(coach_store_module.CoachLinkError, match=reason):
+        coach_store_module.set_user_coach(fake_bucket, "u1", target)
+    assert coach_store_module.current_coach(fake_bucket, "u1") is None
 
 
-def test_selecting_the_same_coach_again_is_a_noop(storage_module, fake_bucket):
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
+def test_selecting_the_same_coach_again_is_a_noop(storage_module, coach_store_module, fake_bucket):
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
     assert len([n for n in _events(fake_bucket) if "coach_select" in n]) == 1
 
 
-def test_revoking_coach_releases_athletes_for_good(storage_module, fake_bucket):
+def test_revoking_coach_releases_athletes_for_good(storage_module, coach_store_module, fake_bucket):
     """Снятие роли отвязывает спортсменов, и повторное назначение доступ
     не возвращает: выбрать тренера снова может только сам спортсмен."""
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
 
-    storage_module.set_coach_flag(fake_bucket, "c1", False, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "c1", False, "admin-sub")
     assert storage_module.read_registry(fake_bucket)["users"]["u1"]["coach_sub"] is None
     assert any("u1-coach_clear" in n for n in _events(fake_bucket))
 
-    storage_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
-    assert storage_module.current_coach(fake_bucket, "u1") is None
+    coach_store_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
+    assert coach_store_module.current_coach(fake_bucket, "u1") is None
 
 
-def test_rejected_coach_stops_being_anyones_coach(storage_module, fake_bucket):
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
+def test_rejected_coach_stops_being_anyones_coach(storage_module, coach_store_module, fake_bucket):
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
     storage_module.set_user_status(fake_bucket, "c1", "rejected", "admin-sub")
-    assert storage_module.current_coach(fake_bucket, "u1") is None
-    assert storage_module.list_coaches(fake_bucket) == []
+    assert coach_store_module.current_coach(fake_bucket, "u1") is None
+    assert coach_store_module.list_coaches(fake_bucket) == []
 
 
-def test_coach_writes_do_not_clobber_another_instances_change(storage_module, fake_bucket):
+def test_coach_writes_do_not_clobber_another_instances_change(storage_module, coach_store_module,
+                                                              fake_bucket):
     """Кэш реестра у каждого инстанса свой. Запись по устаревшей копии
     затёрла бы пользователя, зарегистрированного на соседнем инстансе."""
     import json
-    _coach_and_athlete(storage_module, fake_bucket)      # кэш этого «инстанса» прогрет
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)      # кэш этого «инстанса» прогрет
 
     blob = fake_bucket.blob("users/registry.json")
     remote = json.loads(blob.download_as_text())
     remote["users"]["u9"] = {"sub": "u9", "status": "pending", "role": "user"}
     blob.upload_from_string(json.dumps(remote))          # «соседний инстанс»
 
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
-    storage_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+    coach_store_module.set_coach_flag(fake_bucket, "c1", True, "admin-sub")
 
     # blob помнит поколение своей записи, как настоящий Blob, — читаем заново
     stored = json.loads(fake_bucket.blob("users/registry.json").download_as_text())["users"]
@@ -348,15 +349,16 @@ def test_coach_writes_do_not_clobber_another_instances_change(storage_module, fa
 
 # ── Тренер (#44): право на данные спортсмена ─────────────────────────────────
 
-def test_coach_can_access_only_the_athlete_who_chose_them(storage_module, fake_bucket):
+def test_coach_can_access_only_the_athlete_who_chose_them(storage_module, coach_store_module,
+                                                          fake_bucket):
     storage_module.resolve_user(fake_bucket, ADMIN_TOKEN)
-    _coach_and_athlete(storage_module, fake_bucket)
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
 
     def can(bucket, coach, athlete):
-        return storage_module.coach_access(bucket, coach, athlete) is not None
+        return coach_store_module.coach_access(bucket, coach, athlete) is not None
 
     assert not can(fake_bucket, "c1", "u1")               # ещё не выбрал
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
     assert can(fake_bucket, "c1", "u1")
 
     assert not can(fake_bucket, "u1", "c1")               # связь не симметрична
@@ -368,19 +370,20 @@ def test_coach_can_access_only_the_athlete_who_chose_them(storage_module, fake_b
 
 
 @pytest.mark.parametrize("who", ["c1", "u1"])
-def test_rejecting_either_side_closes_access(storage_module, fake_bucket, who):
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
+def test_rejecting_either_side_closes_access(storage_module, coach_store_module, fake_bucket, who):
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
     storage_module.set_user_status(fake_bucket, who, "rejected", "admin-sub")
-    assert storage_module.coach_access(fake_bucket, "c1", "u1") is None
+    assert coach_store_module.coach_access(fake_bucket, "c1", "u1") is None
 
 
-def test_stale_instance_does_not_bring_a_dropped_coach_back(storage_module, fake_bucket):
+def test_stale_instance_does_not_bring_a_dropped_coach_back(storage_module, coach_store_module,
+                                                            fake_bucket):
     """Спортсмен снял тренера на одном инстансе, а на другом — с ещё прогретым
     кэшем — админ одобрил новичка. Запись реестра из кэша вернула бы связь."""
     import json
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")           # кэш помнит связь
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")           # кэш помнит связь
 
     blob = fake_bucket.blob("users/registry.json")
     remote = json.loads(blob.download_as_text())
@@ -393,31 +396,31 @@ def test_stale_instance_does_not_bring_a_dropped_coach_back(storage_module, fake
 
     stored = json.loads(fake_bucket.blob("users/registry.json").download_as_text())
     assert stored["users"]["u1"]["coach_sub"] is None
-    assert storage_module.coach_access(fake_bucket, "c1", "u1") is None
+    assert coach_store_module.coach_access(fake_bucket, "c1", "u1") is None
 
 
-def test_list_athletes_of(storage_module, fake_bucket):
-    _coach_and_athlete(storage_module, fake_bucket)
-    assert storage_module.list_athletes_of(fake_bucket, "u1") is None      # не тренер
-    assert storage_module.list_athletes_of(fake_bucket, "c1") == []
+def test_list_athletes_of(storage_module, coach_store_module, fake_bucket):
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    assert coach_store_module.list_athletes_of(fake_bucket, "u1") is None      # не тренер
+    assert coach_store_module.list_athletes_of(fake_bucket, "c1") == []
 
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
-    assert storage_module.list_athletes_of(fake_bucket, "c1") == [
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+    assert coach_store_module.list_athletes_of(fake_bucket, "c1") == [
         {"sub": "u1", "name": "Runner", "can_edit": True}]
 
 
 # ── Тренер (#60): разрешение править планы ───────────────────────────────────
 
-def test_switch_state_is_read_past_the_instance_cache(storage_module, fake_bucket):
+def test_switch_state_is_read_past_the_instance_cache(storage_module, coach_store_module, fake_bucket):
     """Переключатель поменяли на соседнем инстансе: карточка «Мой тренер»
     показывает то, что стоит на самом деле, а не прогретый кэш."""
     import json
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
-    assert storage_module.my_coach(fake_bucket, "u1")[1] is True             # кэш прогрет
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+    assert coach_store_module.my_coach(fake_bucket, "u1")[1] is True             # кэш прогрет
 
     _approved(storage_module, fake_bucket, {"sub": "c2", "email": "c2@example.com", "name": "C2"})
-    storage_module.set_coach_flag(fake_bucket, "c2", True, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "c2", True, "admin-sub")
     blob = fake_bucket.blob("users/registry.json")
     remote = json.loads(blob.download_as_text())
     remote["users"]["u1"].update(coach_sub="c2", coach_plan_edit=False)
@@ -425,76 +428,78 @@ def test_switch_state_is_read_past_the_instance_cache(storage_module, fake_bucke
     storage_module._registry_cache["ts"] = __import__("time").time()
 
     # тренер и переключатель — из одного свежего снимка, а не вперемешку с кэшем
-    coach, can_edit = storage_module.my_coach(fake_bucket, "u1", fresh=True)
+    coach, can_edit = coach_store_module.my_coach(fake_bucket, "u1", fresh=True)
     assert (coach["sub"], can_edit) == ("c2", False)
 
 
-def test_plan_editing_is_allowed_by_default(storage_module, fake_bucket):
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
-    assert storage_module.coach_access(fake_bucket, "c1", "u1") == "edit"
-    assert storage_module.my_coach(fake_bucket, "u1")[1] is True
+def test_plan_editing_is_allowed_by_default(storage_module, coach_store_module, fake_bucket):
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+    assert coach_store_module.coach_access(fake_bucket, "c1", "u1") == "edit"
+    assert coach_store_module.my_coach(fake_bucket, "u1")[1] is True
     # у записей, заведённых до #60, поля нет — это тоже «разрешено»
     assert "coach_plan_edit" not in storage_module.read_registry(fake_bucket)["users"]["u1"]
 
 
-def test_athlete_switches_plan_editing_with_an_audit_trail(storage_module, fake_bucket):
+def test_athlete_switches_plan_editing_with_an_audit_trail(storage_module, coach_store_module,
+                                                           fake_bucket):
     import json
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
 
-    storage_module.set_coach_plan_edit(fake_bucket, "u1", False)
-    assert storage_module.coach_access(fake_bucket, "c1", "u1") == "view"      # смотреть можно
-    assert storage_module.list_athletes_of(fake_bucket, "c1")[0]["can_edit"] is False
+    coach_store_module.set_coach_plan_edit(fake_bucket, "u1", False)
+    assert coach_store_module.coach_access(fake_bucket, "c1", "u1") == "view"      # смотреть можно
+    assert coach_store_module.list_athletes_of(fake_bucket, "c1")[0]["can_edit"] is False
 
-    storage_module.set_coach_plan_edit(fake_bucket, "u1", True)
-    assert storage_module.coach_access(fake_bucket, "c1", "u1") == "edit"
+    coach_store_module.set_coach_plan_edit(fake_bucket, "u1", True)
+    assert coach_store_module.coach_access(fake_bucket, "c1", "u1") == "edit"
 
     (deny,) = [n for n in _events(fake_bucket) if "u1-coach_plan_edit_deny" in n]
     assert json.loads(fake_bucket.blob(deny).download_as_text())["details"] == {"coach_sub": "c1"}
     assert any("u1-coach_plan_edit_allow" in n for n in _events(fake_bucket))
 
 
-def test_switching_to_the_same_value_writes_nothing(storage_module, fake_bucket):
-    _coach_and_athlete(storage_module, fake_bucket)
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
+def test_switching_to_the_same_value_writes_nothing(storage_module, coach_store_module, fake_bucket):
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
     before = dict(fake_bucket._store)
-    storage_module.set_coach_plan_edit(fake_bucket, "u1", True)          # и так включено
+    coach_store_module.set_coach_plan_edit(fake_bucket, "u1", True)          # и так включено
     assert fake_bucket._store == before
 
 
 @pytest.mark.parametrize("setup", ["no_coach", "revoked", "unknown"])
-def test_switch_needs_a_current_coach(storage_module, fake_bucket, setup):
-    _coach_and_athlete(storage_module, fake_bucket)
+def test_switch_needs_a_current_coach(storage_module, coach_store_module, fake_bucket, setup):
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
     sub = "ghost" if setup == "unknown" else "u1"
     if setup == "revoked":
-        storage_module.set_user_coach(fake_bucket, "u1", "c1")
-        storage_module.set_coach_flag(fake_bucket, "c1", False, "admin-sub")
-    with pytest.raises(storage_module.CoachLinkError, match="no_coach"):
-        storage_module.set_coach_plan_edit(fake_bucket, sub, False)
+        coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+        coach_store_module.set_coach_flag(fake_bucket, "c1", False, "admin-sub")
+    with pytest.raises(coach_store_module.CoachLinkError, match="no_coach"):
+        coach_store_module.set_coach_plan_edit(fake_bucket, sub, False)
 
 
-def test_permission_does_not_carry_over_to_another_coach(storage_module, fake_bucket):
-    _coach_and_athlete(storage_module, fake_bucket)
+def test_permission_does_not_carry_over_to_another_coach(storage_module, coach_store_module,
+                                                         fake_bucket):
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
     _approved(storage_module, fake_bucket, {"sub": "c2", "email": "c2@example.com", "name": "C2"})
-    storage_module.set_coach_flag(fake_bucket, "c2", True, "admin-sub")
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
-    storage_module.set_coach_plan_edit(fake_bucket, "u1", False)
+    coach_store_module.set_coach_flag(fake_bucket, "c2", True, "admin-sub")
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+    coach_store_module.set_coach_plan_edit(fake_bucket, "u1", False)
 
-    storage_module.set_user_coach(fake_bucket, "u1", "c2")
-    assert storage_module.coach_access(fake_bucket, "c2", "u1") == "edit"
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c2")
+    assert coach_store_module.coach_access(fake_bucket, "c2", "u1") == "edit"
     # и возвращение к прежнему тренеру — тоже новая связь
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
-    assert storage_module.coach_access(fake_bucket, "c1", "u1") == "edit"
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+    assert coach_store_module.coach_access(fake_bucket, "c1", "u1") == "edit"
 
 
-def test_coach_access_levels(storage_module, fake_bucket):
+def test_coach_access_levels(storage_module, coach_store_module, fake_bucket):
     storage_module.resolve_user(fake_bucket, ADMIN_TOKEN)
-    _coach_and_athlete(storage_module, fake_bucket)
-    access = storage_module.coach_access
+    _coach_and_athlete(storage_module, coach_store_module, fake_bucket)
+    access = coach_store_module.coach_access
     assert access(fake_bucket, "c1", "u1") is None                       # ещё не выбрал
-    storage_module.set_user_coach(fake_bucket, "u1", "c1")
-    storage_module.set_coach_plan_edit(fake_bucket, "u1", False)
+    coach_store_module.set_user_coach(fake_bucket, "u1", "c1")
+    coach_store_module.set_coach_plan_edit(fake_bucket, "u1", False)
     # выключенная правка не открывает и не закрывает ничего лишнего
     for coach, athlete in (("u1", "c1"), ("admin-sub", "u1"), ("c1", "ghost"),
                            ("ghost", "u1"), ("c1", "c1")):
