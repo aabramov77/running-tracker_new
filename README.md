@@ -599,5 +599,6 @@ Push в `Dev` → `runs-api-dev` + dev-bucket; push в `main` → `runs-api` +
 | [docs/fit-upload-fixes.md](docs/fit-upload-fixes.md), [docs/fit-upload-two-step.md](docs/fit-upload-two-step.md) | Загрузка FIT: исправления и двухшаговый сценарий |
 | [docs/plan-import-format.md](docs/plan-import-format.md) | Формат файла плана (CSV/JSON) |
 | [docs/env-split-and-cd.md](docs/env-split-and-cd.md) | Разделение dev/prod и настройка CD |
+| [docs/dev-stand-checklist.md](docs/dev-stand-checklist.md) | Ручная проверка на dev-стенде: сценарии по модулям бэкенда и ошибки в логах |
 | [docs/tickets/103-storage-split.md](docs/tickets/103-storage-split.md) | Разделение storage.py: нижний слой `gcs_store`, модули доменов `*_store`, как переносить и что проверять |
 | [docs/tickets/](docs/tickets/) | Планы реализации по тикетам |
