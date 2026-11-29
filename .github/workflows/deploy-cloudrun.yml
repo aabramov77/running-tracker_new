@@ -32,7 +32,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'   # как рантайм Cloud Run (DEPLOY.md)
+          python-version: '3.11'   # как --base-image в шаге деплоя ниже
           cache: pip
           cache-dependency-path: requirements.txt
 
@@ -71,11 +71,14 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v2
 
+      # --base-image закрепляет Python: без него сборщик берёт последний
+      # доступный (dev-функция так оказалась на 3.14, а прод и тесты — на 3.11)
       - name: Deploy to Cloud Run
         run: |
           gcloud run deploy "${{ steps.env.outputs.service }}" \
             --source=. \
             --function=runs_api \
+            --base-image=python311 \
             --region=europe-west1 \
             --allow-unauthenticated \
             --set-env-vars="BUCKET_NAME=${{ steps.env.outputs.bucket }}" \
