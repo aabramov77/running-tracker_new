@@ -1,0 +1,38 @@
+# Что НЕ уходит в образ Cloud Run при `gcloud run deploy --source=.`
+#
+# Пока этого файла не было, gcloud брал исключения из .gitignore. Теперь
+# берёт только отсюда, поэтому .gitignore подключён явно: в нём секреты
+# (Auth/, *client_secret*.json, gha-creds-*.json) и кэши Python.
+#!include:.gitignore
+
+# Бэкенду нужны только *.py в корне, requirements.txt и JSON-справочники
+# в корне (race_catalog.json, seasonal_facts.json). Без справочника
+# storage.py молча берёт пустой список, поэтому tests/test_deploy_files.py
+# проверяет, что эти файлы здесь не исключены.
+
+# Фронтенд — его раздают GitHub Pages и Cloudflare Pages
+*.html
+*.js
+*.css
+
+# Документация, спеки, тесты
+*.md
+docs/
+openspec/
+tests/
+pytest.ini
+
+# Служебное: git, хуки, CI, настройки и worktree'и Claude Code
+.git/
+.gitignore
+.gcloudignore
+.githooks/
+.github/
+.claude/
+
+# Личные файлы, которые могут лежать в рабочей копии (в CI их нет,
+# но при ручном деплое из локальной папки они ушли бы в образ)
+*.xlsx
+*.zip
+*.txt
+!requirements.txt
