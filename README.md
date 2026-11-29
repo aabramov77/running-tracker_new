@@ -537,11 +537,13 @@ Push в `Dev` → `runs-api-dev` + dev-bucket; push в `main` → `runs-api` +
 аутентификация в GCP — через Workload Identity Federation, без JSON-ключей.
 Перед деплоем job `test` прогоняет pytest на Python 3.11: тесты упали —
 деплоя нет. Правка только в `tests/` workflow не запускает.
+В образ функции уходят только файлы бэкенда: `*.py` корня, `requirements.txt`
+и JSON-справочники — остальное отсекает `.gcloudignore`.
 Фронтенд деплоится сам: GitHub Pages из `main`, Cloudflare Pages из `Dev`.
 
 Первоначальная настройка стендов — [docs/env-split-and-cd.md](docs/env-split-and-cd.md),
 обоснование выбора инструментов — [docs/env-split-and-cd-decisions.md](docs/env-split-and-cd-decisions.md).
-Ручной деплой функции описан в [DEPLOY.md](DEPLOY.md).
+Ручной передеплой, деплой из командной строки и проверка после деплоя — в [DEPLOY.md](DEPLOY.md).
 
 ### Процесс
 
