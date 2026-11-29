@@ -3,7 +3,10 @@
 - Issue: https://github.com/aabramov77/running-tracker_new/issues/101
 - Ветка: `Dev`
 - Коммиты: `fix: #101 …`
-- PR: — (`Dev → main`, `Closes #101`)
+- PR: [#102](https://github.com/aabramov77/running-tracker_new/pull/102)
+  `Dev → main`, `Closes #101`, смержен 2026-11-29. Архив OpenSpec и
+  требования в основной спеке — следующим PR: коммит с ними не был
+  запушен к моменту мержа.
 - OpenSpec: change `fit-other-watches` в архиве —
   `openspec/changes/archive/2026-11-29-fit-other-watches/` (proposal,
   design, дельта, tasks). Требования — в основной спеке `activity-import`
