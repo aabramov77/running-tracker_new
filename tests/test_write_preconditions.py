@@ -420,13 +420,13 @@ def test_coach_revoke_sees_a_choice_made_meanwhile(storage_module, coach_store_m
 
 # ── Отметка «прочитано» ───────────────────────────────────────────────────────
 
-def test_read_marker_never_moves_back(storage_module, fake_bucket, monkeypatch):
+def test_read_marker_never_moves_back(coach_store_module, fake_bucket, monkeypatch):
     """Две вкладки отмечают прочитанное разом: отметка не откатывается назад."""
-    ids = [storage_module.append_chat_message(fake_bucket, "athlete", "coach", "coach",
-                                              "coach", f"m{i}")["id"] for i in range(3)]
+    chat = coach_store_module
+    ids = [chat.append_chat_message(fake_bucket, "athlete", "coach", "coach",
+                                    "coach", f"m{i}")["id"] for i in range(3)]
     interleave(fake_bucket, monkeypatch,
-               lambda: storage_module.mark_chat_read(fake_bucket, "athlete", "coach",
-                                                     "athlete", ids[2]))
+               lambda: chat.mark_chat_read(fake_bucket, "athlete", "coach", "athlete", ids[2]))
 
-    assert storage_module.mark_chat_read(fake_bucket, "athlete", "coach", "athlete", ids[0]) == ids[2]
-    assert storage_module.chat_unread(fake_bucket, "athlete", "coach", "athlete") == 0
+    assert chat.mark_chat_read(fake_bucket, "athlete", "coach", "athlete", ids[0]) == ids[2]
+    assert chat.chat_unread(fake_bucket, "athlete", "coach", "athlete") == 0

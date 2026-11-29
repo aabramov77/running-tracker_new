@@ -26,6 +26,7 @@ from gcs_store import (VersionStale, _dumps, _load_json_objects, _message_ids,
                        create_unique_json, p_ai_applied, p_ai_applied_prefix, p_ai_archived,
                        p_ai_memory_manifest, p_ai_memory_ver, p_ai_msg, p_ai_msg_prefix,
                        p_ai_root, p_ai_thread, version_chain)
+from coach_store import CHAT_TEXT_MAX
 from llm_client import parse_llm_json
 from llm_prompt import (PLAN_WEEKS_PROMPT, coach_chat_data, coach_chat_instructions,
                         format_brief_block, format_chunk_days, format_context_for_llm,
@@ -36,7 +37,7 @@ from llm_prompt import (PLAN_WEEKS_PROMPT, coach_chat_data, coach_chat_instructi
 from plan_builder import (assemble_weeks, brief_calendar, chunk_rows, chunks, clean_brief,
                           clean_chunk, clean_outline, draft_warnings, goal_assessment,
                           outline_warnings, target_label)
-from storage import (CHAT_TEXT_MAX, PlanStale, _Unchanged, _new_plan_card,
+from storage import (PlanStale, _Unchanged, _new_plan_card,
                      _update_plans_index, build_llm_context, clean_plan_weeks,
                      compute_hr_drift, find_plan, get_active_plan, half_paces,
                      hr_zone_minutes, plan_author, plan_dating_start, read_plan_manifest,

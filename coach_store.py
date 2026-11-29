@@ -1,13 +1,20 @@
-"""Тренер (#44): роль тренера и связь «спортсмен → тренер», доступ тренера.
+"""Тренер (#44): роль тренера, связь «спортсмен → тренер», доступ тренера и чат
+тренера со спортсменом, включая уведомления о правке плана (#60).
 
-Вынесено из storage.py (#103). Отметки живут в реестре пользователей, поэтому
-модуль читает и меняет его через функции storage (_fresh_registry,
-read_registry, update_registry, append_user_event); storage этот модуль не
-импортирует, его вызывает только api. Чат тренера и спортсмена пока в storage.
+Вынесено из storage.py (#103). Отметки о тренере живут в реестре
+пользователей, поэтому модуль читает и меняет его через функции storage
+(_fresh_registry, read_registry, update_registry, append_user_event); чат —
+ветка сообщений на нижнем слое gcs_store. storage этот модуль не импортирует,
+его вызывают api и ai_coach_store (CHAT_TEXT_MAX).
 """
+import json
+import re
 from datetime import datetime
 
-from storage import _fresh_registry, append_user_event, read_registry, update_registry
+from gcs_store import (_load_json_objects, _message_ids, _next_message_id, create_unique_json,
+                       p_chat_msg, p_chat_prefix, p_chat_read, update_json)
+from storage import (_fresh_registry, append_user_event, plan_label, read_registry,
+                     update_registry)
 
 
 # ── Тренер (#44): роль и связь «спортсмен → тренер» ──────────────────────────
@@ -200,3 +207,136 @@ def active_coach_sub(bucket, sub):
     users = _fresh_registry(bucket).get("users", {})
     coach_sub = (users.get(sub) or {}).get("coach_sub")
     return coach_sub if _is_active_coach(users.get(coach_sub)) else None
+
+
+# ── Чат тренера и спортсмена (#44) ───────────────────────────────────────────
+# Ветка одна на пару и лежит в namespace спортсмена: при смене тренера она
+# остаётся в хранилище, но новому тренеру не видна — у него своя.
+# Сообщение — отдельный неизменяемый объект. Ничего не перезаписывается, и
+# одновременная отправка с двух сторон ничего не теряет: общего файла,
+# который читали бы и писали обратно, просто нет.
+
+CHAT_TEXT_MAX = 2000
+CHAT_PAGE = 50
+CHAT_ROLES = ("athlete", "coach")
+# Идентификатор = время + автор + случайный хвост. Время впереди, поэтому
+# сортировка имён объектов и есть порядок сообщений; автор в имени позволяет
+# считать непрочитанные одним list_blobs, не скачивая сообщения.
+_CHAT_ID_RE = re.compile(r"^\d{8}T\d{12}-(athlete|coach)-[0-9a-f]{8}$")
+
+
+class ChatError(ValueError):
+    """Сообщение или курсор не приняты. Код причины — str(исключения)."""
+
+
+def _check_chat_cursor(cursor):
+    if cursor and not _CHAT_ID_RE.match(str(cursor)):      # пустой курсор = его нет
+        raise ChatError("bad_cursor")
+
+
+# Ветка сообщений (_message_ids, _next_message_id, _load_json_objects) — в
+# gcs_store.py: этот нижний слой общий с разборами с ИИ (#46).
+
+def _chat_ids(bucket, athlete, coach):
+    return _message_ids(bucket, p_chat_prefix(athlete, coach), _CHAT_ID_RE)
+
+
+def append_chat_message(bucket, athlete, coach, from_sub, role, text, extra=None):
+    """Пишет сообщение новым объектом и возвращает его.
+
+    extra — служебные поля сообщения, которое пишет сервер (уведомление о
+    правке плана, #60). Основные поля ими не перекрыть.
+    """
+    text = text.strip() if isinstance(text, str) else ""
+    if not text:
+        raise ChatError("empty_message")
+    if len(text) > CHAT_TEXT_MAX:
+        raise ChatError("message_too_long")
+    ids = _chat_ids(bucket, athlete, coach)
+
+    def make():
+        msg_id, now = _next_message_id(ids, role)
+        message = {**(extra or {}), "id": msg_id, "ts": now.isoformat() + "Z",
+                   "from_sub": from_sub, "from_role": role, "text": text}
+        return p_chat_msg(athlete, coach, msg_id), message
+
+    return create_unique_json(bucket, make)
+
+
+# Что изменил тренер → начало сообщения спортсмену (#60).
+PLAN_CHANGE_TEXT = {"create": "Тренер создал план",
+                    "weeks": "Тренер изменил план",
+                    "meta": "Тренер изменил карточку гонки плана"}
+
+
+def notify_plan_change(bucket, athlete, coach, change, plan, version=None, comment=""):
+    """Сообщение в чат пары о том, что тренер поменял план спортсмена.
+
+    Обычное сообщение от роли тренера: бейдж непрочитанных у спортсмена уже
+    умеет его показать. kind и plan_id нужны фронтенду, чтобы выделить его
+    и открыть план.
+    """
+    text = f"{PLAN_CHANGE_TEXT[change]} «{plan_label(plan)}»"
+    if comment:
+        text += f": {comment}"
+    extra = {"kind": "plan_change", "change": change, "plan_id": plan["id"]}
+    if version is not None:
+        extra["plan_version"] = version
+    return append_chat_message(bucket, athlete, coach, coach, "coach",
+                               text[:CHAT_TEXT_MAX], extra)
+
+
+def read_chat(bucket, athlete, coach, after=None, before=None, limit=CHAT_PAGE):
+    """Страница ветки: последние `limit` сообщений из подходящих под курсоры.
+
+    after — только новее этого id (опрос), before — только старше («показать
+    более ранние»). has_more — за пределами страницы остались более ранние.
+    """
+    _check_chat_cursor(after)
+    _check_chat_cursor(before)
+    ids = _chat_ids(bucket, athlete, coach)
+    if after:
+        ids = [i for i in ids if i > after]
+    if before:
+        ids = [i for i in ids if i < before]
+    page = ids[-limit:]
+    messages = _load_json_objects(bucket, [p_chat_msg(athlete, coach, i) for i in page])
+    return {"messages": messages, "has_more": len(ids) > len(page)}
+
+
+def _chat_last_read(bucket, athlete, coach, role):
+    blob = bucket.blob(p_chat_read(athlete, coach, role))
+    if not blob.exists():
+        return ""
+    return json.loads(blob.download_as_text()).get("last_read_id") or ""
+
+
+def chat_unread(bucket, athlete, coach, reader_role):
+    """Сколько сообщений собеседника читатель ещё не видел."""
+    last = _chat_last_read(bucket, athlete, coach, reader_role)
+    mine = f"-{reader_role}-"
+    return sum(1 for i in _chat_ids(bucket, athlete, coach) if i > last and mine not in i)
+
+
+def mark_chat_read(bucket, athlete, coach, reader_role, last_id=None):
+    """Сдвигает отметку «прочитано до» и возвращает её. Только вперёд и не
+    дальше последнего существующего сообщения — «прочитать» ещё не
+    написанное нельзя. Отметка — lifecycle-метаданные, не бизнес-запись."""
+    _check_chat_cursor(last_id)
+    ids = _chat_ids(bucket, athlete, coach)
+    if not ids:
+        return _chat_last_read(bucket, athlete, coach, reader_role)
+    target = min(last_id, ids[-1]) if last_id else ids[-1]
+    seen = {}
+
+    def advance(marker):
+        # Сверка с отметкой — на свежем чтении: две вкладки разом не
+        # откатят её назад (#35).
+        seen["last"] = marker.get("last_read_id") or ""
+        if target <= seen["last"]:
+            return None
+        marker.update(last_read_id=target, updated_at=datetime.utcnow().isoformat() + "Z")
+        return target
+
+    return update_json(bucket, p_chat_read(athlete, coach, reader_role), advance, dict) \
+        or seen["last"]

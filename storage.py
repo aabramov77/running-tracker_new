@@ -1,14 +1,14 @@
-"""Данные по доменам: пробежки, планы, профиль, реестр пользователей, чат с
-тренером, нагрузка, контекст для LLM.
+"""Ядро данных: пробежки и старты, планы, профиль спортсмена, нагрузка, реестр
+пользователей, контекст для LLM.
 
 Выделено из main.py (#36, фаза 3). Модуль ничего не знает про HTTP — на вход
 приходят bucket и sub, на выходе данные. Зависимости идут в одну сторону:
 config → gcs_store/domain/llm_prompt/llm_client → storage → *_store → api → main.
 Нижний слой (клиент GCS, пути, запись с предусловием, версии) — в gcs_store.py,
-разбор FIT — в fit_parser.py. storage.py делится по доменам дальше (#103):
-вынесенный домен — модуль *_store.py (старты и лента — starts_store.py,
-ИИ-тренер — ai_coach_store.py, связь с тренером — coach_store.py); он может
-импортировать storage, а storage его — нет.
+разбор FIT — в fit_parser.py. Домены, которыми ядро не пользуется, вынесены в
+модули *_store.py (#103): старты и лента — starts_store.py, ИИ-тренер —
+ai_coach_store.py, тренер и чат — coach_store.py. Они импортируют storage, а
+storage их — нет.
 """
 import hashlib
 import json
@@ -37,8 +37,8 @@ from gcs_store import (StorageBusy, VersionStale,
                        _load_json_objects, _message_ids, _next_message_id, _read_json,
                        update_json, upfx, version_chain,
                        p_advice_manifest, p_advice_usage, p_advice_ver,
-                       p_athlete_manifest, p_athlete_ver, p_chat_msg, p_chat_prefix,
-                       p_chat_read, p_plan_manifest, p_plan_meta_event, p_plan_meta_prefix,
+                       p_athlete_manifest, p_athlete_ver,
+                       p_plan_manifest, p_plan_meta_event, p_plan_meta_prefix,
                        p_plan_ver, p_plans_index, p_profile, p_race_manifest, p_race_ver,
                        p_races, p_races_dir, p_run_details, p_run_fit, p_run_hist,
                        p_run_manifest, p_run_ver, p_runs, p_runs_dir,
@@ -2446,65 +2446,9 @@ def set_user_status(bucket, target_sub, status, actor_sub):
     return rec
 
 
-# ── Чат тренера и спортсмена (#44) ───────────────────────────────────────────
-# Ветка одна на пару и лежит в namespace спортсмена: при смене тренера она
-# остаётся в хранилище, но новому тренеру не видна — у него своя.
-# Сообщение — отдельный неизменяемый объект. Ничего не перезаписывается, и
-# одновременная отправка с двух сторон ничего не теряет: общего файла,
-# который читали бы и писали обратно, просто нет.
-
-CHAT_TEXT_MAX = 2000
-CHAT_PAGE = 50
-CHAT_ROLES = ("athlete", "coach")
-# Идентификатор = время + автор + случайный хвост. Время впереди, поэтому
-# сортировка имён объектов и есть порядок сообщений; автор в имени позволяет
-# считать непрочитанные одним list_blobs, не скачивая сообщения.
-_CHAT_ID_RE = re.compile(r"^\d{8}T\d{12}-(athlete|coach)-[0-9a-f]{8}$")
-
-
-class ChatError(ValueError):
-    """Сообщение или курсор не приняты. Код причины — str(исключения)."""
-
-
-def _check_chat_cursor(cursor):
-    if cursor and not _CHAT_ID_RE.match(str(cursor)):      # пустой курсор = его нет
-        raise ChatError("bad_cursor")
-
-
-# Ветка сообщений (_message_ids, _next_message_id, _load_json_objects) — в
-# gcs_store.py: этот нижний слой общий с разборами с ИИ (#46).
-
-def _chat_ids(bucket, athlete, coach):
-    return _message_ids(bucket, p_chat_prefix(athlete, coach), _CHAT_ID_RE)
-
-
-def append_chat_message(bucket, athlete, coach, from_sub, role, text, extra=None):
-    """Пишет сообщение новым объектом и возвращает его.
-
-    extra — служебные поля сообщения, которое пишет сервер (уведомление о
-    правке плана, #60). Основные поля ими не перекрыть.
-    """
-    text = text.strip() if isinstance(text, str) else ""
-    if not text:
-        raise ChatError("empty_message")
-    if len(text) > CHAT_TEXT_MAX:
-        raise ChatError("message_too_long")
-    ids = _chat_ids(bucket, athlete, coach)
-
-    def make():
-        msg_id, now = _next_message_id(ids, role)
-        message = {**(extra or {}), "id": msg_id, "ts": now.isoformat() + "Z",
-                   "from_sub": from_sub, "from_role": role, "text": text}
-        return p_chat_msg(athlete, coach, msg_id), message
-
-    return create_unique_json(bucket, make)
-
-
-# Что изменил тренер → начало сообщения спортсмену (#60).
-PLAN_CHANGE_TEXT = {"create": "Тренер создал план",
-                    "weeks": "Тренер изменил план",
-                    "meta": "Тренер изменил карточку гонки плана"}
-
+# ── Подпись плана (#60, #71) ──────────────────────────────────────────────────
+# Нужна и контексту ИИ (пометка плана у пробежки), и уведомлению тренера в
+# чате (coach_store.notify_plan_change), поэтому живёт здесь, а не с чатом.
 
 def plan_label(plan):
     """Название плана так же, как его показывает фронтенд (planLabel)."""
@@ -2521,79 +2465,6 @@ def run_plan_mark(plans_index, run_plan_id, active_plan_id):
         return "текущий план"
     plan = find_plan(plans_index, run_plan_id)
     return f"план «{plan_label(plan)}»" if plan else "другой план"
-
-
-def notify_plan_change(bucket, athlete, coach, change, plan, version=None, comment=""):
-    """Сообщение в чат пары о том, что тренер поменял план спортсмена.
-
-    Обычное сообщение от роли тренера: бейдж непрочитанных у спортсмена уже
-    умеет его показать. kind и plan_id нужны фронтенду, чтобы выделить его
-    и открыть план.
-    """
-    text = f"{PLAN_CHANGE_TEXT[change]} «{plan_label(plan)}»"
-    if comment:
-        text += f": {comment}"
-    extra = {"kind": "plan_change", "change": change, "plan_id": plan["id"]}
-    if version is not None:
-        extra["plan_version"] = version
-    return append_chat_message(bucket, athlete, coach, coach, "coach",
-                               text[:CHAT_TEXT_MAX], extra)
-
-
-def read_chat(bucket, athlete, coach, after=None, before=None, limit=CHAT_PAGE):
-    """Страница ветки: последние `limit` сообщений из подходящих под курсоры.
-
-    after — только новее этого id (опрос), before — только старше («показать
-    более ранние»). has_more — за пределами страницы остались более ранние.
-    """
-    _check_chat_cursor(after)
-    _check_chat_cursor(before)
-    ids = _chat_ids(bucket, athlete, coach)
-    if after:
-        ids = [i for i in ids if i > after]
-    if before:
-        ids = [i for i in ids if i < before]
-    page = ids[-limit:]
-    messages = _load_json_objects(bucket, [p_chat_msg(athlete, coach, i) for i in page])
-    return {"messages": messages, "has_more": len(ids) > len(page)}
-
-
-def _chat_last_read(bucket, athlete, coach, role):
-    blob = bucket.blob(p_chat_read(athlete, coach, role))
-    if not blob.exists():
-        return ""
-    return json.loads(blob.download_as_text()).get("last_read_id") or ""
-
-
-def chat_unread(bucket, athlete, coach, reader_role):
-    """Сколько сообщений собеседника читатель ещё не видел."""
-    last = _chat_last_read(bucket, athlete, coach, reader_role)
-    mine = f"-{reader_role}-"
-    return sum(1 for i in _chat_ids(bucket, athlete, coach) if i > last and mine not in i)
-
-
-def mark_chat_read(bucket, athlete, coach, reader_role, last_id=None):
-    """Сдвигает отметку «прочитано до» и возвращает её. Только вперёд и не
-    дальше последнего существующего сообщения — «прочитать» ещё не
-    написанное нельзя. Отметка — lifecycle-метаданные, не бизнес-запись."""
-    _check_chat_cursor(last_id)
-    ids = _chat_ids(bucket, athlete, coach)
-    if not ids:
-        return _chat_last_read(bucket, athlete, coach, reader_role)
-    target = min(last_id, ids[-1]) if last_id else ids[-1]
-    seen = {}
-
-    def advance(marker):
-        # Сверка с отметкой — на свежем чтении: две вкладки разом не
-        # откатят её назад (#35).
-        seen["last"] = marker.get("last_read_id") or ""
-        if target <= seen["last"]:
-            return None
-        marker.update(last_read_id=target, updated_at=datetime.utcnow().isoformat() + "Z")
-        return target
-
-    return update_json(bucket, p_chat_read(athlete, coach, reader_role), advance, dict) \
-        or seen["last"]
 
 
 # ── Legacy → per-user миграция (админ, одноразово, идемпотентно) ──────────────

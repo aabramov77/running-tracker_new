@@ -382,8 +382,8 @@ starts.py       старты из планов, каталог стартов, �
 llm_prompt.py   сборка текстового промпта из готового контекста
 llm_client.py   запрос к LLM (Anthropic / OpenAI / Deepseek), отказ и обрыв, JSON из ответа
 fit_parser.py   разбор FIT: сводка, круги, сэмплы, темп по дистанции
-storage.py      домены: пробежки, планы, профиль, реестр, чат с тренером, нагрузка
-coach_store.py  тренер: роль, связь «спортсмен → тренер», доступ тренера к данным
+storage.py      ядро: пробежки, планы, профиль, нагрузка, реестр, контекст для ИИ
+coach_store.py  тренер: роль, связь «спортсмен → тренер», доступ к данным, чат
 starts_store.py старты пользователя и лента: сайт старта, поиск сайта через ИИ, новости
 ai_coach_store.py ИИ-тренер: разборы, ход модели, правки плана, память, новый план
 api.py          проверка токена, таблица маршрутов, хендлеры
@@ -599,4 +599,5 @@ Push в `Dev` → `runs-api-dev` + dev-bucket; push в `main` → `runs-api` +
 | [docs/fit-upload-fixes.md](docs/fit-upload-fixes.md), [docs/fit-upload-two-step.md](docs/fit-upload-two-step.md) | Загрузка FIT: исправления и двухшаговый сценарий |
 | [docs/plan-import-format.md](docs/plan-import-format.md) | Формат файла плана (CSV/JSON) |
 | [docs/env-split-and-cd.md](docs/env-split-and-cd.md) | Разделение dev/prod и настройка CD |
+| [docs/tickets/103-storage-split.md](docs/tickets/103-storage-split.md) | Разделение storage.py: нижний слой `gcs_store`, модули доменов `*_store`, как переносить и что проверять |
 | [docs/tickets/](docs/tickets/) | Планы реализации по тикетам |
