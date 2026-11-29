@@ -6,11 +6,19 @@ file (file_id + records + laps + session, NO position data) that exercises the
 same `parse_fit_file` path, so the cadence guard runs everywhere.
 
 Run:  python tests/fixtures/make_synthetic_fit.py
-Out:  tests/fixtures/synthetic_activity.fit   (committed)
+Out:  tests/fixtures/synthetic_activity.fit      (committed)
+      tests/fixtures/synthetic_other_watch.fit   (committed, #101)
 
 Hand-rolled encoder — no third-party FIT writer needed. Only the message fields
 that `parse_fit_file` reads are emitted. Regenerate + verify with the assertions
-in tests/test_main.py::test_parse_fit_summary_and_cadence.
+in tests/test_helpers.py (FIT parsing section).
+
+`synthetic_other_watch.fit` mimics the non-Garmin watch from issue #101:
+big-endian definitions, multi-byte base types WITHOUT the endian bit
+(0x04/0x06 instead of 0x84/0x86), records with distance and heart rate only
+(no speed, altitude or position), zeros where the watch has no value, and a
+pause in recording between the two laps. `build_other_watch()` returns the
+bytes, so tests can build variants in memory.
 """
 import struct
 from datetime import datetime, timezone
@@ -36,7 +44,9 @@ def fit_crc(data: bytes) -> int:
 # ── Base types ────────────────────────────────────────────────────────────────
 ENUM, UINT8, UINT16, UINT32 = 0x00, 0x02, 0x84, 0x86
 SIZE = {ENUM: 1, UINT8: 1, UINT16: 2, UINT32: 4}
-PACK = {ENUM: "B", UINT8: "B", UINT16: "<H", UINT32: "<I"}
+PACK = {ENUM: "B", UINT8: "B", UINT16: "H", UINT32: "I"}
+# Base type number = low 5 bits; bit 7 only says "this type has an endianness".
+BASE_TYPE_NUM_MASK = 0x1F
 
 # FIT epoch = 1989-12-31 00:00:00 UTC
 FIT_EPOCH = 631065600
@@ -47,22 +57,28 @@ def to_fit_time(dt: datetime) -> int:
 
 
 class FitBuilder:
-    def __init__(self):
+    def __init__(self, big_endian=False, endian_flag=True):
+        """big_endian — architecture of every definition; endian_flag=False
+        writes multi-byte base types without bit 7, as the #101 watch does."""
         self.data = bytearray()
+        self.big_endian = big_endian
+        self.endian_flag = endian_flag
+        self.order = ">" if big_endian else "<"
 
     def define(self, local_type, global_msg, fields):
         # fields: list of (field_def_num, base_type)
-        rec = bytearray([0x40 | local_type, 0x00, 0x00])
-        rec += struct.pack("<H", global_msg)
+        rec = bytearray([0x40 | local_type, 0x00, 0x01 if self.big_endian else 0x00])
+        rec += struct.pack(self.order + "H", global_msg)
         rec.append(len(fields))
         for fdn, base in fields:
-            rec += bytes([fdn, SIZE[base], base])
+            written = base if self.endian_flag else base & BASE_TYPE_NUM_MASK
+            rec += bytes([fdn, SIZE[base], written])
         self.data += rec
 
     def data_msg(self, local_type, fields, values):
         rec = bytearray([local_type])
         for (fdn, base), val in zip(fields, values):
-            rec += struct.pack(PACK[base], val)
+            rec += struct.pack(self.order + PACK[base], val)
         self.data += rec
 
     def build(self) -> bytes:
@@ -89,7 +105,8 @@ F_SESSION = [(253, UINT32), (2, UINT32), (7, UINT32), (9, UINT32),  # ts, start,
              (22, UINT16), (23, UINT16)]                            # ascent, descent
 
 
-def main():
+def build_activity() -> bytes:
+    """Garmin-like activity: little-endian, speed and altitude in records."""
     start = datetime(2026, 5, 1, 6, 0, 0)
     t0 = to_fit_time(start)
 
@@ -140,10 +157,80 @@ def main():
         88,                                   # avg_cadence → ×2 = 176
         24, 22,                               # ascent, descent
     ])
+    return fb.build()
 
-    out = Path(__file__).resolve().parent / "synthetic_activity.fit"
-    out.write_bytes(fb.build())
-    print(f"wrote {out} ({out.stat().st_size} bytes)")
+
+# ── «Другие часы» (#101) ──────────────────────────────────────────────────────
+F_OTHER_FILE_ID = [(0, ENUM), (1, UINT16), (2, UINT16), (4, UINT32)]  # type, manuf, product, created
+F_OTHER_RECORD  = [(253, UINT32), (3, UINT8), (4, UINT8), (5, UINT32)]  # ts, hr, cad, dist — no speed/alt
+F_OTHER_LAP     = [(253, UINT32), (2, UINT32), (7, UINT32), (9, UINT32),  # ts, start, elapsed, dist
+                   (15, UINT8)]                                           # avg_hr (written as 0)
+F_OTHER_SESSION = [(253, UINT32), (2, UINT32), (7, UINT32), (8, UINT32),  # ts, start, elapsed, timer
+                   (9, UINT32), (11, UINT16), (16, UINT8), (17, UINT8),   # dist, cal, avg_hr, max_hr
+                   (18, UINT8), (22, UINT16), (23, UINT16)]               # avg_cad (0), ascent, descent
+
+OTHER_SPEED_MPS = 3.0     # ровный бег → темп 1000 / 3,0 = 333 с/км (5:33)
+OTHER_LAP_SEC = 180       # два круга по 180 с, точка раз в секунду
+OTHER_PAUSE_SEC = 16      # пауза записи между кругами, как в файле из #101
+OTHER_PAUSE_DRIFT_M = 2   # дистанция за паузу почти не растёт
+
+
+def build_other_watch(session_hr=136, session_max_hr=164) -> bytes:
+    """Activity as the #101 watch writes it (see the module docstring).
+
+    Lap 1: t = 0…180 s, lap 2: t = 196…376 s, both at 3,0 m/s. The first
+    record has heart rate 0, cadence is 0 everywhere, laps have avg HR 0.
+    Session: 1082 m, elapsed 376 s, timer 360 s, HR session_hr/session_max_hr.
+    """
+    t0 = to_fit_time(datetime(2026, 11, 23, 9, 26, 41))
+    fb = FitBuilder(big_endian=True, endian_flag=False)
+
+    fb.define(0, 0, F_OTHER_FILE_ID)
+    fb.data_msg(0, F_OTHER_FILE_ID, [4, 0, 1, t0])       # manufacturer 0, product 1
+
+    lap2_start = OTHER_LAP_SEC + OTHER_PAUSE_SEC
+    lap1_dist = OTHER_SPEED_MPS * OTHER_LAP_SEC
+    lap2_base = lap1_dist + OTHER_PAUSE_DRIFT_M
+    fb.define(1, 20, F_OTHER_RECORD)
+    points = [(t, OTHER_SPEED_MPS * t) for t in range(0, OTHER_LAP_SEC + 1)]
+    points += [(t, lap2_base + OTHER_SPEED_MPS * (t - lap2_start))
+               for t in range(lap2_start, lap2_start + OTHER_LAP_SEC + 1)]
+    for i, (t, dist_m) in enumerate(points):
+        hr = 0 if i == 0 else 130 + t // 20
+        fb.data_msg(1, F_OTHER_RECORD, [t0 + t, hr, 0, int(round(dist_m * 100))])
+
+    end = lap2_start + OTHER_LAP_SEC
+    fb.define(2, 19, F_OTHER_LAP)
+    for start_s, end_s in ((0, OTHER_LAP_SEC), (lap2_start, end)):
+        fb.data_msg(2, F_OTHER_LAP, [
+            t0 + end_s, t0 + start_s,
+            (end_s - start_s) * 1000,                        # elapsed, scale 1000
+            int(round(OTHER_SPEED_MPS * (end_s - start_s) * 100)),  # distance, scale 100
+            0,                                               # avg_hr: watch writes 0
+        ])
+
+    total_m = lap2_base + OTHER_SPEED_MPS * OTHER_LAP_SEC
+    fb.define(3, 18, F_OTHER_SESSION)
+    fb.data_msg(3, F_OTHER_SESSION, [
+        t0 + end, t0,
+        end * 1000,                                          # elapsed (with the pause)
+        2 * OTHER_LAP_SEC * 1000,                            # timer (without it)
+        int(round(total_m * 100)),
+        80,                                                  # calories
+        session_hr, session_max_hr,
+        0,                                                   # avg_cadence: watch writes 0
+        0, 0,                                                # ascent/descent: no altitude
+    ])
+    return fb.build()
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    for name, data in (("synthetic_activity.fit", build_activity()),
+                       ("synthetic_other_watch.fit", build_other_watch())):
+        out = here / name
+        out.write_bytes(data)
+        print(f"wrote {out} ({out.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":
