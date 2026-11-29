@@ -77,7 +77,7 @@ for _m in ["httpx", "fitparse"]:
 
 @pytest.fixture(scope="session")
 def storage_module():
-    """Слой данных (#36): GCS-хелперы, реестр, FIT, контекст для LLM."""
+    """Слой данных (#36): GCS-хелперы, реестр, контекст для LLM."""
     import storage
     return storage
 
@@ -87,6 +87,20 @@ def api_module():
     """HTTP-слой (#36): таблица маршрутов, хендлеры, диспетчер."""
     import api
     return api
+
+
+@pytest.fixture(scope="session")
+def fit_module():
+    """Разбор FIT: байты файла → сводка, круги, сэмплы (вынесен из storage)."""
+    import fit_parser
+    return fit_parser
+
+
+@pytest.fixture(scope="session")
+def llm_module():
+    """Клиент LLM: запрос к провайдеру и разбор ответа (вынесен из storage)."""
+    import llm_client
+    return llm_client
 
 
 # ── In-memory fake GCS (mirrors the google-cloud-storage surface main.py uses) ─

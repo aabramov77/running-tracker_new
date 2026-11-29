@@ -939,10 +939,11 @@ def _cached(bucket):
     return json.loads(raw) if raw else None
 
 
-def test_attaching_fit_puts_its_histograms_into_the_cache(storage_module, fake_bucket):
+def test_attaching_fit_puts_its_histograms_into_the_cache(storage_module, fit_module,
+                                                          fake_bucket):
     """Синтетический FIT: пульс 120→170, подъём 60→75 м при 3,3 м/с."""
     fit = (Path(__file__).parent / "fixtures" / "synthetic_activity.fit").read_bytes()
-    parsed = storage_module.parse_fit_file(fit)
+    parsed = fit_module.parse_fit_file(fit)
     token = storage_module.write_parsed_fit_to_tmp(fake_bucket, SUB, fit, parsed)
     storage_module.save_run(fake_bucket, SUB, {"id": 123}, fit_token=token)
 
