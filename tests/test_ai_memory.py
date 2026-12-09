@@ -68,23 +68,23 @@ def _add(text, kind="health"):
     return {"op": "add", "kind": kind, "text": text}
 
 
-def _seed(storage_module, bucket, *texts, role="ai", sub=SUB):
+def _seed(ai_coach_store_module, bucket, *texts, role="ai", sub=SUB):
     """Факты одной версией памяти → её payload."""
-    return storage_module.write_ai_memory(bucket, sub, [_add(t) for t in texts], role,
+    return ai_coach_store_module.write_ai_memory(bucket, sub, [_add(t) for t in texts], role,
                                           created_by="runner@example.com", thread_id="t1")
 
 
 # ── хранилище: версии ─────────────────────────────────────────────────────────
 
-def test_memory_that_was_never_written_is_empty_at_version_zero(storage_module, fake_bucket):
-    assert storage_module.read_ai_memory(fake_bucket, SUB) == ({"next_id": 1, "facts": []}, 0)
-    assert storage_module.read_ai_memory_history(fake_bucket, SUB) == []
+def test_memory_that_was_never_written_is_empty_at_version_zero(ai_coach_store_module, fake_bucket):
+    assert ai_coach_store_module.read_ai_memory(fake_bucket, SUB) == ({"next_id": 1, "facts": []}, 0)
+    assert ai_coach_store_module.read_ai_memory_history(fake_bucket, SUB) == []
 
 
-def test_each_change_is_a_new_version_and_the_old_one_stays(storage_module, fake_bucket):
-    first = _seed(storage_module, fake_bucket, KNEE)
+def test_each_change_is_a_new_version_and_the_old_one_stays(ai_coach_store_module, fake_bucket):
+    first = _seed(ai_coach_store_module, fake_bucket, KNEE)
     v1 = fake_bucket._store[f"users/{SUB}/ai_coach/memory/v1/memory.json"]
-    second = storage_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": "m1"}],
+    second = ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": "m1"}],
                                             "athlete", created_by="runner@example.com",
                                             base_version=1)
 
@@ -96,14 +96,14 @@ def test_each_change_is_a_new_version_and_the_old_one_stays(storage_module, fake
     (fact,) = second["facts"]                     # скрытый факт остаётся в документе
     assert (fact["status"], fact["hidden_by"]) == ("hidden", "athlete")
 
-    doc, version = storage_module.read_ai_memory(fake_bucket, SUB)
-    assert version == 2 and storage_module.memory_facts(doc) == []
+    doc, version = ai_coach_store_module.read_ai_memory(fake_bucket, SUB)
+    assert version == 2 and ai_coach_store_module.memory_facts(doc) == []
     manifest = json.loads(fake_bucket._store[f"users/{SUB}/ai_coach/memory/manifest.json"])
     assert manifest["gcs_object_path"].endswith("/v2/memory.json") and manifest["checksum"]
 
 
-def test_fact_records_who_wrote_it_and_where(storage_module, fake_bucket):
-    payload = _seed(storage_module, fake_bucket, KNEE)
+def test_fact_records_who_wrote_it_and_where(ai_coach_store_module, fake_bucket):
+    payload = _seed(ai_coach_store_module, fake_bucket, KNEE)
     (fact,) = payload["facts"]
     assert fact["id"] == "m1" and payload["next_id"] == 2
     assert (fact["source"], fact["source_thread_id"], fact["status"]) == ("ai", "t1", "active")
@@ -111,68 +111,68 @@ def test_fact_records_who_wrote_it_and_where(storage_module, fake_bucket):
     assert payload["source_thread_id"] == "t1" and payload["created_by"] == "runner@example.com"
 
 
-def test_ids_are_never_reused(storage_module, fake_bucket):
-    _seed(storage_module, fake_bucket, KNEE)
-    storage_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": "m1"}], "ai")
-    payload = _seed(storage_module, fake_bucket, TRIP)
+def test_ids_are_never_reused(ai_coach_store_module, fake_bucket):
+    _seed(ai_coach_store_module, fake_bucket, KNEE)
+    ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": "m1"}], "ai")
+    payload = _seed(ai_coach_store_module, fake_bucket, TRIP)
     assert [f["id"] for f in payload["facts"]] == ["m1", "m2"]
 
 
-def test_a_change_that_changes_nothing_writes_no_version(storage_module, fake_bucket):
-    _seed(storage_module, fake_bucket, KNEE)
+def test_a_change_that_changes_nothing_writes_no_version(ai_coach_store_module, fake_bucket):
+    _seed(ai_coach_store_module, fake_bucket, KNEE)
     before = dict(fake_bucket._store)
     same = {"op": "edit", "id": "m1", "kind": "health", "text": KNEE}
-    assert storage_module.write_ai_memory(fake_bucket, SUB, [same], "athlete") is None
-    assert storage_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": "m9"}], "ai") is None
+    assert ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [same], "athlete") is None
+    assert ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": "m9"}], "ai") is None
     assert fake_bucket._store == before
 
 
-def test_athlete_edit_over_a_stale_version_is_refused(storage_module, fake_bucket):
-    _seed(storage_module, fake_bucket, KNEE)
-    with pytest.raises(storage_module.MemoryStale):
-        storage_module.write_ai_memory(fake_bucket, SUB, [_add(TRIP)], "athlete", base_version=0)
-    assert storage_module.read_ai_memory(fake_bucket, SUB)[1] == 1
+def test_athlete_edit_over_a_stale_version_is_refused(ai_coach_store_module, fake_bucket):
+    _seed(ai_coach_store_module, fake_bucket, KNEE)
+    with pytest.raises(ai_coach_store_module.MemoryStale):
+        ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [_add(TRIP)], "athlete", base_version=0)
+    assert ai_coach_store_module.read_ai_memory(fake_bucket, SUB)[1] == 1
 
 
 @pytest.mark.parametrize("before_read", [False, True], ids=["после чтения", "до чтения"])
-def test_model_write_lands_on_top_of_a_parallel_one(storage_module, fake_bucket, monkeypatch,
+def test_model_write_lands_on_top_of_a_parallel_one(ai_coach_store_module, fake_bucket, monkeypatch,
                                                     before_read):
     """Модель пишет без base_version: если между её чтением и записью память
     поправили, изменения ложатся поверх свежей версии и не теряют чужие."""
-    _seed(storage_module, fake_bucket, KNEE)
+    _seed(ai_coach_store_module, fake_bucket, KNEE)
     interleave(fake_bucket, monkeypatch,
-               lambda: storage_module.write_ai_memory(fake_bucket, SUB, [_add(TRIP, "life")],
+               lambda: ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [_add(TRIP, "life")],
                                                       "athlete", base_version=1),
                before_read=before_read)
 
-    mine = storage_module.write_ai_memory(fake_bucket, SUB, [_add("Не любит интервалы утром",
+    mine = ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [_add("Не любит интервалы утром",
                                                                    "preference")], "ai")
 
-    doc, version = storage_module.read_ai_memory(fake_bucket, SUB)
+    doc, version = ai_coach_store_module.read_ai_memory(fake_bucket, SUB)
     assert version == mine["version"] > 2
-    assert [f["text"] for f in storage_module.memory_facts(doc)] == \
+    assert [f["text"] for f in ai_coach_store_module.memory_facts(doc)] == \
         [KNEE, TRIP, "Не любит интервалы утром"]
-    history = storage_module.read_ai_memory_history(fake_bucket, SUB)
+    history = ai_coach_store_module.read_ai_memory_history(fake_bucket, SUB)
     assert [h["version"] for h in history] == [mine["version"], 2, 1]
 
 
-def test_old_hidden_facts_leave_the_current_version_but_not_history(storage_module, fake_bucket,
+def test_old_hidden_facts_leave_the_current_version_but_not_history(ai_coach_store_module, fake_bucket,
                                                                      monkeypatch):
-    monkeypatch.setattr(storage_module, "AI_MEMORY_HIDDEN_KEEP", 2)
-    _seed(storage_module, fake_bucket, "Факт 1", "Факт 2", "Факт 3")
+    monkeypatch.setattr(ai_coach_store_module, "AI_MEMORY_HIDDEN_KEEP", 2)
+    _seed(ai_coach_store_module, fake_bucket, "Факт 1", "Факт 2", "Факт 3")
     for fact_id in ("m1", "m2", "m3"):
-        storage_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": fact_id}], "athlete")
+        ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": fact_id}], "athlete")
 
-    doc, version = storage_module.read_ai_memory(fake_bucket, SUB)
-    assert [f["id"] for f in storage_module.memory_facts(doc, "hidden")] == ["m2", "m3"]
+    doc, version = ai_coach_store_module.read_ai_memory(fake_bucket, SUB)
+    assert [f["id"] for f in ai_coach_store_module.memory_facts(doc, "hidden")] == ["m2", "m3"]
     v2 = json.loads(fake_bucket._store[f"users/{SUB}/ai_coach/memory/v2/memory.json"])
     assert v2["facts"][0]["id"] == "m1"           # в прошлой версии он есть
 
 
-def test_history_lists_versions_newest_first(storage_module, fake_bucket):
-    _seed(storage_module, fake_bucket, KNEE)
-    storage_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": "m1"}], "athlete")
-    newest, oldest = storage_module.read_ai_memory_history(fake_bucket, SUB)
+def test_history_lists_versions_newest_first(ai_coach_store_module, fake_bucket):
+    _seed(ai_coach_store_module, fake_bucket, KNEE)
+    ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [{"op": "hide", "id": "m1"}], "athlete")
+    newest, oldest = ai_coach_store_module.read_ai_memory_history(fake_bucket, SUB)
     assert (newest["version"], newest["author"], newest["facts"]) == (2, "athlete", 0)
     assert (oldest["version"], oldest["author"], oldest["facts"]) == (1, "ai", 1)
     assert oldest["changes"][0]["text"] == KNEE and oldest["source_thread_id"] == "t1"
@@ -180,17 +180,17 @@ def test_history_lists_versions_newest_first(storage_module, fake_bucket):
 
 # ── сверка изменений от модели ────────────────────────────────────────────────
 
-def _facts(storage_module, bucket, *texts):
-    _seed(storage_module, bucket, *texts)
-    return storage_module.memory_facts(storage_module.read_ai_memory(bucket, SUB)[0])
+def _facts(ai_coach_store_module, bucket, *texts):
+    _seed(ai_coach_store_module, bucket, *texts)
+    return ai_coach_store_module.memory_facts(ai_coach_store_module.read_ai_memory(bucket, SUB)[0])
 
 
-def test_model_changes_are_mapped_to_operations(storage_module, fake_bucket):
-    facts = _facts(storage_module, fake_bucket, KNEE, TRIP)
+def test_model_changes_are_mapped_to_operations(ai_coach_store_module, fake_bucket):
+    facts = _facts(ai_coach_store_module, fake_bucket, KNEE, TRIP)
     raw = {"add": [{"kind": "preference", "text": "  Любит  бегать\nутром "}],
            "edit": [{"id": "m1", "text": "Колено прошло, болей нет"}],
            "forget": [{"id": "[m2]"}]}
-    assert storage_module.clean_memory_ops(raw, facts) == [
+    assert ai_coach_store_module.clean_memory_ops(raw, facts) == [
         {"op": "hide", "id": "m2"},
         {"op": "edit", "id": "m1", "kind": "health", "text": "Колено прошло, болей нет"},
         {"op": "add", "kind": "preference", "text": "Любит бегать утром"},
@@ -209,35 +209,35 @@ def test_model_changes_are_mapped_to_operations(storage_module, fake_bucket):
     {"edit": [{"id": "m1", "text": ""}]},
     {"forget": [{"id": "m9"}]}, {"forget": [{"id": 1}]}, {"forget": [{}]},
 ])
-def test_unusable_model_changes_are_dropped(storage_module, fake_bucket, raw):
-    facts = _facts(storage_module, fake_bucket, KNEE)
-    assert storage_module.clean_memory_ops(raw, facts) == []
+def test_unusable_model_changes_are_dropped(ai_coach_store_module, fake_bucket, raw):
+    facts = _facts(ai_coach_store_module, fake_bucket, KNEE)
+    assert ai_coach_store_module.clean_memory_ops(raw, facts) == []
 
 
-def test_a_fact_is_changed_once_per_turn(storage_module, fake_bucket):
-    facts = _facts(storage_module, fake_bucket, KNEE)
+def test_a_fact_is_changed_once_per_turn(ai_coach_store_module, fake_bucket):
+    facts = _facts(ai_coach_store_module, fake_bucket, KNEE)
     raw = {"forget": [{"id": "m1"}], "edit": [{"id": "m1", "text": "Новый текст"}]}
-    assert storage_module.clean_memory_ops(raw, facts) == [{"op": "hide", "id": "m1"}]
+    assert ai_coach_store_module.clean_memory_ops(raw, facts) == [{"op": "hide", "id": "m1"}]
     twice = {"add": [{"kind": "life", "text": "Переехал"}, {"kind": "life", "text": "переехал"}]}
-    assert len(storage_module.clean_memory_ops(twice, facts)) == 1
+    assert len(ai_coach_store_module.clean_memory_ops(twice, facts)) == 1
 
 
-def test_model_changes_are_capped_and_trimmed(storage_module):
+def test_model_changes_are_capped_and_trimmed(ai_coach_store_module):
     from domain import MEMORY_OPS_MAX, MEMORY_TEXT_MAX
     raw = {"add": [{"kind": "life", "text": f"Факт {i} " + "очень " * 80} for i in range(9)]}
-    ops = storage_module.clean_memory_ops(raw, [])
+    ops = ai_coach_store_module.clean_memory_ops(raw, [])
     assert len(ops) == MEMORY_OPS_MAX
     assert all(len(op["text"]) == MEMORY_TEXT_MAX for op in ops)
 
 
-def test_full_memory_takes_no_new_fact_but_forgetting_makes_room(storage_module, fake_bucket):
+def test_full_memory_takes_no_new_fact_but_forgetting_makes_room(ai_coach_store_module, fake_bucket):
     from domain import MEMORY_FACTS_MAX
-    _seed(storage_module, fake_bucket, *[f"Факт {i}" for i in range(MEMORY_FACTS_MAX)])
-    assert storage_module.write_ai_memory(fake_bucket, SUB, [_add(KNEE)], "ai") is None
-    payload = storage_module.write_ai_memory(
+    _seed(ai_coach_store_module, fake_bucket, *[f"Факт {i}" for i in range(MEMORY_FACTS_MAX)])
+    assert ai_coach_store_module.write_ai_memory(fake_bucket, SUB, [_add(KNEE)], "ai") is None
+    payload = ai_coach_store_module.write_ai_memory(
         fake_bucket, SUB, [{"op": "hide", "id": "m1"}, _add(KNEE)], "ai")
     assert [c["op"] for c in payload["changes"]] == ["hide", "add"]
-    assert len(storage_module.memory_facts(payload)) == MEMORY_FACTS_MAX
+    assert len(ai_coach_store_module.memory_facts(payload)) == MEMORY_FACTS_MAX
 
 
 # ── правка спортсменом ────────────────────────────────────────────────────────
@@ -254,11 +254,11 @@ def test_full_memory_takes_no_new_fact_but_forgetting_makes_room(storage_module,
     ({"op": "hide", "id": "m9"}, "fact_not_found"),
     ({"op": "restore", "id": "m1"}, "fact_not_found"),            # он не скрыт
 ])
-def test_bad_athlete_edit_is_named(storage_module, fake_bucket, body, code):
-    _seed(storage_module, fake_bucket, KNEE)
-    doc, _ = storage_module.read_ai_memory(fake_bucket, SUB)
-    with pytest.raises(storage_module.AICoachError) as refused:
-        storage_module.clean_memory_edit(body, doc)
+def test_bad_athlete_edit_is_named(ai_coach_store_module, fake_bucket, body, code):
+    _seed(ai_coach_store_module, fake_bucket, KNEE)
+    doc, _ = ai_coach_store_module.read_ai_memory(fake_bucket, SUB)
+    with pytest.raises(ai_coach_store_module.AICoachError) as refused:
+        ai_coach_store_module.clean_memory_edit(body, doc)
     assert str(refused.value) == code
 
 
@@ -299,8 +299,8 @@ def test_model_is_reminded_what_it_wrote_to_memory(api, llm):
     assert envelope == {"reply": "Запомнил.", "memory": {"add": [{"kind": "life", "text": TRIP}]}}
 
 
-def test_model_can_correct_and_forget(api, llm, storage_module, fake_bucket):
-    _seed(storage_module, fake_bucket, KNEE, TRIP)
+def test_model_can_correct_and_forget(api, llm, ai_coach_store_module, fake_bucket):
+    _seed(ai_coach_store_module, fake_bucket, KNEE, TRIP)
     thread = _new_thread(api)
     llm["replies"].append(_reply(memory={"edit": [{"id": "m1", "text": "Колено прошло"}],
                                          "forget": [{"id": "m2"}]}))
@@ -334,8 +334,8 @@ def test_failed_memory_write_does_not_lose_the_answer(api, llm, patched_api, mon
     assert data["usage"]["count"] == 1
 
 
-def test_preview_shows_the_memory_block(api, storage_module, fake_bucket):
-    _seed(storage_module, fake_bucket, KNEE)
+def test_preview_shows_the_memory_block(api, ai_coach_store_module, fake_bucket):
+    _seed(ai_coach_store_module, fake_bucket, KNEE)
     body, code, _ = api(FakeRequest("GET", "/advise/preview"))
     assert code == 200
     prompt = json.loads(body)["prompt"]
@@ -423,9 +423,9 @@ def test_refused_edits_say_why_and_write_nothing(api, fake_bucket, body, status,
     assert _objects(fake_bucket) == before
 
 
-def test_full_memory_takes_no_more_from_the_athlete(api, storage_module, fake_bucket):
+def test_full_memory_takes_no_more_from_the_athlete(api, ai_coach_store_module, fake_bucket):
     from domain import MEMORY_FACTS_MAX
-    _seed(storage_module, fake_bucket, *[f"Факт {i}" for i in range(MEMORY_FACTS_MAX)], role="athlete")
+    _seed(ai_coach_store_module, fake_bucket, *[f"Факт {i}" for i in range(MEMORY_FACTS_MAX)], role="athlete")
     data, code = _edit(api, base_version=1, op="add", kind="life", text="Ещё один")
     assert (code, data["error"]) == (400, "memory_full")
     _edit(api, base_version=1, op="hide", id="m1")
@@ -434,8 +434,8 @@ def test_full_memory_takes_no_more_from_the_athlete(api, storage_module, fake_bu
     assert (code, data["error"]) == (400, "memory_full")
 
 
-def test_memory_is_private(api, storage_module, fake_bucket, api_module):
-    _seed(storage_module, fake_bucket, KNEE)
+def test_memory_is_private(api, ai_coach_store_module, fake_bucket, api_module):
+    _seed(ai_coach_store_module, fake_bucket, KNEE)
     assert _memory(api, **STRANGER)["facts"] == []
     data, code = _edit(api, who=STRANGER, base_version=1, op="hide", id="m1")
     assert (code, data["error"]) == (409, "memory_stale")      # у него своя память, версии 0

@@ -371,6 +371,7 @@ GitHub Pages (prod) / Cloudflare Pages (dev)
 
 ```
 config.py       константы: client id, бакет, лимиты
+gcs_store.py    нижний слой: клиент GCS, пути объектов, запись с предусловием, версии
 domain.py       словарь домена: дни недели, подписи, дистанции, рекорды
 compliance.py   план против факта: окна недель, разбор планового дня
 load.py         недельная нагрузка: rTSS, TRIMP, оценка к обычной, цена работы
@@ -379,7 +380,12 @@ plan_builder.py новый план с ИИ: бриф, календарь, оц�
 weather.py      прогноз Open-Meteo (кэш в памяти), место и одежда по правилам
 starts.py       старты из планов, каталог стартов, события ленты, сезонные факты
 llm_prompt.py   сборка текстового промпта из готового контекста
-storage.py      GCS, версии, реестр пользователей, разбор FIT, контекст LLM
+llm_client.py   запрос к LLM (Anthropic / OpenAI / Deepseek), отказ и обрыв, JSON из ответа
+fit_parser.py   разбор FIT: сводка, круги, сэмплы, темп по дистанции
+storage.py      ядро: пробежки, планы, профиль, нагрузка, реестр, контекст для ИИ
+coach_store.py  тренер: роль, связь «спортсмен → тренер», доступ к данным, чат
+starts_store.py старты пользователя и лента: сайт старта, поиск сайта через ИИ, новости
+ai_coach_store.py ИИ-тренер: разборы, ход модели, правки плана, память, новый план
 api.py          проверка токена, таблица маршрутов, хендлеры
 main.py         точка входа Cloud Run Function
 ```
@@ -537,11 +543,13 @@ Push в `Dev` → `runs-api-dev` + dev-bucket; push в `main` → `runs-api` +
 аутентификация в GCP — через Workload Identity Federation, без JSON-ключей.
 Перед деплоем job `test` прогоняет pytest на Python 3.11: тесты упали —
 деплоя нет. Правка только в `tests/` workflow не запускает.
+В образ функции уходят только файлы бэкенда: `*.py` корня, `requirements.txt`
+и JSON-справочники — остальное отсекает `.gcloudignore`.
 Фронтенд деплоится сам: GitHub Pages из `main`, Cloudflare Pages из `Dev`.
 
 Первоначальная настройка стендов — [docs/env-split-and-cd.md](docs/env-split-and-cd.md),
 обоснование выбора инструментов — [docs/env-split-and-cd-decisions.md](docs/env-split-and-cd-decisions.md).
-Ручной деплой функции описан в [DEPLOY.md](DEPLOY.md).
+Ручной передеплой, деплой из командной строки и проверка после деплоя — в [DEPLOY.md](DEPLOY.md).
 
 ### Процесс
 
@@ -591,4 +599,6 @@ Push в `Dev` → `runs-api-dev` + dev-bucket; push в `main` → `runs-api` +
 | [docs/fit-upload-fixes.md](docs/fit-upload-fixes.md), [docs/fit-upload-two-step.md](docs/fit-upload-two-step.md) | Загрузка FIT: исправления и двухшаговый сценарий |
 | [docs/plan-import-format.md](docs/plan-import-format.md) | Формат файла плана (CSV/JSON) |
 | [docs/env-split-and-cd.md](docs/env-split-and-cd.md) | Разделение dev/prod и настройка CD |
+| [docs/dev-stand-checklist.md](docs/dev-stand-checklist.md) | Ручная проверка на dev-стенде: сценарии по модулям бэкенда и ошибки в логах |
+| [docs/tickets/103-storage-split.md](docs/tickets/103-storage-split.md) | Разделение storage.py: нижний слой `gcs_store`, модули доменов `*_store`, как переносить и что проверять |
 | [docs/tickets/](docs/tickets/) | Планы реализации по тикетам |

@@ -34,7 +34,10 @@ docs/samples/*.fit
 Auth/
 *client_secret*.json
 # Файл учётных данных, который шаг google-github-actions/auth кладёт в корень
-# рабочего каталога. `gcloud run deploy --source=.` берёт исключения отсюда
-# (.gcloudignore в репозитории нет), и без этой строки файл уезжал в архив
-# исходников и в образ Cloud Run.
+# рабочего каталога. `gcloud run deploy --source=.` берёт исключения из
+# .gcloudignore, а тот подключает этот файл, — без этой строки файл уехал бы
+# в архив исходников и в образ Cloud Run.
 gha-creds-*.json
+
+# Claude Code: служебная блокировка запланированных задач
+.claude/scheduled_tasks.lock

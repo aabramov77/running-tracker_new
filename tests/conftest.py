@@ -77,7 +77,7 @@ for _m in ["httpx", "fitparse"]:
 
 @pytest.fixture(scope="session")
 def storage_module():
-    """Слой данных (#36): GCS-хелперы, реестр, FIT, контекст для LLM."""
+    """Слой данных (#36): GCS-хелперы, реестр, контекст для LLM."""
     import storage
     return storage
 
@@ -87,6 +87,48 @@ def api_module():
     """HTTP-слой (#36): таблица маршрутов, хендлеры, диспетчер."""
     import api
     return api
+
+
+@pytest.fixture(scope="session")
+def gcs_store_module():
+    """Нижний слой (#103): клиент GCS, пути, запись с предусловием, ветки сообщений."""
+    import gcs_store
+    return gcs_store
+
+
+@pytest.fixture(scope="session")
+def coach_store_module():
+    """Тренер (#44): роль и связь «спортсмен → тренер»; вынесен из storage (#103)."""
+    import coach_store
+    return coach_store
+
+
+@pytest.fixture(scope="session")
+def ai_coach_store_module():
+    """ИИ-тренер: разборы, правки плана, память, новый план; вынесен из storage (#103)."""
+    import ai_coach_store
+    return ai_coach_store
+
+
+@pytest.fixture(scope="session")
+def starts_store_module():
+    """Старты пользователя и лента (#30), вынесены из storage (#103)."""
+    import starts_store
+    return starts_store
+
+
+@pytest.fixture(scope="session")
+def fit_module():
+    """Разбор FIT: байты файла → сводка, круги, сэмплы (вынесен из storage)."""
+    import fit_parser
+    return fit_parser
+
+
+@pytest.fixture(scope="session")
+def llm_module():
+    """Клиент LLM: запрос к провайдеру и разбор ответа (вынесен из storage)."""
+    import llm_client
+    return llm_client
 
 
 # ── In-memory fake GCS (mirrors the google-cloud-storage surface main.py uses) ─

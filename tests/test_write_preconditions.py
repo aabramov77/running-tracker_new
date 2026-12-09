@@ -44,13 +44,20 @@ def _calls(module_file, method):
     return found
 
 
+# Все модули бэкенда в корне: storage.py делится на части (#103), и сторож
+# должен видеть каждую, в том числе вынесенные позже.
+BACKEND = sorted(p.name for p in REPO.glob("*.py"))
+
+
 def test_the_guard_sees_the_writes():
-    """Сторож не проходит впустую: записи в storage.py он находит."""
-    assert len(_calls("storage.py", "upload_from_string")) >= 4
-    assert _calls("storage.py", "copy_blob")
+    """Сторож не проходит впустую: записи нижнего слоя и storage он находит."""
+    assert len(_calls("gcs_store.py", "upload_from_string")) >= 3
+    assert _calls("gcs_store.py", "copy_blob")
+    assert _calls("storage.py", "upload_from_string")       # tmp/ и кэш нагрузки
+    assert {"gcs_store.py", "storage.py", "api.py"} <= set(BACKEND)
 
 
-@pytest.mark.parametrize("module_file", ["storage.py", "api.py"])
+@pytest.mark.parametrize("module_file", BACKEND)
 @pytest.mark.parametrize("method", ["upload_from_string", "copy_blob"])
 def test_every_write_has_a_precondition(module_file, method):
     bare = [f"{module_file}:{call.lineno} в {'.'.join(scope) or 'модуле'}"
@@ -60,7 +67,7 @@ def test_every_write_has_a_precondition(module_file, method):
     assert bare == []
 
 
-@pytest.mark.parametrize("module_file", ["storage.py", "api.py"])
+@pytest.mark.parametrize("module_file", BACKEND)
 def test_only_temporary_objects_are_deleted(module_file):
     deletes = [f"{module_file}:{call.lineno}" for scope, call in _calls(module_file, "delete")
                if not TMP_DELETERS & set(scope)]
@@ -372,18 +379,19 @@ def test_same_user_registering_twice_at_once_is_one_record(storage_module, fake_
     assert len(_events(fake_bucket, "anna", "register")) == 1
 
 
-def test_approval_while_an_athlete_picks_a_coach(storage_module, fake_bucket, monkeypatch):
+def test_approval_while_an_athlete_picks_a_coach(storage_module, coach_store_module, fake_bucket,
+                                                 monkeypatch):
     """Админ одобряет заявку, пока спортсмен выбирает тренера: обе правки целы,
     событие о выборе тренера — одно."""
     for sub in ("admin", "coach", "athlete", "newbie"):
         storage_module.resolve_user(fake_bucket, ADMIN_TOKEN if sub == "admin" else _token(sub))
     for sub in ("coach", "athlete"):
         storage_module.set_user_status(fake_bucket, sub, "approved", "admin-sub")
-    storage_module.set_coach_flag(fake_bucket, "coach", True, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "coach", True, "admin-sub")
     interleave(fake_bucket, monkeypatch,
                lambda: storage_module.set_user_status(fake_bucket, "newbie", "approved", "admin-sub"))
 
-    storage_module.set_user_coach(fake_bucket, "athlete", "coach")
+    coach_store_module.set_user_coach(fake_bucket, "athlete", "coach")
 
     users = _users(fake_bucket)
     assert users["newbie"]["status"] == "approved"
@@ -391,18 +399,19 @@ def test_approval_while_an_athlete_picks_a_coach(storage_module, fake_bucket, mo
     assert len(_events(fake_bucket, "athlete", "coach_select")) == 1
 
 
-def test_coach_revoke_sees_a_choice_made_meanwhile(storage_module, fake_bucket, monkeypatch):
+def test_coach_revoke_sees_a_choice_made_meanwhile(storage_module, coach_store_module, fake_bucket,
+                                                   monkeypatch):
     """Спортсмен выбрал тренера, пока админ снимал роль: отвязка видит и
     этот выбор, а не оставляет связь с уже не тренером."""
     for sub in ("admin", "coach", "athlete"):
         storage_module.resolve_user(fake_bucket, ADMIN_TOKEN if sub == "admin" else _token(sub))
     for sub in ("coach", "athlete"):
         storage_module.set_user_status(fake_bucket, sub, "approved", "admin-sub")
-    storage_module.set_coach_flag(fake_bucket, "coach", True, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "coach", True, "admin-sub")
     interleave(fake_bucket, monkeypatch,
-               lambda: storage_module.set_user_coach(fake_bucket, "athlete", "coach"))
+               lambda: coach_store_module.set_user_coach(fake_bucket, "athlete", "coach"))
 
-    storage_module.set_coach_flag(fake_bucket, "coach", False, "admin-sub")
+    coach_store_module.set_coach_flag(fake_bucket, "coach", False, "admin-sub")
 
     users = _users(fake_bucket)
     assert users["coach"]["is_coach"] is False and users["athlete"]["coach_sub"] is None
@@ -411,13 +420,13 @@ def test_coach_revoke_sees_a_choice_made_meanwhile(storage_module, fake_bucket, 
 
 # ── Отметка «прочитано» ───────────────────────────────────────────────────────
 
-def test_read_marker_never_moves_back(storage_module, fake_bucket, monkeypatch):
+def test_read_marker_never_moves_back(coach_store_module, fake_bucket, monkeypatch):
     """Две вкладки отмечают прочитанное разом: отметка не откатывается назад."""
-    ids = [storage_module.append_chat_message(fake_bucket, "athlete", "coach", "coach",
-                                              "coach", f"m{i}")["id"] for i in range(3)]
+    chat = coach_store_module
+    ids = [chat.append_chat_message(fake_bucket, "athlete", "coach", "coach",
+                                    "coach", f"m{i}")["id"] for i in range(3)]
     interleave(fake_bucket, monkeypatch,
-               lambda: storage_module.mark_chat_read(fake_bucket, "athlete", "coach",
-                                                     "athlete", ids[2]))
+               lambda: chat.mark_chat_read(fake_bucket, "athlete", "coach", "athlete", ids[2]))
 
-    assert storage_module.mark_chat_read(fake_bucket, "athlete", "coach", "athlete", ids[0]) == ids[2]
-    assert storage_module.chat_unread(fake_bucket, "athlete", "coach", "athlete") == 0
+    assert chat.mark_chat_read(fake_bucket, "athlete", "coach", "athlete", ids[0]) == ids[2]
+    assert chat.chat_unread(fake_bucket, "athlete", "coach", "athlete") == 0

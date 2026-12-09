@@ -58,58 +58,58 @@ def _ai_objects(bucket, sub=SUB):
 
 # ── хранилище: ветки ──────────────────────────────────────────────────────────
 
-def test_thread_card_roundtrip(storage_module, fake_bucket):
-    thread = storage_module.create_ai_thread(fake_bucket, SUB, "  Итоги \n недели  ",
+def test_thread_card_roundtrip(ai_coach_store_module, fake_bucket):
+    thread = ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "  Итоги \n недели  ",
                                              created_by="runner@example.com")
     assert thread["title"] == "Итоги недели"
     assert thread["created_by"] == "runner@example.com"
     assert thread["created_at"].endswith("Z")
-    assert storage_module.read_ai_thread(fake_bucket, SUB, thread["id"]) == thread
+    assert ai_coach_store_module.read_ai_thread(fake_bucket, SUB, thread["id"]) == thread
 
 
 @pytest.mark.parametrize("title", [None, "", "   ", 42])
-def test_thread_without_a_usable_title_still_gets_one(storage_module, fake_bucket, title):
-    assert storage_module.create_ai_thread(fake_bucket, SUB, title)["title"]
+def test_thread_without_a_usable_title_still_gets_one(ai_coach_store_module, fake_bucket, title):
+    assert ai_coach_store_module.create_ai_thread(fake_bucket, SUB, title)["title"]
 
 
-def test_thread_title_is_capped(storage_module, fake_bucket):
-    thread = storage_module.create_ai_thread(fake_bucket, SUB, "ы" * 500)
-    assert len(thread["title"]) == storage_module.AI_TITLE_MAX
+def test_thread_title_is_capped(ai_coach_store_module, fake_bucket):
+    thread = ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "ы" * 500)
+    assert len(thread["title"]) == ai_coach_store_module.AI_TITLE_MAX
 
 
 @pytest.mark.parametrize("bad", ["", "nope", "../../registry", "20260101T000000000000-zzzzzzzz"])
-def test_malformed_thread_id_is_not_found(storage_module, fake_bucket, bad):
-    assert storage_module.read_ai_thread(fake_bucket, SUB, bad) is None
+def test_malformed_thread_id_is_not_found(ai_coach_store_module, fake_bucket, bad):
+    assert ai_coach_store_module.read_ai_thread(fake_bucket, SUB, bad) is None
 
 
-def test_list_shows_freshest_thread_first_with_counts(storage_module, fake_bucket):
-    first = storage_module.create_ai_thread(fake_bucket, SUB, "первый")
-    second = storage_module.create_ai_thread(fake_bucket, SUB, "второй")
-    storage_module.append_ai_message(fake_bucket, SUB, second["id"], "athlete", "в")
-    storage_module.append_ai_message(fake_bucket, SUB, first["id"], "athlete", "а")
-    last = storage_module.append_ai_message(fake_bucket, SUB, first["id"], "ai", "б")
+def test_list_shows_freshest_thread_first_with_counts(ai_coach_store_module, fake_bucket):
+    first = ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "первый")
+    second = ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "второй")
+    ai_coach_store_module.append_ai_message(fake_bucket, SUB, second["id"], "athlete", "в")
+    ai_coach_store_module.append_ai_message(fake_bucket, SUB, first["id"], "athlete", "а")
+    last = ai_coach_store_module.append_ai_message(fake_bucket, SUB, first["id"], "ai", "б")
 
-    listed = storage_module.list_ai_threads(fake_bucket, SUB)
+    listed = ai_coach_store_module.list_ai_threads(fake_bucket, SUB)
     assert [t["title"] for t in listed] == ["первый", "второй"]
     assert [t["messages"] for t in listed] == [2, 1]
     assert listed[0]["last_ts"] == last["ts"]
 
 
-def test_list_skips_a_thread_nobody_spoke_in(storage_module, fake_bucket):
+def test_list_skips_a_thread_nobody_spoke_in(ai_coach_store_module, fake_bucket):
     """Первый ход не дошёл до модели — пустой разбор в списке был бы мусором."""
-    storage_module.create_ai_thread(fake_bucket, SUB, "пустой")
-    assert storage_module.list_ai_threads(fake_bucket, SUB) == []
+    ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "пустой")
+    assert ai_coach_store_module.list_ai_threads(fake_bucket, SUB) == []
 
 
-def test_archive_hides_the_thread_but_keeps_every_object(storage_module, fake_bucket):
-    thread = storage_module.create_ai_thread(fake_bucket, SUB, "скрываемый")
-    storage_module.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "вопрос")
+def test_archive_hides_the_thread_but_keeps_every_object(ai_coach_store_module, fake_bucket):
+    thread = ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "скрываемый")
+    ai_coach_store_module.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "вопрос")
     before = _ai_objects(fake_bucket)
 
-    assert storage_module.archive_ai_thread(fake_bucket, SUB, thread["id"], "me") is True
+    assert ai_coach_store_module.archive_ai_thread(fake_bucket, SUB, thread["id"], "me") is True
 
-    assert storage_module.list_ai_threads(fake_bucket, SUB) == []
-    assert storage_module.read_ai_thread(fake_bucket, SUB, thread["id"]) is None
+    assert ai_coach_store_module.list_ai_threads(fake_bucket, SUB) == []
+    assert ai_coach_store_module.read_ai_thread(fake_bucket, SUB, thread["id"]) is None
     after = _ai_objects(fake_bucket)
     assert before.items() <= after.items()            # ничего не изменено и не удалено
     (marker,) = set(after) - set(before)
@@ -117,48 +117,48 @@ def test_archive_hides_the_thread_but_keeps_every_object(storage_module, fake_bu
     assert json.loads(after[marker])["archived_by"] == "me"
 
 
-def test_archive_of_unknown_thread_reports_nothing_to_hide(storage_module, fake_bucket):
-    assert storage_module.archive_ai_thread(fake_bucket, SUB, "nope") is False
-    thread = storage_module.create_ai_thread(fake_bucket, SUB, "т")
-    assert storage_module.archive_ai_thread(fake_bucket, SUB, thread["id"]) is True
-    assert storage_module.archive_ai_thread(fake_bucket, SUB, thread["id"]) is False
+def test_archive_of_unknown_thread_reports_nothing_to_hide(ai_coach_store_module, fake_bucket):
+    assert ai_coach_store_module.archive_ai_thread(fake_bucket, SUB, "nope") is False
+    thread = ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "т")
+    assert ai_coach_store_module.archive_ai_thread(fake_bucket, SUB, thread["id"]) is True
+    assert ai_coach_store_module.archive_ai_thread(fake_bucket, SUB, thread["id"]) is False
 
 
 # ── хранилище: реплики ────────────────────────────────────────────────────────
 
-def test_messages_keep_their_order_and_are_never_rewritten(storage_module, fake_bucket):
-    thread = storage_module.create_ai_thread(fake_bucket, SUB, "т")
-    first = storage_module.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "раз")
-    path = storage_module.p_ai_msg(SUB, thread["id"], first["id"])
+def test_messages_keep_their_order_and_are_never_rewritten(ai_coach_store_module, fake_bucket):
+    thread = ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "т")
+    first = ai_coach_store_module.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "раз")
+    path = ai_coach_store_module.p_ai_msg(SUB, thread["id"], first["id"])
     stored = fake_bucket._store[path]
 
     for i, role in enumerate(["ai", "athlete", "ai"]):
-        storage_module.append_ai_message(fake_bucket, SUB, thread["id"], role, f"m{i}")
+        ai_coach_store_module.append_ai_message(fake_bucket, SUB, thread["id"], role, f"m{i}")
 
-    messages = storage_module.read_ai_messages(fake_bucket, SUB, thread["id"])
+    messages = ai_coach_store_module.read_ai_messages(fake_bucket, SUB, thread["id"])
     assert [m["text"] for m in messages] == ["раз", "m0", "m1", "m2"]
     assert [m["role"] for m in messages] == ["athlete", "ai", "athlete", "ai"]
     assert fake_bucket._store[path] == stored
 
 
-def test_message_extra_fields_are_stored_with_it(storage_module, fake_bucket):
-    thread = storage_module.create_ai_thread(fake_bucket, SUB, "т")
-    storage_module.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "ответ",
+def test_message_extra_fields_are_stored_with_it(ai_coach_store_module, fake_bucket):
+    thread = ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "т")
+    ai_coach_store_module.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "ответ",
                                      {"model": "gpt-test", "input_tokens": 7})
-    (message,) = storage_module.read_ai_messages(fake_bucket, SUB, thread["id"])
+    (message,) = ai_coach_store_module.read_ai_messages(fake_bucket, SUB, thread["id"])
     assert message["model"] == "gpt-test" and message["input_tokens"] == 7
 
 
 @pytest.mark.parametrize("text,code", [("", "empty_message"), ("   ", "empty_message"),
                                        (None, "empty_message"), (17, "empty_message"),
                                        ("я" * 2001, "message_too_long")])
-def test_message_text_is_validated(storage_module, text, code):
-    with pytest.raises(storage_module.AICoachError, match=code):
-        storage_module.clean_ai_text(text)
+def test_message_text_is_validated(ai_coach_store_module, text, code):
+    with pytest.raises(ai_coach_store_module.AICoachError, match=code):
+        ai_coach_store_module.clean_ai_text(text)
 
 
-def test_message_text_is_trimmed(storage_module):
-    assert storage_module.clean_ai_text("  вопрос \n") == "вопрос"
+def test_message_text_is_trimmed(ai_coach_store_module):
+    assert ai_coach_store_module.clean_ai_text("  вопрос \n") == "вопрос"
 
 
 # ── история для модели ────────────────────────────────────────────────────────
@@ -167,82 +167,82 @@ def _dialogue(n):
     return [{"role": "athlete" if i % 2 == 0 else "ai", "text": f"m{i}"} for i in range(n)]
 
 
-def test_history_maps_roles_and_wraps_answers_in_the_reply_envelope(storage_module):
-    history = storage_module.ai_history(_dialogue(2))
+def test_history_maps_roles_and_wraps_answers_in_the_reply_envelope(ai_coach_store_module):
+    history = ai_coach_store_module.ai_history(_dialogue(2))
     assert history[0] == {"role": "user", "content": "m0"}
     assert history[1]["role"] == "assistant"
     assert json.loads(history[1]["content"]) == {"reply": "m1"}
 
 
-def test_a_usual_thread_goes_to_the_model_whole(storage_module):
+def test_a_usual_thread_goes_to_the_model_whole(ai_coach_store_module):
     """Память диалогов (#82): не последние 12 реплик, а весь разбор."""
-    history = storage_module.ai_history(_dialogue(40))
+    history = ai_coach_store_module.ai_history(_dialogue(40))
     assert len(history) == 40
     assert json.loads(history[-1]["content"]) == {"reply": "m39"}
 
 
-def test_a_long_thread_keeps_the_latest_turns_that_fit(storage_module):
+def test_a_long_thread_keeps_the_latest_turns_that_fit(ai_coach_store_module):
     dialogue = [{**m, "text": m["text"].ljust(100)} for m in _dialogue(40)]
-    history = storage_module.ai_history(dialogue, budget=1000)
+    history = ai_coach_store_module.ai_history(dialogue, budget=1000)
     assert len(history) == 10
     assert json.loads(history[-1]["content"])["reply"].strip() == "m39"
-    assert storage_module.ai_history_start(dialogue, budget=1000) == 30
+    assert ai_coach_store_module.ai_history_start(dialogue, budget=1000) == 30
 
 
-def test_history_never_opens_with_an_answer(storage_module):
+def test_history_never_opens_with_an_answer(ai_coach_store_module):
     """Лимит мог разрезать пару; провайдеры ждут первым ход пользователя."""
     dialogue = [{**m, "text": m["text"].ljust(100)} for m in _dialogue(40)]
-    history = storage_module.ai_history(dialogue, budget=500)
+    history = ai_coach_store_module.ai_history(dialogue, budget=500)
     assert history[0]["role"] == "user"
     assert len(history) == 4
 
 
-def test_the_last_exchange_goes_even_when_it_is_over_the_budget(storage_module):
+def test_the_last_exchange_goes_even_when_it_is_over_the_budget(ai_coach_store_module):
     dialogue = _dialogue(4) + [{"role": "ai", "text": "ответ" * 100}]
     dialogue[3]["role"] = "athlete"                     # m0 m1 m2 вопрос → длинный ответ
-    assert storage_module.ai_history_start(dialogue, budget=10) == 3
-    assert [h["role"] for h in storage_module.ai_history(dialogue, budget=10)] == ["user", "assistant"]
-    assert storage_module.ai_history_start([{"role": "ai", "text": "x"}], budget=0) == 1
+    assert ai_coach_store_module.ai_history_start(dialogue, budget=10) == 3
+    assert [h["role"] for h in ai_coach_store_module.ai_history(dialogue, budget=10)] == ["user", "assistant"]
+    assert ai_coach_store_module.ai_history_start([{"role": "ai", "text": "x"}], budget=0) == 1
 
 
-def test_history_of_a_new_thread_is_empty(storage_module):
-    assert storage_module.ai_history([]) == []
+def test_history_of_a_new_thread_is_empty(ai_coach_store_module):
+    assert ai_coach_store_module.ai_history([]) == []
 
 
 # ── разбор ответа модели ──────────────────────────────────────────────────────
 
-def test_reply_is_taken_from_the_envelope(storage_module):
-    reply, envelope = storage_module.parse_coach_reply('{"reply": " Всё хорошо. ", "x": 1}')
+def test_reply_is_taken_from_the_envelope(ai_coach_store_module):
+    reply, envelope = ai_coach_store_module.parse_coach_reply('{"reply": " Всё хорошо. ", "x": 1}')
     assert reply == "Всё хорошо." and envelope["x"] == 1
 
 
-def test_reply_survives_text_around_the_json(storage_module):
-    reply, _ = storage_module.parse_coach_reply('Вот ответ:\n{"reply": "Ок"}\nУдачи!')
+def test_reply_survives_text_around_the_json(ai_coach_store_module):
+    reply, _ = ai_coach_store_module.parse_coach_reply('Вот ответ:\n{"reply": "Ок"}\nУдачи!')
     assert reply == "Ок"
 
 
-def test_plain_text_answer_is_used_as_is(storage_module):
+def test_plain_text_answer_is_used_as_is(ai_coach_store_module):
     """Модель вышла из JSON-режима — ход всё равно состоялся."""
-    reply, envelope = storage_module.parse_coach_reply("Просто текст без скобок.")
+    reply, envelope = ai_coach_store_module.parse_coach_reply("Просто текст без скобок.")
     assert reply == "Просто текст без скобок." and envelope == {}
 
 
 @pytest.mark.parametrize("text", ["", "   ", '{"reply": ""}', '{"reply": null}',
                                   '{"answer": "не тот ключ"}', '{"reply": 5}'])
-def test_empty_reply_is_an_error(storage_module, text):
+def test_empty_reply_is_an_error(ai_coach_store_module, text):
     with pytest.raises(ValueError):
-        storage_module.parse_coach_reply(text)
+        ai_coach_store_module.parse_coach_reply(text)
 
 
 # ── вид разбора: новый план (#69) ─────────────────────────────────────────────
 
-def test_plan_thread_gets_its_kind_and_default_title(api, fake_bucket, storage_module):
+def test_plan_thread_gets_its_kind_and_default_title(api, fake_bucket, ai_coach_store_module):
     body, code, _ = api(FakeRequest("POST", "/ai-coach/threads", {"kind": "plan"}))
     thread = json.loads(body)["thread"]
     assert code == 201
     assert thread["kind"] == "plan" and thread["title"] == "Новый план"
     assert thread["run_id"] is None
-    assert storage_module.read_ai_thread(fake_bucket, SUB, thread["id"]) == thread
+    assert ai_coach_store_module.read_ai_thread(fake_bucket, SUB, thread["id"]) == thread
 
 
 def test_plan_thread_keeps_its_own_title_and_ignores_the_run(api, fake_bucket):
@@ -268,7 +268,7 @@ def test_thread_without_kind_is_as_before(api):
 
 # ── ход диалога через HTTP ────────────────────────────────────────────────────
 
-def test_turn_stores_question_and_answer(api, llm, fake_bucket, storage_module):
+def test_turn_stores_question_and_answer(api, llm, fake_bucket, ai_coach_store_module):
     thread = _new_thread(api)
     body, code, _ = _say(api, thread["id"], "  Как прошла неделя?  ")
     assert code == 201
@@ -277,7 +277,7 @@ def test_turn_stores_question_and_answer(api, llm, fake_bucket, storage_module):
     assert question["role"] == "athlete" and question["text"] == "Как прошла неделя?"
     assert answer["role"] == "ai" and answer["text"] == "Неделя прошла ровно."
     assert question["id"] < answer["id"]
-    assert storage_module.read_ai_messages(fake_bucket, SUB, thread["id"]) == [question, answer]
+    assert ai_coach_store_module.read_ai_messages(fake_bucket, SUB, thread["id"]) == [question, answer]
 
 
 def test_answer_records_what_it_was_based_on(api, llm):
@@ -564,31 +564,31 @@ def _asked(run_id=None):
     return {"role": "athlete", "text": "в", **({"run_id": run_id} if run_id else {})}
 
 
-def test_focus_is_the_thread_run_plus_attached_ones(storage_module):
-    ids = storage_module.ai_focus_run_ids({"run_id": 1}, [_asked(2), _asked()], run_id=3)
+def test_focus_is_the_thread_run_plus_attached_ones(ai_coach_store_module):
+    ids = ai_coach_store_module.ai_focus_run_ids({"run_id": 1}, [_asked(2), _asked()], run_id=3)
     assert ids == [1, 2, 3]
 
 
-def test_focus_of_a_general_thread_without_attachments_is_empty(storage_module):
-    assert storage_module.ai_focus_run_ids({"run_id": None}, [_asked(), _asked()]) == []
+def test_focus_of_a_general_thread_without_attachments_is_empty(ai_coach_store_module):
+    assert ai_coach_store_module.ai_focus_run_ids({"run_id": None}, [_asked(), _asked()]) == []
 
 
-def test_focus_keeps_the_latest_runs_and_moves_a_repeat_to_the_end(storage_module):
+def test_focus_keeps_the_latest_runs_and_moves_a_repeat_to_the_end(ai_coach_store_module):
     messages = [_asked(2), _asked(3), _asked(4)]
-    assert storage_module.ai_focus_run_ids({"run_id": 1}, messages) == [2, 3, 4]
-    assert storage_module.ai_focus_run_ids({"run_id": 1}, messages, run_id=2) == [3, 4, 2]
+    assert ai_coach_store_module.ai_focus_run_ids({"run_id": 1}, messages) == [2, 3, 4]
+    assert ai_coach_store_module.ai_focus_run_ids({"run_id": 1}, messages, run_id=2) == [3, 4, 2]
 
 
-def test_focus_forgets_runs_attached_before_the_history_window(storage_module):
-    messages = [_asked(9)] + [_asked() for _ in range(storage_module.AI_FOCUS_WINDOW)]
-    assert storage_module.ai_focus_run_ids({"run_id": None}, messages) == []
+def test_focus_forgets_runs_attached_before_the_history_window(ai_coach_store_module):
+    messages = [_asked(9)] + [_asked() for _ in range(ai_coach_store_module.AI_FOCUS_WINDOW)]
+    assert ai_coach_store_module.ai_focus_run_ids({"run_id": None}, messages) == []
 
 
-def test_run_title_survives_missing_fields(storage_module):
-    assert storage_module.run_title({"type": "tempo", "dist": 10.0, "date": "2026-08-20"}) == \
+def test_run_title_survives_missing_fields(ai_coach_store_module):
+    assert ai_coach_store_module.run_title({"type": "tempo", "dist": 10.0, "date": "2026-08-20"}) == \
         "Темповый 10 км · 2026-08-20"
-    assert storage_module.run_title({}) == "Тренировка"
-    assert storage_module.run_title({"dist": "много", "date": "2026-08-20"}) == "Тренировка · 2026-08-20"
+    assert ai_coach_store_module.run_title({}) == "Тренировка"
+    assert ai_coach_store_module.run_title({"dist": "много", "date": "2026-08-20"}) == "Тренировка · 2026-08-20"
 
 
 # ── блок пробежки в промпте ───────────────────────────────────────────────────
@@ -835,8 +835,8 @@ WINDOW_WEEKS = [
 WEDNESDAY = dt.date(2026, 8, 19)          # среда первой недели WINDOW_WEEKS
 
 
-def _window(storage_module, today=WEDNESDAY, weeks=WINDOW_WEEKS, week_idx=0, **kw):
-    return storage_module.ai_plan_window(weeks, "2026-08-17", week_idx, today=today, **kw)
+def _window(ai_coach_store_module, today=WEDNESDAY, weeks=WINDOW_WEEKS, week_idx=0, **kw):
+    return ai_coach_store_module.ai_plan_window(weeks, "2026-08-17", week_idx, today=today, **kw)
 
 
 def _change(week=2, day="wed", text="6 км легко", reason="разгрузка", **over):
@@ -849,8 +849,8 @@ def _proposal(*changes, summary="Разгрузить вторую неделю"
 
 # ── окно плана, открытое для правок ───────────────────────────────────────────
 
-def test_plan_window_lists_weeks_days_and_what_already_passed(storage_module):
-    first, second, third = _window(storage_module)
+def test_plan_window_lists_weeks_days_and_what_already_passed(ai_coach_store_module):
+    first, second, third = _window(ai_coach_store_module)
     assert (first["week"], first["current"], first["start"], first["end"]) == \
         (1, True, "2026-08-17", "2026-08-23")
     assert (second["week"], second["current"], second["phase"]) == (2, False, "peak")
@@ -864,29 +864,29 @@ def test_plan_window_lists_weeks_days_and_what_already_passed(storage_module):
     assert not any(d["past"] for d in second["days"])
 
 
-def test_plan_window_orders_days_by_date_for_a_sunday_first_row(storage_module):
+def test_plan_window_orders_days_by_date_for_a_sunday_first_row(ai_coach_store_module):
     weeks = [{"start": "16.08", "sun": "длительная", "mon": "отдых"}]
-    (week,) = storage_module.ai_plan_window(weeks, "2026-08-16", 0, today="2026-08-16")
+    (week,) = ai_coach_store_module.ai_plan_window(weeks, "2026-08-16", 0, today="2026-08-16")
     assert [d["field"] for d in week["days"]][0] == "sun"
     assert week["days"][0]["date"] == "2026-08-16"
 
 
-def test_plan_window_gives_a_short_row_only_its_own_days(storage_module):
+def test_plan_window_gives_a_short_row_only_its_own_days(ai_coach_store_module):
     """Строка из одного дня: остальные даты принадлежат следующей, и
     предлагать на них правку в двух строках сразу нельзя."""
     weeks = [{"start": "04.10", "end": "04.10", "sun": "5 км"},
              {"start": "05.10", "end": "11.10", "tue": "33 мин"}]
-    first, second = storage_module.ai_plan_window(weeks, "2026-10-04", 0, today="2026-10-04")
+    first, second = ai_coach_store_module.ai_plan_window(weeks, "2026-10-04", 0, today="2026-10-04")
     assert [(d["field"], d["date"]) for d in first["days"]] == [("sun", "2026-10-04")]
     assert (first["end"], second["start"]) == ("2026-10-04", "2026-10-05")
     dates = [d["date"] for week in (first, second) for d in week["days"]]
     assert len(dates) == len(set(dates)) == 8
 
 
-def test_plan_window_is_capped_and_starts_at_the_current_week(storage_module):
+def test_plan_window_is_capped_and_starts_at_the_current_week(ai_coach_store_module):
     weeks = [{"start": (dt.date(2026, 8, 17) + dt.timedelta(days=7 * i)).strftime("%d.%m.%Y")}
              for i in range(10)]
-    window = storage_module.ai_plan_window(weeks, "2026-08-17", 2, today="2026-09-01")
+    window = ai_coach_store_module.ai_plan_window(weeks, "2026-08-17", 2, today="2026-09-01")
     assert [w["week"] for w in window] == [3, 4, 5, 6]
 
 
@@ -895,15 +895,15 @@ def test_plan_window_is_capped_and_starts_at_the_current_week(storage_module):
     ([{"mon": "10 км"}], None, WEDNESDAY),                          # план не датирован
     (WINDOW_WEEKS, "2026-08-17", dt.date(2026, 12, 1)),             # план закончился
 ])
-def test_plan_window_is_empty_when_there_is_nothing_safe_to_edit(storage_module, weeks,
+def test_plan_window_is_empty_when_there_is_nothing_safe_to_edit(ai_coach_store_module, weeks,
                                                                  plan_start, today):
     idx = max(len(weeks) - 1, 0)
-    assert storage_module.ai_plan_window(weeks, plan_start, idx, today=today) == []
+    assert ai_coach_store_module.ai_plan_window(weeks, plan_start, idx, today=today) == []
 
 
-def test_plan_window_text_names_every_editable_cell(storage_module):
+def test_plan_window_text_names_every_editable_cell(ai_coach_store_module):
     import llm_prompt
-    text = llm_prompt.format_plan_window(_window(storage_module))
+    text = llm_prompt.format_plan_window(_window(ai_coach_store_module))
     assert "Неделя 1 (текущая), 2026-08-17 – 2026-08-23, Развитие" in text
     assert "  mon (пн 2026-08-17): 10 км (прошёл, менять нельзя)" in text
     assert "  wed (ср 2026-08-19): 8 км" in text and "8 км (прошёл" not in text
@@ -943,8 +943,8 @@ def test_data_block_orders_context_plan_window_and_chosen_runs(storage_module):
 
 # ── проверка предложения модели ───────────────────────────────────────────────
 
-def test_valid_proposal_keeps_what_the_cell_held(storage_module):
-    cleaned = storage_module.clean_proposal(_proposal(), _window(storage_module))
+def test_valid_proposal_keeps_what_the_cell_held(ai_coach_store_module):
+    cleaned = ai_coach_store_module.clean_proposal(_proposal(), _window(ai_coach_store_module))
     assert cleaned == {"summary": "Разгрузить вторую неделю", "changes": [
         {"week": 2, "day": "wed", "date": "2026-08-26", "old": "6×800 м",
          "text": "6 км легко", "reason": "разгрузка"}]}
@@ -959,55 +959,55 @@ def test_valid_proposal_keeps_what_the_cell_held(storage_module):
     _change(text=None), _change(text=42),
     "не правка", None, ["week", 2],
 ])
-def test_bad_change_is_dropped_and_nothing_else_makes_no_proposal(storage_module, bad):
-    assert storage_module.clean_proposal({"changes": [bad]}, _window(storage_module)) is None
+def test_bad_change_is_dropped_and_nothing_else_makes_no_proposal(ai_coach_store_module, bad):
+    assert ai_coach_store_module.clean_proposal({"changes": [bad]}, _window(ai_coach_store_module)) is None
 
 
-def test_bad_changes_do_not_take_the_good_ones_with_them(storage_module):
+def test_bad_changes_do_not_take_the_good_ones_with_them(ai_coach_store_module):
     raw = _proposal(_change(week=9), _change(), _change(day="funday"), _change(week=3, day="mon", text=""))
-    cleaned = storage_module.clean_proposal(raw, _window(storage_module))
+    cleaned = ai_coach_store_module.clean_proposal(raw, _window(ai_coach_store_module))
     assert [(c["week"], c["day"], c["text"]) for c in cleaned["changes"]] == \
         [(2, "wed", "6 км легко"), (3, "mon", "")]           # пустой текст — день отдыха
 
 
 @pytest.mark.parametrize("raw", [None, "текст", [], {}, {"changes": "нет"}, {"changes": []},
                                  {"summary": "без правок"}])
-def test_malformed_proposal_is_no_proposal(storage_module, raw):
-    assert storage_module.clean_proposal(raw, _window(storage_module)) is None
+def test_malformed_proposal_is_no_proposal(ai_coach_store_module, raw):
+    assert ai_coach_store_module.clean_proposal(raw, _window(ai_coach_store_module)) is None
 
 
-def test_proposal_for_a_plan_without_a_window_is_dropped(storage_module):
-    assert storage_module.clean_proposal(_proposal(), []) is None
+def test_proposal_for_a_plan_without_a_window_is_dropped(ai_coach_store_module):
+    assert ai_coach_store_module.clean_proposal(_proposal(), []) is None
 
 
-def test_repeated_cell_keeps_the_last_change(storage_module):
+def test_repeated_cell_keeps_the_last_change(ai_coach_store_module):
     raw = _proposal(_change(text="первый вариант"), _change(text="второй вариант"))
-    (change,) = storage_module.clean_proposal(raw, _window(storage_module))["changes"]
+    (change,) = ai_coach_store_module.clean_proposal(raw, _window(ai_coach_store_module))["changes"]
     assert change["text"] == "второй вариант"
 
 
-def test_changes_are_ordered_by_date_capped_and_trimmed(storage_module):
+def test_changes_are_ordered_by_date_capped_and_trimmed(ai_coach_store_module):
     weeks = [{"start": (dt.date(2026, 8, 17) + dt.timedelta(days=7 * i)).strftime("%d.%m.%Y")}
              for i in range(4)]
-    window = storage_module.ai_plan_window(weeks, "2026-08-17", 0, today="2026-08-17")
+    window = ai_coach_store_module.ai_plan_window(weeks, "2026-08-17", 0, today="2026-08-17")
     changes = [_change(week=w, day=d, text=f"тренировка {w}{d}" + " очень" * 80, reason=None)
                for w in (4, 3, 2, 1) for d in ("sun", "wed", "mon", "fri", "tue")]
-    cleaned = storage_module.clean_proposal({"summary": 7, "changes": changes}, window)
+    cleaned = ai_coach_store_module.clean_proposal({"summary": 7, "changes": changes}, window)
 
     assert cleaned["summary"] == "Корректировка плана"
-    assert len(cleaned["changes"]) == storage_module.AI_PROPOSAL_MAX_CHANGES
+    assert len(cleaned["changes"]) == ai_coach_store_module.AI_PROPOSAL_MAX_CHANGES
     dates = [c["date"] for c in cleaned["changes"]]
     assert dates == sorted(dates) and dates[0] == "2026-08-17"
-    assert all(len(c["text"]) == storage_module.AI_PROPOSAL_TEXT_MAX for c in cleaned["changes"])
+    assert all(len(c["text"]) == ai_coach_store_module.AI_PROPOSAL_TEXT_MAX for c in cleaned["changes"])
     assert all(c["reason"] == "" for c in cleaned["changes"])
 
 
-def test_history_reminds_the_model_what_it_proposed(storage_module):
-    cleaned = storage_module.clean_proposal(_proposal(), _window(storage_module))
+def test_history_reminds_the_model_what_it_proposed(ai_coach_store_module):
+    cleaned = ai_coach_store_module.clean_proposal(_proposal(), _window(ai_coach_store_module))
     messages = [{"role": "athlete", "text": "Облегчи неделю"},
                 {"role": "ai", "text": "Предлагаю так.",
                  "proposal": {**cleaned, "plan_id": "p1", "plan_version": 3}}]
-    envelope = json.loads(storage_module.ai_history(messages)[1]["content"])
+    envelope = json.loads(ai_coach_store_module.ai_history(messages)[1]["content"])
     assert envelope == {"reply": "Предлагаю так.", "proposal": {
         "summary": "Разгрузить вторую неделю",
         "changes": [{"week": 2, "day": "wed", "text": "6 км легко", "reason": "разгрузка"}]}}
@@ -1068,7 +1068,7 @@ def test_without_a_plan_the_model_is_not_offered_proposals(api, llm):
     assert "proposal" not in answer and "proposal_state" not in answer
 
 
-def test_proposal_is_stored_with_the_plan_version_it_refers_to(api, llm, patched_api, fake_bucket, storage_module):
+def test_proposal_is_stored_with_the_plan_version_it_refers_to(api, llm, patched_api, fake_bucket, ai_coach_store_module):
     plan_id = _seed_current_plan(patched_api, fake_bucket)
     thread, answer = _propose(api, llm)
 
@@ -1081,7 +1081,7 @@ def test_proposal_is_stored_with_the_plan_version_it_refers_to(api, llm, patched
     assert answer["proposal_state"] == "open"
 
     # Состояние считается на чтении и в объект реплики не пишется.
-    stored = storage_module.read_ai_message(fake_bucket, SUB, thread["id"], answer["id"])
+    stored = ai_coach_store_module.read_ai_message(fake_bucket, SUB, thread["id"], answer["id"])
     assert stored["proposal"] == proposal and "proposal_state" not in stored
     # Сам план предложение не трогает.
     assert _plan_state(patched_api, fake_bucket, plan_id)[0]["current_version"] == 1
@@ -1195,20 +1195,26 @@ def test_applying_one_proposal_makes_the_earlier_one_stale(api, llm, patched_api
 
 
 def test_plan_rewritten_during_apply_is_not_overwritten(api, llm, patched_api, fake_bucket,
-                                                        storage_module, monkeypatch):
+                                                        storage_module, ai_coach_store_module,
+                                                        monkeypatch):
     """План переписали между сверкой версии и записью: storage отклоняет
     запись тем же предусловием, что и ручную правку (#51)."""
     plan_id = _seed_current_plan(patched_api, fake_bucket)
     thread, answer = _propose(api, llm)
     read_version = storage_module.read_plan_version
+    # Сверку делает apply_ai_proposal (ai_coach_store, #103), а read_plan_version
+    # живёт в storage: подмена — в оба модуля, как раньше в один.
+    modules = (storage_module, ai_coach_store_module)
 
     def lose_the_race(bucket, path):
-        monkeypatch.setattr(storage_module, "read_plan_version", read_version)   # один раз
+        for module in modules:                                                    # один раз
+            monkeypatch.setattr(module, "read_plan_version", read_version)
         data = read_version(bucket, path)
         fri = [{**week, "fri": "5 км"} for week in data["weeks"]]
         storage_module.save_plan_weeks(bucket, SUB, plan_id, fri, "правка с телефона")
         return data
-    monkeypatch.setattr(storage_module, "read_plan_version", lose_the_race)
+    for module in modules:
+        monkeypatch.setattr(module, "read_plan_version", lose_the_race)
 
     body, code, _ = _apply(api, thread, answer["id"])
     assert code == 409 and json.loads(body) == {"error": "proposal_stale"}
@@ -1219,18 +1225,19 @@ def test_plan_rewritten_during_apply_is_not_overwritten(api, llm, patched_api, f
 
 
 def test_two_applies_at_once_change_the_plan_once(api, llm, patched_api, fake_bucket,
-                                                  storage_module, monkeypatch):
+                                                  storage_module, ai_coach_store_module,
+                                                  monkeypatch):
     """Два «Применить» разом прошли все проверки (#35): план меняет один, второй
     получает proposal_stale, а не затирает версию первого своей копией."""
     plan_id = _seed_current_plan(patched_api, fake_bucket)
     thread, answer = _propose(api, llm)
-    apply = storage_module.apply_ai_proposal
+    apply = ai_coach_store_module.apply_ai_proposal
     rival = []
     # первый get_blob — чтение манифеста плана при записи версии
     interleave(fake_bucket, monkeypatch,
                lambda: rival.append(apply(fake_bucket, SUB, thread["id"], answer["id"])))
 
-    with pytest.raises(storage_module.AICoachError, match="proposal_stale"):
+    with pytest.raises(ai_coach_store_module.AICoachError, match="proposal_stale"):
         apply(fake_bucket, SUB, thread["id"], answer["id"])
 
     manifest, weeks = _plan_state(patched_api, fake_bucket, plan_id)
@@ -1240,16 +1247,16 @@ def test_two_applies_at_once_change_the_plan_once(api, llm, patched_api, fake_bu
     assert [v["version"] for v in history] == [2, 1]
 
 
-def test_proposal_goes_stale_once_its_day_has_passed(api, llm, patched_api, fake_bucket, storage_module):
+def test_proposal_goes_stale_once_its_day_has_passed(api, llm, patched_api, fake_bucket, ai_coach_store_module):
     plan_id = _seed_current_plan(patched_api, fake_bucket)
     thread, answer = _propose(api, llm)
     later = dt.datetime.utcnow().date() + dt.timedelta(days=30)
 
-    with pytest.raises(storage_module.AICoachError, match="proposal_stale"):
-        storage_module.apply_ai_proposal(fake_bucket, SUB, thread["id"], answer["id"], today=later)
-    messages = storage_module.mark_proposal_states(
+    with pytest.raises(ai_coach_store_module.AICoachError, match="proposal_stale"):
+        ai_coach_store_module.apply_ai_proposal(fake_bucket, SUB, thread["id"], answer["id"], today=later)
+    messages = ai_coach_store_module.mark_proposal_states(
         fake_bucket, SUB, thread["id"],
-        storage_module.read_ai_messages(fake_bucket, SUB, thread["id"]), today=later)
+        ai_coach_store_module.read_ai_messages(fake_bucket, SUB, thread["id"]), today=later)
     assert messages[1]["proposal_state"] == "stale"
     assert _plan_state(patched_api, fake_bucket, plan_id)[0]["current_version"] == 1
 

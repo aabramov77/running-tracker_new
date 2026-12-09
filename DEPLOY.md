@@ -1,120 +1,80 @@
-# Инструкция по деплою: GCS + Cloud Run
+# Деплой
 
-## Шаг 1 — Создать GCS Bucket
+## Как устроено
 
-1. Зайдите в [Google Cloud Console](https://console.cloud.google.com)
-2. Перейдите в **Cloud Storage → Buckets → Create**
-3. Имя bucket: `running-tracker-aabramov77` (или любое уникальное)
-4. Region: `europe-west1` (Бельгия) или ближайший к вам
-5. Access control: **Uniform**
-6. Нажмите **Create**
+| Ветка | Функция Cloud Run | Бакет | Фронтенд |
+|---|---|---|---|
+| `Dev` | `runs-api-dev` | `running-tracker-aabramov77-dev` | Cloudflare Pages |
+| `main` | `runs-api` | `running-tracker-aabramov77` | GitHub Pages |
 
-> Если хотите другое имя bucket — обновите `BUCKET_NAME` в `main.py`
+**Бэкенд** деплоит
+[.github/workflows/deploy-cloudrun.yml](.github/workflows/deploy-cloudrun.yml)
+на push в `Dev` или `main`, если изменились `*.py` (кроме `tests/`),
+`requirements.txt`, `.gcloudignore`, `.gitignore` или сам workflow:
 
----
+1. job `test` — pytest на Python 3.11; тесты упали — деплоя нет;
+2. job `deploy` — вход в GCP через Workload Identity Federation (без JSON-ключей)
+   и `gcloud run deploy --source=. --function=runs_api --base-image=python311`
+   с `BUCKET_NAME` нужного стенда.
 
-## Шаг 2 — Создать сервисный аккаунт
+В образ уходят только файлы бэкенда: `*.py` корня, `requirements.txt`,
+`race_catalog.json` и `seasonal_facts.json`. Остальное отсекает `.gcloudignore`,
+а `tests/test_deploy_files.py` следит, чтобы он не отрезал нужное: без
+справочника бэкенд молча работает с пустым списком.
 
-1. **IAM & Admin → Service Accounts → Create Service Account**
-2. Имя: `running-tracker-sa`
-3. Роль: **Storage Object Admin** (для чтения и записи объектов в bucket)
-4. Нажмите **Done**
+**Фронтенд** (`index.html`, `app.js`, `style.css`, `landing.css`) раздаётся
+из корня ветки как есть, без сборки. Какой API вызывать, `app.js` решает по
+hostname в первых строках: `aabramov77.github.io` — прод, любой другой — dev.
+Изменили `app.js` или стили — поднимите `?v=N` в `index.html`, иначе браузер
+возьмёт старую версию из кэша.
 
-> Cloud Run автоматически использует сервисный аккаунт проекта — отдельный ключ не нужен при деплое через Cloud Console.
+## Передеплоить без изменений в коде
 
----
+GitHub → **Actions** → **Deploy Cloud Run** → **Run workflow** → ветка.
+Путь тот же, что при push: сначала тесты, потом деплой.
 
-## Шаг 3 — Задеплоить Cloud Run Function
+## Ручной деплой из командной строки
 
-1. Перейдите в **Cloud Run → Functions → Write a function**
-2. Настройки:
-   - **Function name:** `runs-api`
-   - **Region:** тот же, что и bucket (`europe-west1`)
-   - **Trigger:** HTTP
-   - **Authentication:** Allow unauthenticated invocations ✓
-3. Вставьте код:
-   - В файл `main.py` — содержимое из `main.py`
-   - В файл `requirements.txt` — содержимое из `requirements.txt`
-4. **Entry point:** `runs_api`
-5. **Runtime:** Python 3.11
-6. Нажмите **Deploy**
-
-После деплоя скопируйте **URL сервиса** — он выглядит так:
-```
-https://runs-api-XXXXXXXXXX-REGION.run.app/
-```
-
----
-
-## Шаг 4 — Дать функции доступ к bucket
-
-Если функция выдаёт ошибку 403 при обращении к GCS:
-
-1. **IAM & Admin → IAM**
-2. Найдите сервисный аккаунт функции (вида `PROJECT_NUMBER-compute@developer.gserviceaccount.com`)
-3. Добавьте роль **Storage Object Admin**
-
----
-
-## Шаг 5 — Прописать URL в app.js
-
-Откройте `app.js` и замените первую строку на реальный URL из шага 3:
-```js
-const API_URL = 'https://runs-api-XXXXXXXXXX-ew.a.run.app/';
-```
-
----
-
-## Шаг 6 — Запушить изменения на GitHub
+Только если CI недоступен. Деплойте из чистой копии нужной ветки:
+`--source=.` заберёт всё, что не исключено в `.gcloudignore`, в том числе
+незакоммиченные правки.
 
 ```bash
-git add app.js
-git commit -m "Update API_URL"
-git push
+python -m pytest -q
+gcloud meta list-files-for-upload .   # что уйдёт в образ
+gcloud run deploy runs-api-dev \
+  --source=. --function=runs_api --base-image=python311 \
+  --region=europe-west1 --allow-unauthenticated \
+  --set-env-vars=BUCKET_NAME=running-tracker-aabramov77-dev \
+  --project=<PROJECT_ID>
 ```
 
-GitHub Pages автоматически обновит сайт через ~1 минуту.
+Для прода — `runs-api` и `BUCKET_NAME=running-tracker-aabramov77`.
 
----
+## Проверка после деплоя
 
-## Проверка
+Новая ревизия появляется через несколько минут после push:
 
-Откройте URL функции напрямую в браузере:
-```
-https://YOUR_FUNCTION_URL
-```
-Должен вернуться пустой массив `[]`.
-
-Добавьте пробежку в приложении — в строке статуса появится:
-```
-✓ Синхронизировано с GCS
+```bash
+gcloud run revisions list --service=runs-api-dev --region=europe-west1 --limit=2
 ```
 
----
+На каком образе собрана функция (ожидается `…/runtimes/python311`):
 
-## Структура данных в GCS
-
-```
-bucket: running-tracker-aabramov77
-└── runs.json
+```bash
+gcloud run services describe runs-api-dev --region=europe-west1 \
+  --format="value(metadata.annotations.'run.googleapis.com/build-base-image')"
 ```
 
-Формат `runs.json`:
-```json
-[
-  {
-    "id": 1716123456789,
-    "date": "2026-05-12",
-    "dist": 12.0,
-    "type": "easy",
-    "time": "1:05:30",
-    "pace": "5:27",
-    "hr": 138,
-    "feel": "good",
-    "notes": "Легко, первая неделя плана",
-    "deleted": false
-  }
-]
-```
+Без токена API отвечает 401 на любой маршрут — это норма. Работу проверяют
+через приложение на стенде.
 
-Поле `deleted: true` означает мягкое удаление — запись остаётся в файле, но API не возвращает её в GET.
+## Первоначальная настройка
+
+Бакеты, сервисные аккаунты, Workload Identity Federation, Cloudflare Pages и
+OAuth-origin — [docs/env-split-and-cd.md](docs/env-split-and-cd.md), почему
+выбраны эти инструменты — [docs/env-split-and-cd-decisions.md](docs/env-split-and-cd-decisions.md).
+
+Структура данных в бакете — раздел «Структура данных в GCS» в
+[README.md](README.md); правила хранения (новые версии вместо перезаписи,
+только мягкое удаление) — в [CLAUDE.md](CLAUDE.md).

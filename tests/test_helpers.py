@@ -1,4 +1,5 @@
-"""Чистые хелперы слоёв storage и llm_prompt (#36: раньше всё это жило в main.py).
+"""Чистые хелперы слоёв storage, llm_prompt, fit_parser и llm_client (#36: раньше
+всё это жило в main.py).
 
 These lock in behavior we previously verified manually (cadence fix, pace/time
 formatting, LLM JSON extraction, key masking, HR-drift, FIT parsing).
@@ -16,17 +17,17 @@ from conftest import (FIT_FIXTURE, OTHER_WATCH_FIT, OTHER_WATCH_REAL_FIT, SYNTHE
 
 # ── Cadence (_spm) ────────────────────────────────────────────────────────────
 
-def test_spm_none_when_no_cadence(storage_module):
-    assert storage_module._spm({}) is None
+def test_spm_none_when_no_cadence(fit_module):
+    assert fit_module._spm({}) is None
 
 
-def test_spm_doubles_base(storage_module):
+def test_spm_doubles_base(fit_module):
     # FIT stores cadence per-leg; we return steps/min = (base + frac) * 2
-    assert storage_module._spm({"avg_cadence": 90}) == 180
+    assert fit_module._spm({"avg_cadence": 90}) == 180
 
 
-def test_spm_includes_fractional(storage_module):
-    assert storage_module._spm({"avg_running_cadence": 88, "avg_fractional_cadence": 0.5}) == 177
+def test_spm_includes_fractional(fit_module):
+    assert fit_module._spm({"avg_running_cadence": 88, "avg_fractional_cadence": 0.5}) == 177
 
 
 # ── Pace / duration formatting ────────────────────────────────────────────────
@@ -35,8 +36,8 @@ def test_spm_includes_fractional(storage_module):
     (None, None), (0, None), (-5, None),
     (287, "4:47"), (65, "1:05"), (3600, "60:00"),
 ])
-def test_fmt_pace(storage_module, sec, expected):
-    assert storage_module._fmt_pace(sec) == expected
+def test_fmt_pace(fit_module, sec, expected):
+    assert fit_module._fmt_pace(sec) == expected
 
 
 @pytest.mark.parametrize("sec,expected", [
@@ -57,13 +58,13 @@ def test_format_duration(sec, expected):
      {"assessment": "ok", "adjustments": [], "warnings": []}),
     ('prefix\n{"x":2}\nsuffix', {"x": 2}),
 ])
-def test_parse_llm_json_ok(storage_module, text, expected):
-    assert storage_module.parse_llm_json(text) == expected
+def test_parse_llm_json_ok(llm_module, text, expected):
+    assert llm_module.parse_llm_json(text) == expected
 
 
-def test_parse_llm_json_raises_without_json(storage_module):
+def test_parse_llm_json_raises_without_json(llm_module):
     with pytest.raises(Exception):
-        storage_module.parse_llm_json("no json here at all")
+        llm_module.parse_llm_json("no json here at all")
 
 
 # ── Key masking ───────────────────────────────────────────────────────────────
@@ -240,13 +241,13 @@ def test_week_days_str_skips_empty():
 
 # ── FIT parsing ───────────────────────────────────────────────────────────────
 
-def test_parse_synthetic_fit_summary_and_cadence(storage_module):
+def test_parse_synthetic_fit_summary_and_cadence(fit_module):
     """Runs everywhere (incl. CI) — uses the committed synthetic GPS-free fixture.
     Guards the cadence regression: per-leg cadence must be doubled to steps/min."""
     assert SYNTHETIC_FIT.exists(), (
         "synthetic_activity.fit missing — regenerate via "
         "python tests/fixtures/make_synthetic_fit.py")
-    parsed = storage_module.parse_fit_file(SYNTHETIC_FIT.read_bytes())
+    parsed = fit_module.parse_fit_file(SYNTHETIC_FIT.read_bytes())
     summary = parsed["summary"]
     assert summary["dist_km"] > 0
     # Cadence fix: running cadence is ~150-190 spm, not the per-leg ~88.
@@ -259,9 +260,9 @@ def test_parse_synthetic_fit_summary_and_cadence(storage_module):
 
 @pytest.mark.skipif(not FIT_FIXTURE.exists(),
                     reason="no real FIT fixture (local-only, gitignored)")
-def test_parse_real_fit_if_present(storage_module):
+def test_parse_real_fit_if_present(fit_module):
     """Extra confidence on a real Garmin export when available locally."""
-    parsed = storage_module.parse_fit_file(FIT_FIXTURE.read_bytes())
+    parsed = fit_module.parse_fit_file(FIT_FIXTURE.read_bytes())
     summary = parsed["summary"]
     assert summary["dist_km"] > 0
     assert summary["avg_cadence"] is not None and summary["avg_cadence"] > 150
@@ -270,7 +271,7 @@ def test_parse_real_fit_if_present(storage_module):
 
 # ── FIT с часов других производителей (#101) ─────────────────────────────────
 
-def test_other_watch_fixture_reproduces_issue_101(storage_module, monkeypatch):
+def test_other_watch_fixture_reproduces_issue_101(fit_module, monkeypatch):
     """Искусственный файл падает в штатном fitparse так же, как файл из #101,
     — иначе тесты ниже ничего бы не проверяли."""
     import fitparse.base
@@ -278,12 +279,12 @@ def test_other_watch_fixture_reproduces_issue_101(storage_module, monkeypatch):
              if code == base.identifier}                 # без псевдонимов #101
     monkeypatch.setattr(fitparse.base, "BASE_TYPES", stock)
     with pytest.raises(TypeError, match="'>=' not supported"):
-        storage_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes())
+        fit_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes())
 
 
-def test_other_watch_fit_parses_like_garmin(storage_module):
+def test_other_watch_fit_parses_like_garmin(fit_module):
     """Типы полей без признака порядка байт читаются по младшим пяти битам."""
-    parsed = storage_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes())
+    parsed = fit_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes())
     summary = parsed["summary"]
     assert summary["dist_km"] == 1.08
     assert summary["duration_sec"] == 376
@@ -300,60 +301,60 @@ def _paces(parsed):
     return list(zip(s["t_offset_sec"], s["pace_sec_per_km"]))
 
 
-def test_pace_from_distance_when_watch_writes_no_speed(storage_module):
+def test_pace_from_distance_when_watch_writes_no_speed(fit_module):
     """Ровные 3,0 м/с → 333 с/км (5:33), как только в окне 10 с записи."""
-    paces = _paces(storage_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes()))
+    paces = _paces(fit_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes()))
     lap1 = [(t, p) for t, p in paces if t <= 180]
     assert [p for t, p in lap1 if t < 10] == [None, None]
     assert all(p == 333 for t, p in lap1 if t >= 10)
 
 
-def test_pace_window_does_not_span_a_pause(storage_module):
+def test_pace_window_does_not_span_a_pause(fit_module):
     """Пауза 180→196 с: темп после неё — только по точкам после паузы."""
-    paces = _paces(storage_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes()))
+    paces = _paces(fit_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes()))
     after = [(t, p) for t, p in paces if t >= 196]
     assert [p for t, p in after if t < 206] == [None, None]          # окно ещё короче 10 с
     measured = [p for t, p in after if p is not None]
     assert measured and all(p <= 333 * 1.05 for p in measured)       # не замедлился паузой
 
 
-def test_pace_from_speed_when_file_has_speed(storage_module):
+def test_pace_from_speed_when_file_has_speed(fit_module):
     """Garmin-подобный файл со скоростью 3,3 м/с: темп по скорости, как раньше."""
-    paces = _paces(storage_module.parse_fit_file(SYNTHETIC_FIT.read_bytes()))
+    paces = _paces(fit_module.parse_fit_file(SYNTHETIC_FIT.read_bytes()))
     assert {p for _, p in paces} == {int(1000 / 3.3)}
 
 
-def test_speeds_from_distance_edges(storage_module):
-    speeds = storage_module._speeds_from_distance(
+def test_speeds_from_distance_edges(fit_module):
+    speeds = fit_module._speeds_from_distance(
         [(0, 0.0), (5, None), (10, 30.0), (20, 60.0), (40, 61.0), (45, 71.0), (55, 91.0)])
     assert speeds[:2] == [None, None]          # окно короче 10 с; точка без дистанции
     assert speeds[2] == 3.0 and speeds[3] == 3.0
     assert speeds[4] is None                   # 20 → 40: разрыв 20 с — пауза, окно заново
     assert speeds[5] is None                   # 5 с после паузы
     assert speeds[6] == 2.0                    # 40 → 55: 30 м за 15 с, без метра за паузу
-    assert storage_module._speeds_from_distance([]) == []
+    assert fit_module._speeds_from_distance([]) == []
 
 
-def test_zero_pulse_and_cadence_mean_no_data(storage_module):
-    parsed = storage_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes())
+def test_zero_pulse_and_cadence_mean_no_data(fit_module):
+    parsed = fit_module.parse_fit_file(OTHER_WATCH_FIT.read_bytes())
     assert [lap["avg_hr"] for lap in parsed["laps"]] == [None, None]
     assert parsed["samples"]["hr"][0] is None and parsed["samples"]["hr"][1] > 0
     assert parsed["summary"]["avg_cadence"] is None
-    assert storage_module._spm({"avg_cadence": 0}) is None
+    assert fit_module._spm({"avg_cadence": 0}) is None
 
 
-def test_zero_session_pulse_is_empty(storage_module):
+def test_zero_session_pulse_is_empty(fit_module):
     fit = fit_generator().build_other_watch(session_hr=0, session_max_hr=0)
-    summary = storage_module.parse_fit_file(fit)["summary"]
+    summary = fit_module.parse_fit_file(fit)["summary"]
     assert summary["avg_hr"] is None and summary["max_hr"] is None
     assert summary["dist_km"] == 1.08
 
 
 @pytest.mark.skipif(not OTHER_WATCH_REAL_FIT.exists(),
                     reason="no real #101 FIT (local-only, gitignored: personal GPS track)")
-def test_parse_real_other_watch_fit_if_present(storage_module):
+def test_parse_real_other_watch_fit_if_present(fit_module):
     """Файл из issue #101 — скопировать локально в tests/fixtures/other_watch_activity.fit."""
-    parsed = storage_module.parse_fit_file(OTHER_WATCH_REAL_FIT.read_bytes())
+    parsed = fit_module.parse_fit_file(OTHER_WATCH_REAL_FIT.read_bytes())
     summary = parsed["summary"]
     assert parsed["date"] == "2026-11-23"
     assert summary["dist_km"] == 2.51

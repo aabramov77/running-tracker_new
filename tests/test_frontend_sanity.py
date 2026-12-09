@@ -2212,7 +2212,7 @@ def test_start_keys_reach_inline_handlers_only_after_the_check():
     for name in ("startSiteHtml", "startCardHtml", "newsItemHtml"):
         assert re.search(r"const key = startKeyArg\(", _fn(js, name)), name
     assert "return /^[0-9a-z-]+$/.test(String(key || '')) ? key : '';" in _fn(js, "startKeyArg")
-    from storage import START_KEY_RE
+    from starts_store import START_KEY_RE
     assert re.fullmatch(r"\^\\d\{4\}-\\d\{2\}-\\d\{2\}-\[0-9a-z-\]\{1,40\}\$", START_KEY_RE.pattern)
     api_src = (REPO / "api.py").read_text(encoding="utf-8")
     assert r'r"^/starts/([0-9a-z-]+)/site$"' in api_src
