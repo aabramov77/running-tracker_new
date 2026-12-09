@@ -12,6 +12,7 @@ venv/
 .idea/
 .vscode/
 *.iml
+.obsidian/
 
 # OS
 .DS_Store
