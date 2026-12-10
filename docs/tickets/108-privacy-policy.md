@@ -5,6 +5,8 @@
   — `proposal.md`, `design.md`, `specs/`, `tasks.md`
 - Спеки: `openspec/specs/privacy-policy/`, дополнены `landing-page` и `user-help`
 - Связано: #107 (интеграция с Garmin — URL политики нужен для заявки Starter)
-- PR: —
+- PR: https://github.com/aabramov77/running-tracker_new/pull/109
 - Ветка: `Dev`
-- Статус: реализовано, проверено на dev-стенде, change в архиве; ждёт PR `Dev → main`
+- Статус: готово — смержено в `main` 2026-12-10, issue закрыт.
+  Прод: https://aabramov77.github.io/running-tracker_new/privacy.html,
+  https://aabramov77.github.io/running-tracker_new/privacy-en.html
