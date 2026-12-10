@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Privacy Policy — Running Tracker</title>
+<meta name="description" content="What data Running Tracker stores, where, who can see it and who it is shared with.">
+<link rel="alternate" hreflang="ru" href="privacy.html">
+<!-- #108. English version of privacy.html: same sections (ids) and the same
+     revision date, checked by tests/test_privacy_policy.py. Static page with
+     no scripts or external resources. -->
+<style>
+  :root {
+    --paper: #F8F7F4; --card: #FFFFFF; --text: #1a1a18; --muted: #5f5e5a;
+    --line: rgba(0, 0, 0, 0.1); --brand: #1D9E75; --link: #0F6E56;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #0E1311; --card: #151B18; --text: #F2F1EC; --muted: #9AA39E;
+      --line: rgba(255, 255, 255, 0.09); --link: #2BD49A;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 24px 20px 48px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+  .logo { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text); text-decoration: none; }
+  .logo svg { width: 28px; height: 28px; }
+  a { color: var(--link); }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 4px; }
+  .rev { color: var(--muted); margin: 0 0 20px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 20px 12px; margin: 0 0 16px; }
+  h2 { font-size: 19px; margin: 16px 0 8px; }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 4px 0; }
+  footer { color: var(--muted); font-size: 14px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="logo" href="./"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#1D9E75"/><path d="M4 13h3.5l2.5-6 4 10 2.5-5H20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Running Tracker</a>
+    <a href="privacy.html" hreflang="ru" lang="ru">Русский</a>
+  </header>
+
+  <h1>Privacy Policy</h1>
+  <p class="rev">Revision of <time id="revision" datetime="2026-12-10">December 10, 2026</time></p>
+
+  <p>Running Tracker is a non-commercial web app for logging and planning running workouts. This page describes what data the app stores, where it is stored, who can see it and who it is shared with. We do not sell data, show ads, or share data for advertising.</p>
+
+  <section id="operator">
+    <h2>Operator and contact</h2>
+    <p>The app is operated by a private individual, the developer of the non-commercial Running Tracker project. Registration of a company, Abgus Software, is planned; once registered, the company will become the operator, and a new revision of this policy will say so.</p>
+    <p>Questions about your data, closing your access: <a href="mailto:aabramov77@gmail.com">aabramov77@gmail.com</a>.</p>
+  </section>
+
+  <section id="data">
+    <h2>What data is stored</h2>
+    <ul>
+      <li><b>Google account</b>: email, name and Google ID. You sign in with Google; the app never receives your password.</li>
+      <li><b>Access</b>: request status, who approved it, role, coach flag, the coach you chose and whether that coach may edit your plans.</li>
+      <li><b>Profile</b> — what you entered yourself: name, date of birth, sex, height, weight, heart rate values and zones, VO2max, threshold pace, running experience and schedule, injuries and limitations, notes, a place for the weather forecast (coordinates rounded to about 1 km), usual venues and time of day.</li>
+      <li><b>Runs</b> with your notes, and uploaded FIT and CSV files. A FIT file is stored in full and may contain a GPS track. The app neither shows nor shares the track: it uses only the totals, laps and time series of heart rate, pace and elevation.</li>
+      <li><b>Training plans</b> with their change history, races and race results.</li>
+      <li><b>Communication</b>: messages with your coach, conversations with the AI coach, run reviews and what the AI coach remembers about you.</li>
+      <li><b>Change metadata</b> for every change: who made it, when and why.</li>
+    </ul>
+  </section>
+
+  <section id="storage">
+    <h2>Where data is stored</h2>
+    <ul>
+      <li>The app server runs on Google Cloud (Cloud Run, region europe-west1, Belgium); data is stored in Google Cloud Storage in the EU multi-region.</li>
+      <li>The app's pages are served by GitHub Pages, the test version by Cloudflare Pages. These services receive only ordinary request details such as your IP address.</li>
+    </ul>
+  </section>
+
+  <section id="access">
+    <h2>Who can see your data</h2>
+    <ul>
+      <li><b>You.</b></li>
+      <li><b>A coach</b> — only the one you chose yourself. The coach sees your plans, your run log without hidden runs, run details, training load and the weather for your plan (city name, no coordinates). If you allowed it, the coach can edit your plans. The coach does not see your profile, races, AI reviews or AI coach memory. You can remove your coach in your profile at any time; access ends immediately.</li>
+      <li><b>The administrator</b> sees the user list: email, name, status and role. As the operator, the administrator has technical access to storage and uses it only to run the app, provide support and fix errors.</li>
+    </ul>
+  </section>
+
+  <section id="recipients">
+    <h2>Who data is shared with</h2>
+    <ul>
+      <li><b>Google</b>: sign-in with Google (Google Identity Services), the server and storage on Google Cloud. Interface fonts are loaded from Google Fonts, so Google's servers see your IP address.</li>
+      <li><b>Cloudflare</b>: the charting library is loaded from Cloudflare's CDN (cdnjs), so Cloudflare sees your IP address.</li>
+      <li><b>The AI coach's LLM provider</b> — one of Anthropic, OpenAI or DeepSeek, chosen by the administrator. It receives data only when you use the AI coach. See “AI coach” below.</li>
+      <li><b>Open-Meteo</b>: receives the forecast location coordinates, rounded to about 1 km, or a city name, to provide the weather forecast.</li>
+      <li><b>Yandex</b>: the link for finding a race website opens a Yandex search for the race name. The query is sent only when you click the link.</li>
+    </ul>
+    <p>Data is not shared with anyone else. The app uses no analytics or advertising services. Providers may process data outside your country, including in the United States and China.</p>
+  </section>
+
+  <section id="ai">
+    <h2>AI coach</h2>
+    <p>When you message the AI coach, ask for a run review or build a plan with AI, the provider receives: sex, age, height, weight, heart rate values, VO2max, experience and schedule, injuries and notes from your profile, runs with notes, plans, training load, the weather forecast, and the AI coach's memory and past conversations. Your name, email and GPS tracks are not sent.</p>
+    <p>Data is sent only to answer you. The app does not use your data to train or fine-tune any model. How the provider retains requests is governed by the provider's own terms.</p>
+  </section>
+
+  <section id="retention">
+    <h2>Retention and deletion</h2>
+    <ul>
+      <li>Every edit creates a new version; earlier versions are kept and shown in the change history.</li>
+      <li>Deletion is logical: a record disappears from the app, but its versions remain in storage. Data is not physically deleted.</li>
+      <li>To stop using the app, write to <a href="mailto:aabramov77@gmail.com">aabramov77@gmail.com</a>. The administrator will close access to your account; from then on your coach also loses access to your data. The version history in storage is kept.</li>
+    </ul>
+  </section>
+
+  <section id="browser">
+    <h2>What is stored in your browser</h2>
+    <p>Your Google sign-in token and a cache of your data (runs, plans, races, training load) are kept in the browser's local storage under keys for your account. “Sign out” removes the token and clears your data from the screen. The app sets no analytics or advertising cookies.</p>
+  </section>
+
+  <section id="changes">
+    <h2>Changes to this policy</h2>
+    <p>If the app starts collecting, storing or sharing data differently, this policy is updated in the same change and the revision date at the top of the page is updated.</p>
+  </section>
+
+  <footer><a href="./">← Running Tracker</a></footer>
+</div>
+</body>
+</html>
