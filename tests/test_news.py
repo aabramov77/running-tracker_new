@@ -171,7 +171,12 @@ def test_taper_news_in_a_taper_week(starts_store_module, patched_api, fake_bucke
 def test_news_route_without_plans_gives_only_season_and_writes_nothing(api, patched_api, fake_bucket,
                                                                       starts_store_module, monkeypatch):
     from conftest import FakeRequest
-    monkeypatch.setattr(starts_store_module, "_seasonal_facts", {"facts": FACTS, "race_week": []})
+    # Маршрут берёт настоящую дату, а в FACTS факты без условия — только
+    # ноябрьские: без круглогодичного факта лента пуста 11 месяцев из 12.
+    all_year = {"id": "plain-all-year", "title": "Круглый год", "text": "т", "source_name": "S",
+                "source_url": "https://s.example.org", "months": list(range(1, 13))}
+    monkeypatch.setattr(starts_store_module, "_seasonal_facts",
+                        {"facts": FACTS + [all_year], "race_week": []})
     monkeypatch.setattr(starts_store_module, "read_athlete_profile", lambda bucket, sub: ({}, 1))
     api(FakeRequest("GET", "/plans"))                       # регистрация и реестр — до замера
     before = dict(fake_bucket._store)

@@ -288,6 +288,9 @@ body.landing-mode .dev-badge { top: auto !important; left: auto !important; righ
 .l-foot .l-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .l-foot .l-logo { font-size: 15px; color: var(--l-on-ink); }
 .l-foot .l-mark { width: 22px; height: 22px; }
+/* Ссылка на политику конфиденциальности (#108): на тёмном фоне подвала */
+.l-foot a { color: var(--l-on-ink); text-underline-offset: 3px; }
+.l-foot a:hover { color: var(--l-accent); }
 
 @media (max-width: 900px) {
   .l-hero-grid, .l-split { grid-template-columns: minmax(0, 1fr); gap: 40px; }
