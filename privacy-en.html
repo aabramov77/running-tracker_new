@@ -37,6 +37,10 @@
   h2 { font-size: 19px; margin: 16px 0 8px; }
   ul { padding-left: 20px; margin: 8px 0; }
   li { margin: 4px 0; }
+  /* justified, with hyphenation by the page lang, to avoid gaps on phones */
+  section p, section li, .wrap > p:not(.rev) { text-align: justify; hyphens: auto; -webkit-hyphens: auto; }
+  /* the email line: the address can't wrap, so justifying stretches the line before it */
+  section p.contact { text-align: left; }
   footer { color: var(--muted); font-size: 14px; margin-top: 24px; }
 </style>
 </head>
@@ -55,7 +59,7 @@
   <section id="operator">
     <h2>Operator and contact</h2>
     <p>The app is operated by a private individual, the developer of the non-commercial Running Tracker project. Registration of a company, Abgus Software, is planned; once registered, the company will become the operator, and a new revision of this policy will say so.</p>
-    <p>Questions about your data, closing your access: <a href="mailto:aabramov77@gmail.com">aabramov77@gmail.com</a>.</p>
+    <p class="contact">Questions about your data, closing your access: <a href="mailto:aabramov77@gmail.com">aabramov77@gmail.com</a>.</p>
   </section>
 
   <section id="data">
@@ -111,7 +115,7 @@
     <ul>
       <li>Every edit creates a new version; earlier versions are kept and shown in the change history.</li>
       <li>Deletion is logical: a record disappears from the app, but its versions remain in storage. Data is not physically deleted.</li>
-      <li>To stop using the app, write to <a href="mailto:aabramov77@gmail.com">aabramov77@gmail.com</a>. The administrator will close access to your account; from then on your coach also loses access to your data. The version history in storage is kept.</li>
+      <li>To stop using the app, write to the email address in <a href="#operator">“Operator and contact”</a>. The administrator will close access to your account; from then on your coach also loses access to your data. The version history in storage is kept.</li>
     </ul>
   </section>
 
