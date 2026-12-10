@@ -20,7 +20,7 @@
 ## 4. Проверка
 
 - [x] 4.1 Открыть `privacy.html`, `privacy-en.html` и стартовую страницу локально (Browser pane или headless Edge): страницы читаются на телефоне и десктопе, переходы RU↔EN и из подвала работают, в сетевых запросах политики нет сторонних хостов
-- [ ] 4.2 После push в `Dev` проверить страницы на dev-стенде (Cloudflare Pages)
+- [x] 4.2 После push в `Dev` проверить страницы на dev-стенде (Cloudflare Pages)
 
 ## Workflow follow-up
 
