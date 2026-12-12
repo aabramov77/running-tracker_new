@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 INDEX = REPO / "index.html"
 PAGES = {"ru": REPO / "privacy.html", "en": REPO / "privacy-en.html"}
 OTHER = {"ru": "privacy-en.html", "en": "privacy.html"}
-CONTACT = "aabramov77@gmail.com"
+CONTACT = "abgussoft@gmail.com"
 
 # суффикс хоста → как получатель назван в русской и английской версиях
 HOSTS = {

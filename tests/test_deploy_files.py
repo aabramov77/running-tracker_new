@@ -55,3 +55,8 @@ def test_secrets_stay_out_of_the_image(name):
 @pytest.mark.parametrize("name", ["index.html", "app.js", "style.css", "README.md", "pytest.ini"])
 def test_frontend_and_docs_stay_out_of_the_image(name):
     assert _excluded(name)
+
+
+def test_brand_assets_stay_out_of_the_image():
+    # _excluded разбирает только файлы корня, поэтому каталог — по шаблону
+    assert "brand/" in _patterns(".gcloudignore")
