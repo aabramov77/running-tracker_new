@@ -66,6 +66,52 @@
 - [ ] **План:** правка недели и карточки гонки; история версий.
 - [ ] **Профиль:** сохранить.
 
+## 6. Garmin Connect — `garmin.py`, `garmin_client.py`, `garmin_store.py` (#107)
+
+Нужно: `GARMIN_MODE_DEV=admin`, адреса уведомлений в Endpoint Configuration
+смотрят на dev (Activity Files, Deregistrations, User Permissions Change —
+Push), вход под админом, часы Garmin. Настройка — `DEPLOY.md`, раздел
+«Garmin». Проверено целиком 2026-12-13.
+
+Подключение на dev идёт через redirect URL прода: после согласия Garmin
+возвращает на прод с `?code=…&state=…` — в той же вкладке заменить начало
+адреса на `running-tracker-new-4ih.pages.dev/`, хвост оставить. Работает,
+только пока на проде нет фронтенда #107; после выпуска сценарии с
+подключением на dev не пройти.
+
+- [ ] **Подключение:** «Подключить Garmin» → согласие → перенос адреса →
+  «Подключено» с датой. В бакете: `users/<sub>/garmin/connection/vN`,
+  `credentials.json`, `garmin/users/<id>`. Сейчас первая попытка даёт `502`
+  (`шаг=permissions статус=403` в журнале), повторное согласие проходит —
+  см. открытый вопрос в `design.md`.
+- [ ] **Согласие на ИИ:** переключатель сохраняется (`ai_consent/vN`).
+- [ ] **Пробежка с часов:** записать и синхронизировать → через секунды в
+  журнале пробежка с пометкой Garmin, деталями и графиками. В логах:
+  `POST /garmin/push` → `POST /garmin/tasks/process` (`Google-Cloud-Tasks`),
+  `tmp/` пуст, очередь `garmin-dev` пуста. Уведомление Activities (если
+  включено в портале) — `200` и пропуск, без задачи.
+- [ ] **Отключение:** «Отключить» → «Отключено»; пробежки из Garmin остаются.
+  Токены и `garmin/users/<id>` удалены, новая версия подключения
+  `disconnected`, согласие не тронуто. Garmin присылает снятие регистрации —
+  задача отрабатывает с `200`.
+- [ ] **Повторное подключение:** снова «Подключено», новая версия записи,
+  тот же аккаунт Garmin.
+- [ ] **Удаление данных из Garmin** (необратимо, на dev — только тестовые
+  записи): двойное подтверждение → пробежки из Garmin исчезают из журнала,
+  скрытых и истории; `users/<sub>/garmin/`, `garmin/`, `tmp/` пусты;
+  `runs.json` и гистограммы пересобраны; ручные пробежки на месте; есть
+  `audit/garmin-erase-*.json` со счётчиками без данных Garmin.
+
+Логи Garmin за время проверки (ключ из адреса уведомлений скрывается):
+
+```bash
+gcloud logging read \
+  'resource.type="cloud_run_revision" AND resource.labels.service_name="runs-api-dev" AND (httpRequest.requestUrl:"/garmin" OR textPayload:"garmin")' \
+  --freshness=2h --limit=50 --order=asc \
+  --format="value(timestamp,severity,httpRequest.requestUrl,httpRequest.status,textPayload)" \
+  | sed -E 's#/garmin/push/[A-Za-z0-9_-]+#/garmin/push/<key>#'
+```
+
 ## После прогона: ошибки в логах
 
 Интерфейс показывает не всё. Ошибки бэкенда за время проверки:
