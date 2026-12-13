@@ -1487,8 +1487,11 @@ def h_garmin_connect(c):
         garmin.connect(c.bucket, c.sub, code, verifier)
     except GarminAccountInUse:
         return jresp({"error": "garmin_account_in_use"}, 409)
-    except GarminError:
-        logging.warning("garmin: обмен кода не удался")
+    except GarminError as exc:
+        # Шаг, статус и код ошибки Garmin — без кода, code_verifier и токенов
+        logging.warning("garmin: подключение не удалось: шаг=%s статус=%s error=%s "
+                        "описание=%s (%s)", exc.step, exc.status, exc.error,
+                        exc.description, exc)
         return jresp({"error": "garmin_exchange_failed"}, 502)
     return jresp(garmin.status(c.bucket, c.sub), 200)
 

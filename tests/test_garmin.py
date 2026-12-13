@@ -489,6 +489,82 @@ def test_failed_exchange_leaves_it_disconnected(api, gm):
     assert _body(api(FakeRequest("GET", "/garmin")))["status"] == "not_connected"
 
 
+# ── Диагностика сбоя подключения (3.5) ───────────────────────────────────────
+
+SECRET_CODE = "CODE-secret-auth-code"
+SECRET_VERIFIER = "verifier-secret-" + "x" * 30
+SECRET_TOKENS = {**TOKEN_BODY, "access_token": "AT-secret-access", "refresh_token": "RT-secret-refresh"}
+
+
+def _connect_via_http(api, monkeypatch, gm, routes):
+    """Подключение через настоящий GarminClient поверх заглушки HTTP."""
+    import garmin_client
+    client = garmin_client.GarminClient("cid", "csecret", http=FakeHttp(routes),
+                                        clock=lambda: NOW)
+    monkeypatch.setattr(gm, "_client", client)
+    return api(FakeRequest("POST", "/garmin/connect",
+                           {"code": SECRET_CODE, "code_verifier": SECRET_VERIFIER}))
+
+
+def _assert_no_secrets(text):
+    for secret in (SECRET_CODE, SECRET_VERIFIER, "AT-secret-access", "RT-secret-refresh",
+                   "csecret"):
+        assert secret not in text
+
+
+def test_rejected_exchange_is_logged_with_step_status_and_error(api, monkeypatch, gm, caplog):
+    import garmin_client
+    body = {"error": "invalid_grant", "error_description": "code expired"}
+    with caplog.at_level("WARNING"):
+        response = _connect_via_http(api, monkeypatch, gm, {
+            ("POST", garmin_client.TOKEN_URL): FakeResponse(400, body)})
+    assert response[1] == 502 and _body(response)["error"] == "garmin_exchange_failed"
+    assert _body(api(FakeRequest("GET", "/garmin")))["status"] == "not_connected"
+    log = caplog.text
+    assert "шаг=token" in log and "статус=400" in log
+    assert "error=invalid_grant" in log and "описание=code expired" in log
+    _assert_no_secrets(log)
+    _assert_no_secrets(json.dumps(_body(response)))
+
+
+def test_failed_user_id_is_logged_with_its_step(api, monkeypatch, gm, caplog):
+    import garmin_client
+    with caplog.at_level("WARNING"):
+        response = _connect_via_http(api, monkeypatch, gm, {
+            ("POST", garmin_client.TOKEN_URL): FakeResponse(200, SECRET_TOKENS),
+            ("GET", f"{garmin_client.USER_API}/id"): FakeResponse(503, {"error": "unavailable"})})
+    assert response[1] == 502
+    log = caplog.text
+    assert "шаг=user_id" in log and "статус=503" in log and "error=unavailable" in log
+    _assert_no_secrets(log)
+
+
+def test_garmin_error_text_is_cut_and_body_is_not_kept():
+    import garmin_client
+    client, _ = _client({("POST", garmin_client.TOKEN_URL): FakeResponse(
+        400, {"error": "e" * 500, "error_description": "d" * 500, "access_token": "AT-x"})})
+    with pytest.raises(garmin_client.GarminAuthError) as caught:
+        client.exchange_code("C", "V", "u")
+    exc = caught.value
+    assert (exc.step, exc.status) == ("token", 400)
+    assert len(exc.error) == len(exc.description) == garmin_client.ERROR_TEXT_MAX
+    assert "AT-x" not in repr(vars(exc))
+
+
+def test_garmin_error_without_json_body_still_has_step():
+    import garmin_client
+
+    class NotJson(FakeResponse):
+        def json(self):
+            raise ValueError("not json")
+
+    client, _ = _client({("GET", f"{garmin_client.USER_API}/permissions"): NotJson(502)})
+    with pytest.raises(garmin_client.GarminError) as caught:
+        client.permissions("AT")
+    assert (caught.value.step, caught.value.status, caught.value.error) == \
+        ("permissions", 502, None)
+
+
 def test_same_garmin_account_for_second_user_is_409(api, gm):
     assert _connect(api)[1] == 200
     other = {"sub": "u2", "email": "two@example.com"}

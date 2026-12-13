@@ -23,24 +23,47 @@ TOKEN_URL = "https://diauth.garmin.com/di-oauth2-service/oauth/token"
 USER_API = "https://apis.garmin.com/partner-gateway/rest/user"
 
 
-class GarminError(Exception):
-    """Garmin ответил ошибкой или не ответил."""
+ERROR_TEXT_MAX = 200
 
-    def __init__(self, status=None, message=""):
+
+class GarminError(Exception):
+    """Garmin ответил ошибкой или не ответил. Для журнала: шаг (token,
+    user_id, permissions, …), HTTP-статус и код ошибки из ответа Garmin."""
+
+    def __init__(self, status=None, message="", step=None, error=None, description=None):
         super().__init__(message or f"garmin http {status}")
         self.status = status
+        self.step = step
+        self.error = error
+        self.description = description
 
 
 class GarminAuthError(GarminError):
     """Доступ отозван или истёк: нужен новый вход в Garmin."""
 
 
-def _check(response):
-    if response.status_code in (400, 401, 403):
-        raise GarminAuthError(response.status_code)
-    if response.status_code >= 300:
-        raise GarminError(response.status_code)
-    return response
+def _short(value):
+    return str(value)[:ERROR_TEXT_MAX] if value not in (None, "") else None
+
+
+def _error_fields(response):
+    """error и error_description из тела ответа — только эти поля и обрезанные:
+    тело целиком в журнал не идёт, в нём могут оказаться токены."""
+    try:
+        body = response.json()
+    except Exception:
+        return None, None
+    if not isinstance(body, dict):
+        return None, None
+    return _short(body.get("error")), _short(body.get("error_description"))
+
+
+def _check(response, step=None):
+    if response.status_code < 300:
+        return response
+    error, description = _error_fields(response)
+    cls = GarminAuthError if response.status_code in (400, 401, 403) else GarminError
+    raise cls(response.status_code, step=step, error=error, description=description)
 
 
 def _default_http():
@@ -57,16 +80,16 @@ class GarminClient:
         self.http = http or _default_http()
         self.clock = clock
 
-    def _token(self, form):
+    def _token(self, form, step):
         try:
             response = self.http.post(TOKEN_URL, data={
                 **form, "client_id": self.client_id, "client_secret": self.client_secret})
         except httpx.HTTPError as exc:
-            raise GarminError(None, "garmin unreachable") from exc
-        data = _check(response).json()
+            raise GarminError(None, "garmin unreachable", step=step) from exc
+        data = _check(response, step).json()
         now = int(self.clock())
         if not data.get("access_token") or not data.get("refresh_token"):
-            raise GarminError(response.status_code, "garmin token response incomplete")
+            raise GarminError(response.status_code, "garmin token response incomplete", step=step)
         return {
             "access_token": data["access_token"],
             "access_expires_at": now + int(data.get("expires_in") or 0),
@@ -77,36 +100,38 @@ class GarminClient:
 
     def exchange_code(self, code, code_verifier, redirect_uri):
         return self._token({"grant_type": "authorization_code", "code": code,
-                            "code_verifier": code_verifier, "redirect_uri": redirect_uri})
+                            "code_verifier": code_verifier, "redirect_uri": redirect_uri},
+                           "token")
 
     def refresh(self, refresh_token):
-        return self._token({"grant_type": "refresh_token", "refresh_token": refresh_token})
+        return self._token({"grant_type": "refresh_token", "refresh_token": refresh_token},
+                           "refresh")
 
-    def _call(self, method, url, access_token):
+    def _call(self, method, url, access_token, step):
         try:
             response = getattr(self.http, method)(
                 url, headers={"Authorization": f"Bearer {access_token}"})
         except httpx.HTTPError as exc:
-            raise GarminError(None, "garmin unreachable") from exc
-        return _check(response)
+            raise GarminError(None, "garmin unreachable", step=step) from exc
+        return _check(response, step)
 
     def user_id(self, access_token):
-        user = self._call("get", f"{USER_API}/id", access_token).json().get("userId")
+        user = self._call("get", f"{USER_API}/id", access_token, "user_id").json().get("userId")
         if not user:
-            raise GarminError(None, "garmin user id missing")
+            raise GarminError(None, "garmin user id missing", step="user_id")
         return str(user)
 
     def permissions(self, access_token):
-        return list(self._call("get", f"{USER_API}/permissions", access_token)
+        return list(self._call("get", f"{USER_API}/permissions", access_token, "permissions")
                     .json().get("permissions") or [])
 
     def delete_registration(self, access_token):
-        self._call("delete", f"{USER_API}/registration", access_token)
+        self._call("delete", f"{USER_API}/registration", access_token, "registration")
 
     def download(self, url, access_token):
         """Файл активности по ссылке из уведомления. Ссылка одноразовая:
         повтор Garmin отклоняет (GarminError со status 410)."""
-        return self._call("get", url, access_token).content
+        return self._call("get", url, access_token, "download").content
 
 
 def is_garmin_url(url):
