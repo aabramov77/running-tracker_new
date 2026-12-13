@@ -130,25 +130,69 @@ for name in garmin-client-id-<env> garmin-client-secret-<env> garmin-push-key-<e
   gcloud secrets add-iam-policy-binding "$name" --member="serviceAccount:$RUNTIME" \
     --role=roles/secretmanager.secretAccessor --project=<project>
 done
-# client ID и секрет — из портала Garmin; вводятся с клавиатуры, без истории shell
-gcloud secrets versions add garmin-client-id-<env> --data-file=- --project=<project>
-gcloud secrets versions add garmin-client-secret-<env> --data-file=- --project=<project>
 # ключ адреса уведомлений — случайный, 32 байта
 python -c "import secrets; print(secrets.token_urlsafe(32), end='')" | \
   gcloud secrets versions add garmin-push-key-<env> --data-file=- --project=<project>
 ```
 
-После ввода значения нажмите Ctrl+D (в Windows — Ctrl+Z, Enter). Проверка:
-`gcloud secrets versions list garmin-push-key-<env>`.
+Client ID и секрет приложения — из портала Garmin. Вводите их в отдельном окне
+Git Bash (не через `!` в чате: `read` нужен интерактивный ввод):
+
+```bash
+P=<project>
+read -r  -p 'Garmin client ID: '     GID;  echo
+read -rs -p 'Garmin client secret: ' GSEC; echo
+echo "ID: длина ${#GID}, начало ${GID:0:4}; secret: длина ${#GSEC}, начало ${GSEC:0:4}"
+if [ -z "$GID" ] || [ -z "$GSEC" ]; then echo 'ОШИБКА: пустое значение'
+elif [ "$GID" = "$GSEC" ]; then echo 'ОШИБКА: ID и secret совпадают'
+else
+  read -r -p 'Начала совпадают с порталом? (y/n) ' OK
+  [ "$OK" = y ] && for e in dev prod; do
+    printf %s "$GID"  | gcloud secrets versions add garmin-client-id-$e     --data-file=- --project=$P
+    printf %s "$GSEC" | gcloud secrets versions add garmin-client-secret-$e --data-file=- --project=$P
+  done
+fi
+unset GID GSEC OK
+```
+
+- Вставка в Git Bash — Shift+Insert или правая кнопка мыши; Ctrl+V не
+  вставляет, и значение приходит пустым.
+- `printf %s` не добавляет перевод строки. Ввод в `--data-file=-` с клавиатуры
+  или конвейер из PowerShell дописывают `\n`/`\r\n`, и вход в Garmin не
+  проходит.
+- Секрет приложения в портале скрыт за «Show»; легко скопировать вместо него
+  client ID — поэтому скрипт сверяет их и показывает первые 4 символа.
+- Ошибочную версию после записи новой отключите:
+  `gcloud secrets versions disable <N> --secret=<имя> --project=<project>`
+  (версия остаётся в истории, `latest` указывает на новую).
+
+Проверка: `gcloud secrets versions list garmin-<имя>-<env>` — у каждого из трёх
+секретов есть включённая версия.
 
 ### Адреса уведомлений в портале Garmin
 
-В портале указываются адрес уведомлений о файлах активностей, об отключении
-пользователя и об изменении прав:
-`<адрес функции>/garmin/push/<ключ из garmin-push-key-<env>>`.
-Адрес функции — `gcloud run services describe runs-api-dev --region=europe-west1
---format='value(status.url)'`. Ключ:
-`gcloud secrets versions access latest --secret=garmin-push-key-<env>`.
+Адреса задаются в инструменте Garmin **Endpoint Configuration**. Адрес:
+`<адрес функции>/garmin/push/<ключ из garmin-push-key-<env>>`. Соберите его
+сами в Git Bash, ключ в чат не вставляйте:
+
+```bash
+echo "$(gcloud run services describe runs-api-<suffix> --region=europe-west1 \
+  --project=<project> --format='value(status.url)')/garmin/push/$(gcloud secrets \
+  versions access latest --secret=garmin-push-key-<env> --project=<project>)"
+```
+
+`<suffix>`: `dev` → `runs-api-dev`, `prod` → `runs-api`.
+
+| Раздел | Тип | Режим |
+|---|---|---|
+| Activity | **Activity Files** (не Activities) | Push |
+| Common | **Deregistrations** | Push |
+| Common | **User Permissions Change** | Push |
+
+Остальные типы не включайте: функция отвечает на них `200` и пропускает.
+Режим Push обязателен: права пользователя код читает из тела уведомления.
+В режиме `off` адрес отвечает `404`, поэтому сохраняйте его в портале после
+деплоя с `admin` или `all`.
 
 На Starter адрес уведомлений один на приложение. До выпуска он смотрит на dev,
 перед выпуском его переключают на прод. Пока адрес смотрит на прод, dev
@@ -156,6 +200,13 @@ python -c "import secrets; print(secrets.token_urlsafe(32), end='')" | \
 
 Redirect URL в портале — корень фронтенда:
 `https://aabramov77.github.io/running-tracker_new/`.
+
+**Подключение на dev.** Redirect URL один и смотрит на прод, поэтому после
+согласия Garmin возвращает на прод с `?code=…&state=…`. В той же вкладке
+замените в адресе `aabramov77.github.io/running-tracker_new/` на
+`running-tracker-new-4ih.pages.dev/`, хвост `?code=…&state=…` оставьте.
+Делайте сразу: код одноразовый и короткоживущий. В новой вкладке подключение
+не пройдёт (`code_verifier` хранится в `sessionStorage` вкладки).
 
 ### Откат
 
