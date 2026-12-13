@@ -2241,3 +2241,85 @@ def test_start_distance_labels_are_the_result_form_options():
                   + re.search(r"const START_DIST_LABELS = (\[.*?\]);", js).group(1) + ";\n"
                   + "console.log(JSON.stringify([21.1, 21.0975, 21.5, 42.195, 10.2, 7, null].map(startDistLabel)));")
     assert got == ["HM", "HM", "", "M", "10km", "", ""]
+
+
+# ── Garmin Connect (#107) ─────────────────────────────────────────────────────
+
+def test_garmin_block_is_wired():
+    """Блок в профиле, его загрузка при открытии профиля и завершение входа
+    после /me: без них возврат со страницы согласия Garmin потерялся бы."""
+    html = INDEX.read_text(encoding="utf-8")
+    js = APP_JS.read_text(encoding="utf-8")
+    for el in ("garmin-card", "garmin-view", "garmin-connect-msg"):
+        assert f'id="{el}"' in html, el
+    assert "loadGarmin();" in _fn(js, "showTab")
+    access = _js_section(js, "async function checkAccessAndInit(", "\n}\n")
+    assert "garminAvailable = !!me.garmin" in access
+    assert "finishGarminReturn()" in access
+    # вопрос в справке — по тому же флагу, иначе он ведёт к невидимому блоку
+    faq = re.search(r'<section class="card help-section" id="help-faq">(.*?)</section>', html, re.S).group(1)
+    assert len(re.findall(r'class="garmin-only" style="display:none"', faq)) == 2
+    assert "applyGarminVisibility()" in access and "applyGarminVisibility()" in _fn(js, "signOut")
+
+
+def test_garmin_generated_handlers_exist():
+    js = APP_JS.read_text(encoding="utf-8")
+    section = _js_section(js, "// ── Garmin Connect (#107)", "// ── Запуск с авторизацией")
+    defined = set(re.findall(r"^(?:async\s+)?function\s+(\w+)\s*\(", js, re.M))
+    called = set()
+    for handler in re.findall(r'on(?:click|change)="([^"]*)"', section):
+        called.update(re.findall(r"(?<![.\w])([A-Za-z_]\w*)\s*\(", handler))
+    assert {"garminConnect", "garminDisconnect", "garminErase", "garminSetConsent"} <= called
+    assert not (called - defined), sorted(called - defined)
+
+
+def test_garmin_code_leaves_the_address_bar_at_once():
+    """Одноразовый код не остаётся в адресе и истории браузера, а серверу уходит
+    только после сверки state с сохранённым в этой вкладке."""
+    js = APP_JS.read_text(encoding="utf-8")
+    capture = _js_section(js, "(function captureGarminReturn()", "})();")
+    assert "history.replaceState" in capture
+    finish = _fn(js, "finishGarminReturn")
+    assert finish.index("back.state !== pkce.state") < finish.index("garminFetch('/connect'")
+    assert "sessionStorage.removeItem(GARMIN_PKCE_KEY)" in finish
+
+
+def test_garmin_pkce_challenge_is_s256_base64url():
+    """code_challenge = BASE64URL(SHA256(verifier)) без '=' (RFC 7636, S256):
+    сверка с эталонной реализацией Node на разных длинах verifier."""
+    js = APP_JS.read_text(encoding="utf-8")
+    got = _run_js(_fn(js, "b64url") + "\n}\n" + _js_section(js, "async function pkceChallenge(", "\n}\n")
+                  + "\n}\nconst ref = v => require('crypto').createHash('sha256').update(v).digest('base64url');\n"
+                  + "const vs = ['a'.repeat(43), 'Z9-_.~'.repeat(10), 'x'.repeat(128)];\n"
+                  + "Promise.all(vs.map(pkceChallenge)).then(cs => console.log(JSON.stringify("
+                  + "cs.map((c, i) => c === ref(vs[i]) && !/[=+/]/.test(c)))));")
+    assert got == [True, True, True]
+
+
+def test_garmin_attribution_and_duplicate_hint():
+    """Пробежка из Garmin подписана «Garmin» в строке журнала (её же рисует экран
+    тренера) и в карточке; подсказка о дубле — только когда её попросили."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "garminBadgeHtml(r)" in _fn(js, "runItemHtml")
+    assert "garminBadgeHtml(run)" in _js_section(js, "function openRunDetail(", "\n}\n")
+    assert "possible_duplicate_of" in _fn(js, "renderLog")
+    stubs = ("const escapeHtml = s => String(s);\nconst parsePace = () => null;\n"
+             "const RUN_TYPE_LABELS = {easy: 'Лёгкий'};\n")
+    got = _run_js(stubs + _fn(js, "garminBadgeHtml") + "\n}\n" + _fn(js, "runItemHtml") + "\n}\n"
+                  "const g = {id: 1, date: '2026-05-01', dist: 10, type: 'easy', source: 'garmin'};\n"
+                  "const m = {id: 2, date: '2026-05-01', dist: 10, type: 'easy'};\n"
+                  "console.log(JSON.stringify([runItemHtml(g, {onclick: ''}),\n"
+                  "  runItemHtml(m, {onclick: ''}), runItemHtml(g, {onclick: '', maybeDuplicate: true})]));")
+    assert ">Garmin</span>" in got[0] and "garmin-dup" not in got[0]
+    assert "Garmin" not in got[1]
+    assert "garmin-dup" in got[2]
+
+
+def test_ai_answer_notes_when_garmin_runs_were_left_out():
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "aiGarminNoteHtml(m.garmin_excluded)" in _fn(js, "aiMessageHtml")
+    got = _run_js(_fn(js, "aiGarminNoteHtml") + "\n}\n"
+                  "console.log(JSON.stringify([aiGarminNoteHtml('consent'), aiGarminNoteHtml('provider')]));")
+    assert "showTab('profile')" in got[0]
+    assert "showTab" not in got[1]
+    assert "garmin_ai_not_allowed" in _fn(js, "aiErrorText")

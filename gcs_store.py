@@ -69,6 +69,23 @@ def p_ai_applied(sub, tid, msg_id): return f"{p_ai_applied_prefix(sub, tid)}{msg
 # Память ИИ-тренера (#80): один документ с версиями, общий для всех разборов.
 def p_ai_memory_manifest(sub):     return f"{upfx(sub)}ai_coach/memory/manifest.json"
 def p_ai_memory_ver(sub, v):       return f"{upfx(sub)}ai_coach/memory/v{v}/memory.json"
+# Garmin Connect (#107). Подключение и согласие — версии; токены, карта
+# аккаунтов, очередь и временный FIT — служебные объекты, удаляются физически
+# (исключение в CLAUDE.md и спеке versioned-storage).
+def p_garmin_dir(sub):                  return f"{upfx(sub)}garmin/"
+def p_garmin_conn_manifest(sub):        return f"{p_garmin_dir(sub)}connection/manifest.json"
+def p_garmin_conn_ver(sub, v):          return f"{p_garmin_dir(sub)}connection/v{v}/connection.json"
+def p_garmin_consent_manifest(sub):     return f"{p_garmin_dir(sub)}ai_consent/manifest.json"
+def p_garmin_consent_ver(sub, v):       return f"{p_garmin_dir(sub)}ai_consent/v{v}/consent.json"
+def p_garmin_credentials(sub):          return f"{p_garmin_dir(sub)}credentials.json"
+def p_garmin_links_dir(sub):            return f"{p_garmin_dir(sub)}activities/"
+def p_garmin_link(sub, activity_id):    return f"{p_garmin_links_dir(sub)}{activity_id}.json"
+def p_garmin_user(garmin_user_id):      return f"garmin/users/{garmin_user_id}.json"
+GARMIN_INBOX = "tmp/garmin-inbox/"
+def p_garmin_inbox(name):               return f"{GARMIN_INBOX}{name}.json"
+def p_garmin_staging_dir(sub):          return f"tmp/garmin/{sub}/"
+def p_garmin_staged_fit(sub, activity_id): return f"{p_garmin_staging_dir(sub)}{activity_id}/activity.fit"
+def p_garmin_audit(sub, stamp):         return f"{upfx(sub)}audit/garmin-erase-{stamp}.json"
 
 # Legacy (глобальные, до multi-user) — только для миграции/ленивого fallback
 LEGACY_RUNS = "runs.json"

@@ -13,7 +13,7 @@
 <meta property="og:title" content="Running Tracker — план, журнал и ИИ-тренер для бегуна">
 <meta property="og:description" content="План к забегу, журнал пробежек из Garmin, нагрузка по темпу и пульсу и ИИ-тренер, который видит ваши данные.">
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=42">
+<link rel="stylesheet" href="style.css?v=43">
 <link rel="stylesheet" href="landing.css?v=2">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -959,6 +959,14 @@
       </div>
     </div>
 
+    <!-- Garmin Connect (#107): виден по флагу garmin из /me; содержимое рисует app.js -->
+    <div class="card" id="garmin-card" style="display:none">
+      <div class="card-title">Garmin</div>
+      <p class="hint">Новые беговые тренировки с часов Garmin сами появляются в журнале. Приходят только тренировки, записанные после подключения; велосипед, плавание и другие виды не загружаются.</p>
+      <div id="garmin-view"><div class="hint">Загрузка…</div></div>
+      <span id="garmin-connect-msg" class="save-msg pf-msg"></span>
+    </div>
+
     <div class="card" id="llm-settings-note" style="display:none">
       <div class="card-title">Настройки ИИ</div>
       <p class="hint">ИИ-тренер настроен администратором приложения и доступен всем пользователям во вкладке «ИИ-тренер».</p>
@@ -1424,6 +1432,9 @@
         <dd>Укажите пороговый темп в профиле или добавьте результат забега в «Стартах».</dd>
         <dt>Жду доступа после входа</dt>
         <dd>Заявку одобряет администратор; до этого приложение показывает «на рассмотрении».</dd>
+        <!-- #107: видно, когда подключение Garmin доступно (флаг garmin из /me) -->
+        <dt class="garmin-only" style="display:none">Как подключить Garmin?</dt>
+        <dd class="garmin-only" style="display:none">«Ещё» → «Профиль», блок «Garmin» → «Подключить Garmin»: войдите в аккаунт Garmin и разрешите доступ. Новые беговые тренировки с часов сами появятся в журнале с подписью «Garmin»; прошлые не загружаются, другие виды занятий не приходят. ИИ-тренер видит их только с вашего согласия — переключатель в том же блоке, снять его можно в любой момент. «Отключить» останавливает получение, полученные тренировки остаются. «Удалить данные из Garmin» стирает их навсегда вместе со связанными ответами и заметками ИИ-тренера. Если тренировка уже была добавлена вручную, у одной из двух появится подсказка «возможно, дубль» — скройте лишнюю.</dd>
         <dt>Где хранятся мои данные и кому передаются?</dt>
         <dd>В Google Cloud, в ЕС. Видите их вы и тренер, которого вы выбрали сами. Сведения о тренировках уходят LLM-провайдеру, только когда вы обращаетесь к ИИ-тренеру; данные не продаются и не передаются для рекламы. Подробно — в <a href="privacy.html" target="_blank" rel="noopener">политике конфиденциальности</a>.</dd>
       </dl>
@@ -1624,6 +1635,6 @@
   </button>
 </nav>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<script src="app.js?v=64"></script>
+<script src="app.js?v=65"></script>
 </body>
 </html>

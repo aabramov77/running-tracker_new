@@ -59,3 +59,34 @@ WEATHER_FAIL_TTL_SEC = 2 * 60      # провайдер не ответил — 
 GEOCODE_TTL_SEC = 24 * 3600
 WEATHER_TIMEOUT_SEC = 5
 WEATHER_DEFAULT_RUN_TIME = "08:00"
+
+# Garmin Connect (#107). Режим выпуска: off — интеграции нет; admin — только
+# администратор; all — все одобренные. Секреты (client ID, секрет приложения,
+# ключ адреса уведомлений) — из Secret Manager через переменные окружения
+# (deploy-cloudrun.yml), в репозитории их нет.
+GARMIN_MODES = ("off", "admin", "all")
+GARMIN_MODE = os.environ.get("GARMIN_MODE", "off")
+GARMIN_CLIENT_ID = os.environ.get("GARMIN_CLIENT_ID", "")
+GARMIN_CLIENT_SECRET = os.environ.get("GARMIN_CLIENT_SECRET", "")
+GARMIN_PUSH_KEY = os.environ.get("GARMIN_PUSH_KEY", "")
+# Ключ KMS для токенов: projects/…/locations/…/keyRings/…/cryptoKeys/…
+GARMIN_KMS_KEY = os.environ.get("GARMIN_KMS_KEY", "")
+# Очередь Cloud Tasks (projects/…/locations/…/queues/…), сервисный аккаунт,
+# от имени которого задача вызывает функцию, и адрес функции (он же audience).
+GARMIN_TASKS_QUEUE = os.environ.get("GARMIN_TASKS_QUEUE", "")
+GARMIN_TASKS_SA = os.environ.get("GARMIN_TASKS_SA", "")
+GARMIN_TASKS_URL = os.environ.get("GARMIN_TASKS_URL", "")
+# Redirect URL, зарегистрированный в портале Garmin, — корень фронтенда.
+GARMIN_REDIRECT_URI = os.environ.get("GARMIN_REDIRECT_URI",
+                                     "https://aabramov77.github.io/running-tracker_new/")
+GARMIN_TIMEOUT_SEC = 15
+GARMIN_INBOX_RETRY_SEC = 300       # уведомление без задачи дольше — ставим задачу заново
+GARMIN_REFRESH_RENEW_DAYS = 30     # refresh-токен старше — продлеваем при приёме файла
+GARMIN_DUPLICATE_START_SEC = 120   # дубль FIT: разница времени старта
+GARMIN_DUPLICATE_DIST_SHARE = 0.03 # подсказка «возможно, дубль»: разница дистанции
+GARMIN_PUSH_MAX_BYTES = 1024 * 1024
+
+# Редакция политики конфиденциальности — та, что в <time id="revision">
+# privacy.html (сверяет tests/test_privacy_policy.py). Пишется в запись
+# согласия на обработку данных Garmin ИИ.
+PRIVACY_REVISION = "2026-12-12"

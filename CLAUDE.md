@@ -76,6 +76,23 @@
 - Never generate code that permanently deletes a business entity, file metadata row, audit event, or version history entry.
 - `DELETE` operations for business tables are prohibited, except for narrowly scoped technical cases explicitly approved for ephemeral temp data.
 
+#### Documented exceptions (Garmin, #107)
+Approved by the user on 2026-12-12 as an explicit compliance requirement
+(Garmin Connect Developer Program terms and data protection law); the spec is
+`openspec/specs/versioned-storage` («Физически удаляются только временные
+данные»). Nothing else is exempt.
+- **Garmin credentials** (`users/<sub>/garmin/credentials.json`, the
+  `garmin/users/<id>.json` map): technical secrets, not business records —
+  overwritten with a generation precondition and physically deleted on
+  disconnect; no history of token values is kept.
+- **Garmin inbox and staging** (`tmp/garmin-inbox/`, `tmp/garmin/`):
+  ephemeral temp data, deleted after processing.
+- **Erasure of Garmin-sourced data on the user's request** (profile action or
+  admin route): every version and file of runs with `source: garmin`, their
+  activity links, AI-coach replies and memory facts marked as Garmin-derived,
+  Garmin connection and consent records are physically deleted. An audit
+  event without Garmin data (time, actor, object counts) is written and kept.
+
 ### 2. No direct updates
 - Direct modification of existing business records is forbidden.
 - Any edit must be implemented as a logical change with history preservation.

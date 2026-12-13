@@ -147,11 +147,14 @@ async function checkAccessAndInit() {
       currentUser = { name: me.name, email: me.email };
       currentIsCoach = !!me.is_coach;
       myCoach = me.coach || null;
+      garminAvailable = !!me.garmin;     // #107: блок Garmin в профиле
+      applyGarminVisibility();
       hideAccessScreens();
       document.getElementById('signout-btn').style.display = 'inline-flex';
       applyRole(me.role);
       refreshCoachBadge();
       initApp();
+      finishGarminReturn();              // #107: вернулись со страницы согласия Garmin
     } else if (me.status === 'pending') {
       showAccessScreen('pending-screen');
     } else {
@@ -179,6 +182,8 @@ function signOut() {
   endRunEdit(); endRaceEdit();  // #76: и его незаконченная правка
   resetHidden();                //       и его скрытые записи
   profileReset();               // #87: и открытый блок профиля с введённым
+  garminAvailable = false; GARMIN = null;   // #107: и его подключение Garmin
+  applyGarminVisibility();
   localStorage.removeItem('g_id_token');
   localStorage.removeItem(SIGNED_IN_BEFORE_KEY);   // #65: вышел сам — One Tap не навязываем
   if (window.google) google.accounts.id.disableAutoSelect();
@@ -2441,13 +2446,24 @@ function renderLog() {
   }
   const planName = {};
   PLANS.forEach(p => { planName[p.id] = planLabel(p); });
+  const liveIds = new Set(runs.filter(r => !r.deleted).map(r => r.id));
   el.innerHTML = activeRuns.map(r => runItemHtml(r, {
     onclick: `showRunDetail(${Number(r.id)})`,
     weekLabel: getWeekLabel(r),
     planName: runScope === 'all' ? planName[r.plan_id] : '',
     deletable: true,
     reviewable: true,
+    // #107: подсказка, пока активны обе — и пробежка из Garmin, и ручная
+    maybeDuplicate: r.possible_duplicate_of != null && liveIds.has(r.possible_duplicate_of),
   })).join('');
+}
+
+// Атрибуция Garmin (#107) у пробежки, пришедшей из Garmin Connect: в журнале,
+// карточке пробежки и у тренера. Ручным пробежкам её нет. Модель устройства
+// мы не получаем, поэтому по правилам бренда — просто «Garmin» текстом.
+function garminBadgeHtml(r) {
+  return r && r.source === 'garmin'
+    ? '<span class="garmin-badge" title="Данные получены из Garmin Connect">Garmin</span>' : '';
 }
 
 const RUN_TYPE_LABELS = {easy:'Лёгкий',interval:'Интервалы',tempo:'Темповый',long:'Длительный',race:'Соревнование',recovery:'Восстановление'};
@@ -2455,7 +2471,8 @@ const RUN_TYPE_LABELS = {easy:'Лёгкий',interval:'Интервалы',tempo
 // Строка журнала. Зависит только от аргументов — ею же рисуется журнал
 // спортсмена на экране тренера (#44), там без кнопок удаления и разбора с ИИ.
 // onclick собирает вызывающий: id в нём — только через Number().
-function runItemHtml(r, { onclick, weekLabel = '', planName = '', deletable = false, reviewable = false }) {
+function runItemHtml(r, { onclick, weekLabel = '', planName = '', deletable = false, reviewable = false,
+                          maybeDuplicate = false }) {
   const typeLabels = RUN_TYPE_LABELS;
   const feelEmoji = {great:'😊',good:'🙂',ok:'😐',hard:'😓',bad:'😔'};
   const pace = parsePace(r.pace);
@@ -2465,9 +2482,10 @@ function runItemHtml(r, { onclick, weekLabel = '', planName = '', deletable = fa
   return `<div class="run-item" onclick="${onclick}" style="cursor:pointer">
       <div class="run-date">${escapeHtml(date.slice(5))}<br><span style="opacity:.6">${weekLabel}</span></div>
       <div class="run-info">
-        <div class="run-title">${typeLabels[r.type] || escapeHtml(r.type)} — ${escapeHtml(String(r.dist))} км ${feelEmoji[r.feel]||''}</div>
+        <div class="run-title">${typeLabels[r.type] || escapeHtml(r.type)} — ${escapeHtml(String(r.dist))} км ${feelEmoji[r.feel]||''} ${garminBadgeHtml(r)}</div>
         <div class="run-meta">${r.pace?`<span class="${pc}">${escapeHtml(r.pace)}/км</span> · `:''}${r.time?escapeHtml(r.time)+' · ':''}${r.hr?escapeHtml(r.hr)+' уд/мин':''}</div>
         ${planName?`<div class="run-meta" style="opacity:.65">📋 ${escapeHtml(planName)}</div>`:''}
+        ${maybeDuplicate?`<div class="run-meta garmin-dup">Возможно, дубль ручной записи — скройте лишнюю</div>`:''}
         ${r.notes?`<div class="run-note">${escapeHtml(r.notes)}</div>`:''}
       </div>
       ${reviewable?`<button class="btn-sm" title="Разобрать с ИИ-тренером" onclick="event.stopPropagation();aiReviewRun(${id})" style="flex-shrink:0">🤖</button>`:''}
@@ -2975,6 +2993,7 @@ function openRunDetail(run, { detailsUrl, onDelete = null, onAiReview = null,
     loadText  ? ['Нагрузка',     loadText] : null,               // #66
     ['Самочувствие', feelLabels[run.feel] || escapeHtml(run.feel)],
     run.notes ? ['Заметки',      `<span style="font-style:italic">${escapeHtml(run.notes)}</span>`] : null,
+    run.source === 'garmin' ? ['Источник', garminBadgeHtml(run)] : null,      // #107
   ].filter(Boolean);
   document.getElementById('rd-body').innerHTML = rows
     .map(([label, val]) =>
@@ -4677,6 +4696,10 @@ function aiErrorText(e) {
   if (e.code === 'llm_empty_reply') return 'Модель вернула пустой ответ — попробуйте ещё раз.';
   if (e.code === 'message_too_long') return 'Сообщение длиннее 2000 символов';
   if (e.code === 'proposal_stale') return 'План изменился после этого предложения — попросите тренера предложить правки заново';
+  // #107: пробежку из Garmin модели отдавать нельзя; попытка не потрачена
+  if (e.code === 'garmin_ai_not_allowed') return (e.data && e.data.reason === 'consent')
+    ? 'Пробежку из Garmin можно разобрать только с согласием на обработку ИИ — включите его в профиле, блок Garmin. Попытка не потрачена.'
+    : 'Текущая модель ИИ не получает пробежки из Garmin — эту тренировку разобрать нельзя. Попытка не потрачена.';
   // Новый план с ИИ (#69)
   if (e.code === 'llm_bad_draft') return 'Модель расписала не все недели — попробуйте ещё раз. Попытка не потрачена.';
   if (e.code === 'no_outline') return 'У этого ответа нет каркаса — попросите тренера предложить каркас';
@@ -4847,7 +4870,17 @@ function aiMessageHtml(m) {
     + (m.plan_draft ? aiDraftHtml(m) : '')
     + (m.draft_rejected && m.draft_rejected.length
       ? `<div class="ai-prop-state">Тренер ошибся в ${m.draft_rejected.includes('brief') ? 'брифе' : 'каркасе'} — попросите его повторить.</div>` : '');
-  return `<div class="chat-msg${mine ? ' mine' : ''}">${mine ? escapeHtml(m.text) : mdLite(m.text)}${chip}${proposal}${plan}${memory}<span class="chat-time">${chatTime(m.ts)}</span></div>`;
+  const garmin = m.garmin_excluded ? aiGarminNoteHtml(m.garmin_excluded) : '';
+  return `<div class="chat-msg${mine ? ' mine' : ''}">${mine ? escapeHtml(m.text) : mdLite(m.text)}${chip}${proposal}${plan}${memory}${garmin}<span class="chat-time">${chatTime(m.ts)}</span></div>`;
+}
+
+// Пробежки из Garmin не вошли в ход (#107): нет согласия — со ссылкой на блок
+// Garmin в профиле; модель их не получает — без ссылки.
+function aiGarminNoteHtml(reason) {
+  return reason === 'consent'
+    ? '<div class="ai-prop-state garmin-note">Пробежки из Garmin не учтены: нет согласия на их обработку ИИ. '
+      + '<a href="#" onclick="event.preventDefault();showTab(\'profile\')">Включить в профиле, блок Garmin</a></div>'
+    : '<div class="ai-prop-state garmin-note">Пробежки из Garmin не учтены: текущая модель ИИ их не получает.</div>';
 }
 
 function aiRenderRunChoices() {
@@ -5422,7 +5455,7 @@ function showTab(name){
   if(name==='aicoach')openAiCoachTab();   // #46
   if(name==='races'){renderRaces(); loadStarts();}   // #30: «Впереди» — свежие старты из планов
   if(name==='news')loadNews();
-  if(name==='profile'){loadProfile(); loadLlmSettings(); loadMyCoach();}   // #32; loadLlmSettings сам пропустит не-админа
+  if(name==='profile'){loadProfile(); loadLlmSettings(); loadMyCoach(); loadGarmin();}   // #32; loadLlmSettings сам пропустит не-админа; #107
   if(name==='users')loadUsers();
   // #44: открытого спортсмена перерисовываем (график в скрытой вкладке не имел размера)
   if(name==='coach')openCoachTab();
@@ -6978,6 +7011,198 @@ function initApp() {
   loadRunsFromCloud();
   loadRacesFromCloud();
   loadNews();                   // #30: карточка главной новости на «Сегодня»
+}
+
+// ── Garmin Connect (#107) ──
+// Подключение — OAuth2 PKCE: браузер уводит на страницу согласия Garmin с
+// code_challenge и state, Garmin возвращает на корень приложения с code и
+// state. Код меняет на токены сервер (с секретом приложения); браузер токенов
+// Garmin не видит. state и code_verifier живут в sessionStorage этой вкладки.
+const GARMIN_AUTH_URL = 'https://connect.garmin.com/oauth2Confirm';
+const GARMIN_PKCE_KEY = 'rt_garmin_pkce';
+const GARMIN_RETURN_KEY = 'rt_garmin_return';
+let garminAvailable = false;
+let GARMIN = null;
+let garminBusy = false;
+
+// Возврат со страницы согласия: параметры — в sessionStorage и сразу прочь из
+// адреса (код одноразовый, в истории браузера ему не место). Обработка — после
+// входа, в finishGarminReturn.
+(function captureGarminReturn() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('state') || !(params.has('code') || params.has('error'))) return;
+  sessionStorage.setItem(GARMIN_RETURN_KEY, JSON.stringify({
+    code: params.get('code'), state: params.get('state'), error: params.get('error') }));
+  history.replaceState(null, '', location.pathname + location.hash);
+})();
+
+function b64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function randomUrlSafe(bytes) {
+  return b64url(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+async function pkceChallenge(verifier) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return b64url(new Uint8Array(digest));
+}
+
+function flashGarmin(text, ok) {
+  flashMsg(document.getElementById('garmin-connect-msg'), text, ok, ok ? 4000 : 0);
+}
+
+async function garminFetch(path, body = null) {
+  const res = await fetch(API_URL + 'garmin' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: authHeaders(body ? { 'Content-Type': 'application/json' } : {}),
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) { handleAuthError(); throw Object.assign(new Error('Unauthorized'), { handled: true }); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { code: data.error, status: res.status });
+  return data;
+}
+
+// Блок в профиле и вопрос в справке видны, только когда Garmin доступен.
+function applyGarminVisibility() {
+  document.querySelectorAll('#garmin-card, .garmin-only')
+    .forEach(el => { el.style.display = garminAvailable ? '' : 'none'; });
+}
+
+async function loadGarmin() {
+  applyGarminVisibility();
+  if (!garminAvailable) return;
+  try {
+    GARMIN = await garminFetch('');
+    renderGarmin();
+  } catch (e) {
+    if (!e.handled) flashGarmin('⚠ Не удалось загрузить состояние Garmin', false);
+  }
+}
+
+const GARMIN_STATUS_TEXT = {
+  not_connected: 'Не подключён.',
+  connected: 'Подключено',
+  paused: 'Подключено, но передача тренировок выключена в Garmin Connect. Включите доступ для Running Tracker в настройках аккаунта Garmin Connect (раздел о подключённых приложениях и обмене данными).',
+  needs_reconnect: 'Доступ к Garmin истёк — подключите аккаунт заново.',
+  disconnected: 'Отключено. Тренировки из Garmin, полученные раньше, остаются в журнале.',
+};
+
+function renderGarmin() {
+  const g = GARMIN || {};
+  const status = g.status || 'not_connected';
+  const since = g.connected_at && status === 'connected'
+    ? ` с ${new Date(g.connected_at).toLocaleDateString('ru-RU')}` : '';
+  const linked = ['connected', 'paused', 'needs_reconnect'].includes(status);
+  const buttons = [
+    !linked || status === 'needs_reconnect'
+      ? `<button class="btn-primary" onclick="garminConnect()" ${garminBusy ? 'disabled' : ''}>Подключить Garmin</button>` : '',
+    linked ? `<button class="btn-sm" onclick="garminDisconnect()" ${garminBusy ? 'disabled' : ''}>Отключить</button>` : '',
+    status !== 'not_connected'
+      ? `<button class="btn-sm" style="color:var(--c-danger)" onclick="garminErase()" ${garminBusy ? 'disabled' : ''}>Удалить данные из Garmin</button>` : '',
+  ].filter(Boolean).join(' ');
+  const consent = status === 'not_connected' ? '' :
+    `<label class="check-row">
+       <input type="checkbox" id="garmin-ai-consent" ${g.ai_consent ? 'checked' : ''} ${garminBusy ? 'disabled' : ''} onchange="garminSetConsent(this.checked)">
+       <span>ИИ-тренер может использовать тренировки из Garmin
+         <small>Без согласия ИИ-тренер их не видит. С согласием данные этих тренировок (дистанция, время, темп, пульс, круги) уходят модели ИИ (Anthropic или OpenAI), чтобы тренер мог их разобрать; модели на них не обучаются. Согласие можно снять в любой момент. <a href="privacy.html#garmin" target="_blank" rel="noopener">Политика конфиденциальности</a></small>
+       </span>
+     </label>`;
+  document.getElementById('garmin-view').innerHTML =
+    `<div class="garmin-status"><b>${escapeHtml(GARMIN_STATUS_TEXT[status] || status)}${escapeHtml(since)}</b></div>
+     ${consent}
+     <div class="pf-view-actions">${buttons}</div>`;
+}
+
+async function garminConnect() {
+  if (!GARMIN || !GARMIN.client_id || !GARMIN.redirect_uri) {
+    flashGarmin('⚠ Подключение Garmin сейчас недоступно', false);
+    return;
+  }
+  const verifier = randomUrlSafe(48);           // 64 символа — в пределах 43–128 по PKCE
+  const state = randomUrlSafe(18);
+  sessionStorage.setItem(GARMIN_PKCE_KEY, JSON.stringify({ verifier, state }));
+  const query = new URLSearchParams({
+    response_type: 'code', client_id: GARMIN.client_id,
+    code_challenge: await pkceChallenge(verifier), code_challenge_method: 'S256',
+    redirect_uri: GARMIN.redirect_uri, state,
+  });
+  garminNavigate(`${GARMIN_AUTH_URL}?${query}`);
+}
+// Отдельно, чтобы проверка в браузере могла перехватить переход.
+function garminNavigate(url) { location.assign(url); }
+
+async function finishGarminReturn() {
+  const raw = sessionStorage.getItem(GARMIN_RETURN_KEY);
+  if (!raw) return;
+  sessionStorage.removeItem(GARMIN_RETURN_KEY);
+  const back = JSON.parse(raw);
+  const pkce = JSON.parse(sessionStorage.getItem(GARMIN_PKCE_KEY) || 'null');
+  sessionStorage.removeItem(GARMIN_PKCE_KEY);
+  showTab('profile');
+  // Чужой или устаревший state — код серверу не уходит.
+  if (!pkce || !back.state || back.state !== pkce.state) {
+    flashGarmin('⚠ Возврат из Garmin не прошёл проверку — Garmin не подключён. Попробуйте ещё раз.', false);
+    return;
+  }
+  if (back.error || !back.code) {
+    flashGarmin('Garmin не подключён: доступ не был разрешён.', false);
+    return;
+  }
+  garminBusy = true;
+  renderGarmin();
+  try {
+    GARMIN = await garminFetch('/connect', { code: back.code, code_verifier: pkce.verifier });
+    flashGarmin('✓ Garmin подключён', true);
+  } catch (e) {
+    if (!e.handled) flashGarmin(e.code === 'garmin_account_in_use'
+      ? '⚠ Этот аккаунт Garmin уже подключён к другому пользователю'
+      : '⚠ Garmin не подключён: не удалось завершить вход. Попробуйте ещё раз.', false);
+  } finally {
+    garminBusy = false;
+    renderGarmin();
+  }
+}
+
+async function garminAction(path, body, okText) {
+  garminBusy = true;
+  renderGarmin();
+  try {
+    GARMIN = await garminFetch(path, body);
+    flashGarmin(okText(GARMIN), true);
+    return GARMIN;
+  } catch (e) {
+    if (!e.handled) flashGarmin('⚠ Не удалось: ' + e.message, false);
+    return null;
+  } finally {
+    garminBusy = false;
+    renderGarmin();
+  }
+}
+
+async function garminDisconnect() {
+  if (!confirm('Отключить Garmin? Новые тренировки перестанут приходить, полученные останутся в журнале.')) return;
+  await garminAction('/disconnect', {}, g => g.garmin_unreachable
+    ? '✓ Отключено у нас. Garmin сейчас недоступен — уберите Running Tracker в настройках Garmin Connect.'
+    : '✓ Garmin отключён');
+}
+
+async function garminErase() {
+  if (!confirm('Удалить все данные, полученные из Garmin? Тренировки из Garmin исчезнут из журнала, скрытых и истории правок, а связанные с ними ответы и заметки ИИ-тренера будут удалены. Тренировки, добавленные вручную, останутся.')) return;
+  if (!confirm('Это действие нельзя отменить. Удалить данные из Garmin?')) return;
+  const result = await garminAction('/erase', { confirm: 'erase' },
+    r => `✓ Данные из Garmin удалены (тренировок: ${Number((r.erased || {}).runs) || 0})`);
+  if (!result) return;
+  GARMIN = await garminFetch('').catch(() => GARMIN);
+  renderGarmin();
+  loadRunsFromCloud();
+  loadTrainingLoad();
+}
+
+async function garminSetConsent(granted) {
+  await garminAction('/ai-consent', { granted },
+    g => g.ai_consent ? '✓ ИИ-тренер может использовать тренировки из Garmin'
+                      : '✓ Согласие снято: ИИ-тренер не видит тренировки из Garmin');
 }
 
 // ── Запуск с авторизацией ──

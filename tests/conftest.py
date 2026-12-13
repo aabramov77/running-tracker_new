@@ -111,6 +111,13 @@ def ai_coach_store_module():
 
 
 @pytest.fixture(scope="session")
+def garmin_store_module():
+    """Garmin Connect (#107): подключение, согласие, токены, связи, очередь."""
+    import garmin_store
+    return garmin_store
+
+
+@pytest.fixture(scope="session")
 def starts_store_module():
     """Старты пользователя и лента (#30), вынесены из storage (#103)."""
     import starts_store

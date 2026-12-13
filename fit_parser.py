@@ -168,6 +168,10 @@ def parse_fit_file(fit_bytes):
     elif records:
         start = next((r.get("timestamp") for r in records if r.get("timestamp")), None)
     date_str = start.date().isoformat() if start and hasattr(start, "date") else None
+    # Время старта (UTC, как пишут часы) — по нему пробежка из Garmin узнаёт
+    # дубль загруженного вручную FIT (#107).
+    if summary and start and hasattr(start, "strftime"):
+        summary["start_time"] = start.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     return {
         "date": date_str,

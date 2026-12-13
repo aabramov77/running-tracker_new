@@ -776,7 +776,14 @@ def write_parsed_fit_to_tmp(bucket, sub, fit_bytes, parsed):
 ACTIVE, DELETED = "ACTIVE", "DELETED"
 RUN_FIELDS = ("date", "dist", "type", "time", "pace", "hr", "feel", "notes", "plan_id")
 # Поля из FIT пишет сервер: правка пробежки их не трогает.
-RUN_FIT_FIELDS = ("details_available", "max_hr", "avg_cadence", "total_ascent_m", "calories")
+# start_time — время старта сессии FIT (UTC): по нему пробежка из Garmin
+# узнаёт дубль загруженного вручную FIT (#107).
+RUN_FIT_FIELDS = ("details_available", "max_hr", "avg_cadence", "total_ascent_m", "calories",
+                  "start_time")
+# Источник пробежки (#107): выставляет сервер при создании пробежки из Garmin,
+# из запроса не берётся, переходит в каждую версию.
+RUN_SOURCE_FIELDS = ("source", "garmin_activity_id", "possible_duplicate_of")
+SOURCE_GARMIN = "garmin"
 RACE_FIELDS = ("name", "date", "dist_label", "time")
 ENTITY_HISTORY_LIMIT = 50
 MIGRATION_AUTHOR = "auto-migrate"
@@ -824,7 +831,8 @@ class EntityKind:
 
 
 RUNS = EntityKind("run", p_runs, p_runs_dir, p_run_manifest, p_run_ver, RUN_FIELDS,
-                  RUN_FIT_FIELDS, ("details_object_path", "fit_object_path"), RunStale)
+                  RUN_FIT_FIELDS + RUN_SOURCE_FIELDS,
+                  ("details_object_path", "fit_object_path"), RunStale)
 RACES = EntityKind("race", p_races, p_races_dir, p_race_manifest, p_race_ver, RACE_FIELDS,
                    (), (), RaceStale)
 
@@ -1043,9 +1051,11 @@ def _drop_tmp_fit(staged):
 
 
 def save_run(bucket, sub, run, fit_token=None, base_version=None, change_reason="",
-             created_by="api", author="athlete", default_plan=None):
+             created_by="api", author="athlete", default_plan=None, origin=None):
     """Создание или правка пробежки → запись индекса.
 
+    origin — поля источника (RUN_SOURCE_FIELDS) новой пробежки из Garmin
+    (#107); у правки не применяются: источник задаётся только при создании.
     run — id и поля пользователя (RUN_FIELDS). Поля из FIT и детали
     переходят из текущей версии; с fit_token в новую версию ложатся свои
     details.json и activity.fit из tmp/ — FIT к той же пробежке ещё раз
@@ -1075,6 +1085,9 @@ def save_run(bucket, sub, run, fit_token=None, base_version=None, change_reason=
                 snapshot["plan_id"] = old.get("plan_id")
             else:
                 snapshot["plan_id"] = default_plan(run.get("date")) if default_plan else None
+        if origin and not prev:
+            snapshot.update({f: origin[f] for f in RUN_SOURCE_FIELDS
+                             if origin.get(f) is not None})
         links = _links(RUNS, prev) if prev else {**_links(RUNS, None), **inherited}
         if staged:
             links = _place_fit(bucket, sub, run_id, version, current, staged)
@@ -1084,7 +1097,8 @@ def save_run(bucket, sub, run, fit_token=None, base_version=None, change_reason=
             snapshot.update(details_available=True, max_hr=summary.get("max_hr"),
                             avg_cadence=summary.get("avg_cadence"),
                             total_ascent_m=summary.get("total_ascent_m"),
-                            calories=summary.get("calories"))
+                            calories=summary.get("calories"),
+                            start_time=summary.get("start_time"))
         return _active_state(RUNS, prev, snapshot, links, change_reason)
 
     payload = _commit(bucket, RUNS, sub, run_id, build, base_version=base_version,
@@ -1975,6 +1989,36 @@ def remember_run_hist(bucket, sub, run_id, details):
     return False
 
 
+def forget_runs(bucket, sub, run_ids):
+    """Убирает стёртые пробежки из производных объектов — индекса runs.json и
+    кэша гистограмм. Только для удаления данных из Garmin по запросу (#107):
+    сами версии пробежек к этому моменту уже физически удалены, а
+    rebuild_index записи без версий не трогает. → сколько записей индекса
+    убрано."""
+    ids = set(run_ids)
+    if not ids:
+        return 0
+    removed = {}
+
+    def drop(entries):
+        kept = [e for e in entries if not (isinstance(e, dict) and e.get("id") in ids)]
+        removed["n"] = len(entries) - len(kept)
+        if not removed["n"]:
+            return None
+        entries[:] = kept
+        return True
+
+    update_json(bucket, p_runs(sub), drop, list)
+    for _ in range(RUN_HIST_WRITE_ATTEMPTS):
+        entries, generation = _load_run_hist(bucket, sub)
+        if not any(str(i) in entries for i in ids):
+            break
+        if _write_run_hist(bucket, sub, {k: v for k, v in entries.items()
+                                         if k not in {str(i) for i in ids}}, generation):
+            break
+    return removed.get("n", 0)
+
+
 def build_training_load(bucket, sub, runs=None, profile=None, races=None,
                         fill_limit=RUN_HIST_FILL_LIMIT, today=None):
     """Нагрузка по двум осям: недели, 7 дней, цена работы, нагрузка пробежек.
@@ -2080,9 +2124,22 @@ LLM_RACES_DAYS = 730           # забеги в контексте — за д�
 LLM_RACES_MAX = 10
 
 
-def build_llm_context(bucket, sub):
+def garmin_filtered_runs(runs, garmin_ok):
+    """(пробежки для модели, сколько активных пробежек из Garmin в данных).
+    garmin_ok=False — пробежки из Garmin отбрасываются до всех расчётов (#107)."""
+    garmin = sum(1 for r in runs if isinstance(r, dict) and r.get("source") == SOURCE_GARMIN
+                 and not r.get("deleted", False))
+    if garmin_ok:
+        return runs, garmin
+    return [r for r in runs if not (isinstance(r, dict) and r.get("source") == SOURCE_GARMIN)], \
+        garmin
+
+
+def build_llm_context(bucket, sub, garmin_ok=True):
     """Собирает компактный богатый контекст для LLM: активный план, последние
-    пробежки, нагрузку, историю."""
+    пробежки, нагрузку, историю. garmin_ok=False — без пробежек из Garmin
+    (нет согласия или провайдер не допущен, #107): их нет ни в последних
+    пробежках, ни в нагрузке, истории и выполнении плана."""
     today = datetime.utcnow().date()
     plans_index = read_plans_index(bucket, sub)
     active_plan = find_plan(plans_index, plans_index.get("active_plan_id"))
@@ -2092,7 +2149,7 @@ def build_llm_context(bucket, sub):
     # окончания и между планами пробежки сохраняются без плана, и без них
     # модель решила бы, что спортсмен не бегал. К какому плану относится
     # пробежка, говорит пометка _plan.
-    all_runs = read_runs(bucket, sub)
+    all_runs, garmin_runs = garmin_filtered_runs(read_runs(bucket, sub), garmin_ok)
     active_runs = [r for r in all_runs if not r.get("deleted", False)]
     active_runs.sort(key=lambda r: r.get("date", ""), reverse=True)
     last_runs = active_runs[:14]
@@ -2225,6 +2282,9 @@ def build_llm_context(bucket, sub):
             "hard_or_bad_count": hard_count,
             "total_km_last_14": round(total_km, 1),
         },
+        # Активных пробежек из Garmin у спортсмена и вошли ли они в контекст (#107)
+        "garmin_runs": garmin_runs,
+        "garmin_included": bool(garmin_ok and garmin_runs),
     }
 
 
