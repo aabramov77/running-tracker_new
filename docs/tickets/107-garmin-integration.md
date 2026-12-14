@@ -29,10 +29,13 @@
 
 - [ ] Мокапы экранов с атрибуцией отправлены в Garmin, срок программы выдержан
 - [ ] #111 — пользовательское соглашение (Terms of Use) на проде
-- [ ] Endpoint Configuration в портале Garmin → прод (`garmin-push-key-prod`),
+- [x] Endpoint Configuration в портале Garmin → прод (`garmin-push-key-prod`),
   проверка домена Garmin пройдена; после этого dev уведомлений не получает
-- [ ] `GARMIN_MODE_PROD=admin`, деплой `main`, проверка своим аккаунтом:
+  (2026-12-14: первое уведомление пришло через ~3 мин)
+- [x] `GARMIN_MODE_PROD=admin`, деплой `main`, проверка своим аккаунтом:
   подключение, пробежка с часов, отключение (раздел 6
-  `docs/dev-stand-checklist.md`, но на проде)
+  `docs/dev-stand-checklist.md`, но на проде) — 2026-12-14, ревизия
+  `runs-api-00043`: подключение с первой попытки, пробежка с часов дошла;
+  отключение на проде не проверялось
 - [ ] `GARMIN_MODE_PROD=all`
 - [ ] PR `Dev → main` с `Closes #107`
