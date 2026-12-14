@@ -1509,8 +1509,11 @@ def test_carried_summary_carries_the_garmin_flag(api, patched_api, ai_coach_stor
     assert answer["garmin_data"] is True
 
 
-def test_new_summary_does_not_inherit_the_flag(api, patched_api, ai_coach_store_module,
-                                               garmin_store_module, fake_bucket, monkeypatch):
+def test_reply_after_garmin_reply_is_flagged(api, patched_api, ai_coach_store_module,
+                                             garmin_store_module, fake_bucket, monkeypatch):
+    """Сценарий «Ответ после ответа с данными Garmin» (14.2): пробежек Garmin в
+    ходе нет, модель дала новое краткое содержание, но в истории — ответ с
+    данными Garmin."""
     ai = ai_coach_store_module
     patched_api.write_llm_config_version(fake_bucket, "anthropic", "claude-test", "sk-test")
     garmin_store_module.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
@@ -1521,6 +1524,23 @@ def test_new_summary_does_not_inherit_the_flag(api, patched_api, ai_coach_store_
     ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "Как пробежка?")
     ai.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "Пульс 150.",
                          {"thread_summary": "Пульс 150 из Garmin", "garmin_data": True})
+    body = _body(api(FakeRequest("POST", f"/ai-coach/threads/{thread['id']}/messages",
+                                 {"text": "А что завтра?"})))
+    assert body["messages"][1]["garmin_data"] is True
+
+
+def test_plain_thread_reply_is_not_flagged(api, patched_api, ai_coach_store_module,
+                                           garmin_store_module, fake_bucket, monkeypatch):
+    ai = ai_coach_store_module
+    patched_api.write_llm_config_version(fake_bucket, "anthropic", "claude-test", "sk-test")
+    garmin_store_module.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    monkeypatch.setattr(patched_api, "call_llm", lambda *a, **k: {
+        "text": json.dumps({"reply": "Ок.", "summary": "Про завтра"}, ensure_ascii=False),
+        "input_tokens": 1, "output_tokens": 1})
+    thread = _thread(api)
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "Как неделя?")
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "Ровно.",
+                         {"thread_summary": "Неделя", "garmin_data": False})
     body = _body(api(FakeRequest("POST", f"/ai-coach/threads/{thread['id']}/messages",
                                  {"text": "А что завтра?"})))
     assert body["messages"][1]["garmin_data"] is False
@@ -1622,3 +1642,103 @@ def test_garmin_night_run_is_saved_under_the_local_date(api, storage_module, fak
     _push(api, _file_notice())
     assert _process_all(fake_bucket) == ["created"]
     assert [r["date"] for r in _runs(storage_module, fake_bucket)] == ["2026-05-02"]
+
+
+
+# ── 11. Остаточные следы Garmin (решение 14) ─────────────────────────────────
+
+def test_erase_unlinks_garmin_run_from_questions(api, storage_module, ai_coach_store_module,
+                                                 fake_bucket, gm):
+    """Сценарий «Вопрос с прикреплённой пробежкой из Garmin» (14.1)."""
+    ai = ai_coach_store_module
+    _connect(api)
+    _push(api, _file_notice())
+    assert _process_all(fake_bucket) == ["created"]
+    run = next(r for r in _runs(storage_module, fake_bucket) if r.get("source") == "garmin")
+    thread = ai.create_ai_thread(fake_bucket, SUB, "Неделя")
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "Как эта пробежка?",
+                         {"run_id": run["id"], "run_title": "Лёгкий 1.28 км · 2026-12-13"})
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "А вообще?")
+
+    response = api(FakeRequest("POST", "/garmin/erase", {"confirm": "erase"}))
+    assert response[1] == 200 and _body(response)["erased"]["ai_questions"] == 1
+    questions = ai.read_ai_messages(fake_bucket, SUB, thread["id"])
+    assert [q["text"] for q in questions] == ["Как эта пробежка?", "А вообще?"]
+    assert questions[0]["run_id"] is None and "run_title" not in questions[0]
+
+
+def test_garmin_memory_fact_does_not_flag_the_turn(ai_coach_store_module, fake_bucket):
+    """Сценарий «Факт памяти с пометкой Garmin» (14.2)."""
+    ai = ai_coach_store_module
+    facts = [{"id": "m1", "kind": "health", "text": "болит ахилл", "status": "active",
+              "garmin": True}]
+    path, body = _memory_version(ai, SUB, facts, 1, None)
+    fake_bucket.blob(path).upload_from_string(body)
+    fake_bucket.blob(ai.p_ai_memory_manifest(SUB)).upload_from_string(
+        json.dumps({"current_version": 1, "gcs_object_path": path}))
+    turn = ai.build_ai_turn(fake_bucket, SUB, {"run_id": None}, [], garmin_ok=True)
+    assert "болит ахилл" in turn["data"]
+    assert turn["garmin_data"] is False
+
+
+def test_past_garmin_summary_flags_the_turn(ai_coach_store_module, fake_bucket):
+    ai = ai_coach_store_module
+    _seed_past_thread(ai, fake_bucket, "Пульс", "Пульс 150 из Garmin", True)
+    turn = ai.build_ai_turn(fake_bucket, SUB, {"run_id": None}, [], garmin_ok=True)
+    assert "Пульс 150 из Garmin" in turn["data"] and turn["garmin_data"] is True
+    # без разрешения такое краткое содержание не уходит — и признака нет
+    assert ai.build_ai_turn(fake_bucket, SUB, {"run_id": None}, [],
+                            garmin_ok=False)["garmin_data"] is False
+
+
+def _brief_thread(ai, bucket, garmin):
+    thread = ai.create_ai_thread(bucket, SUB, None, kind="plan")
+    message = ai.append_ai_message(bucket, SUB, thread["id"], "ai", "Каркас",
+                                   {"brief": {"goal": "10к"}, "outline": {"weeks": []},
+                                    "garmin_data": garmin})
+    return thread, message
+
+
+def test_plan_weeks_from_garmin_brief_without_consent_is_409(api, patched_api,
+                                                             ai_coach_store_module,
+                                                             fake_bucket, llm):
+    """Сценарий «Черновик плана по брифу из хода с Garmin» (14.3)."""
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-test")
+    thread, message = _brief_thread(ai_coach_store_module, fake_bucket, True)
+    response = api(FakeRequest(
+        "POST", f"/ai-coach/threads/{thread['id']}/messages/{message['id']}/weeks"))
+    assert response[1] == 409 and _body(response)["error"] == "garmin_ai_not_allowed"
+    assert patched_api.read_advice_usage(fake_bucket, SUB).get("count", 0) == 0
+    assert llm == []
+
+
+def test_plan_weeks_from_plain_brief_is_not_blocked(api, patched_api, ai_coach_store_module,
+                                                    fake_bucket, llm):
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-test")
+    thread, message = _brief_thread(ai_coach_store_module, fake_bucket, False)
+    response = api(FakeRequest(
+        "POST", f"/ai-coach/threads/{thread['id']}/messages/{message['id']}/weeks"))
+    assert response[1] != 409
+
+
+def test_erase_cleans_memory_versions_above_current(ai_coach_store_module, fake_bucket):
+    """14.4: версия выше текущей (осиротевшая или в полёте) не удаляется, а
+    теряет факты Garmin; манифест не указывает на удалённый объект."""
+    ai = ai_coach_store_module
+    fact_g = {"id": "m1", "kind": "health", "text": "болит ахилл", "status": "active",
+              "garmin": True}
+    fact = {"id": "m2", "kind": "life", "text": "любит утро", "status": "active"}
+    path, body = _memory_version(ai, SUB, [fact], 1, None)
+    fake_bucket.blob(path).upload_from_string(body)
+    fake_bucket.blob(ai.p_ai_memory_manifest(SUB)).upload_from_string(
+        json.dumps({"current_version": 1, "gcs_object_path": path}))
+    orphan, orphan_body = _memory_version(ai, SUB, [fact, fact_g], 2, 1)
+    fake_bucket.blob(orphan).upload_from_string(orphan_body)
+
+    result = ai.erase_garmin_ai(fake_bucket, SUB, lambda b, p: b.blob(p).delete() or True)
+    assert result["memory_versions"] == 1
+    assert fake_bucket.blob(orphan).exists()
+    kept = json.loads(fake_bucket.blob(orphan).download_as_text())
+    assert [f["text"] for f in kept["facts"]] == ["любит утро"]
+    doc, version = ai.read_ai_memory(fake_bucket, SUB)
+    assert version == 1 and [f["text"] for f in doc["facts"]] == ["любит утро"]

@@ -937,6 +937,13 @@ def h_ai_plan_weeks(c):
     cfg = read_llm_config_full(c.bucket)
     if not cfg or not cfg.get("api_key"):
         return jresp({"error": "LLM config not set. Обратитесь к администратору."}, 400)
+    # Бриф или каркас из хода с данными Garmin — тоже данные Garmin (14.3):
+    # без разрешения недель не строим, попытку не занимаем
+    draft_garmin = plan_draft_garmin(c.bucket, c.sub, thread["id"], message)
+    if draft_garmin:
+        garmin_ok, garmin_reason = garmin.ai_permission(c.bucket, c.sub, cfg.get("provider"))
+        if not garmin_ok:
+            return jresp({"error": "garmin_ai_not_allowed", "reason": garmin_reason}, 409)
     limit = _ai_limit(c)
     try:
         reserved = reserve_advice_usage(c.bucket, c.sub, limit)
@@ -982,7 +989,7 @@ def h_ai_plan_weeks(c):
         "input_tokens": draft["input_tokens"], "output_tokens": draft["output_tokens"],
         "based_on_llm_config_version": cfg["version"],
         "based_on_profile_version": profile_version,
-        "garmin_data": plan_draft_garmin(c.bucket, c.sub, thread["id"], message),
+        "garmin_data": draft_garmin,
     })
     return jresp({"messages": [question, {**answer, "plan_draft_state": "open"}],
                   "usage": usage}, 201)
