@@ -11,15 +11,28 @@
   `https://aabramov77.github.io/running-tracker_new/` (только прод;
   dev-стенд `https://running-tracker-new-4ih.pages.dev/` не вписан)
 - Связано: #108 (политика конфиденциальности — нужна для заявки)
-- OpenSpec change: [`openspec/changes/garmin-connect-integration/`](../../openspec/changes/garmin-connect-integration/)
+- OpenSpec change (в архиве с 2026-12-14): [`openspec/changes/archive/2026-12-14-garmin-connect-integration/`](../../openspec/changes/archive/2026-12-14-garmin-connect-integration/); спека —
+  [`openspec/specs/garmin-connect/`](../../openspec/specs/garmin-connect/)
   — `proposal.md`, `design.md`, `specs/`, `tasks.md`
 - Зависимость: #111 — пользовательское соглашение (Terms of Use); без него
   выпуск для всех пользователей не делаем
 - Документы программы Garmin — конфиденциальные, вне репозитория
   (`D:\My Docs\Dev\garmin-docs\`)
-- PR: —
+- PR: #112 (`Dev → main`, 2026-12-14) — код на проде, Garmin выключен
+  (`GARMIN_MODE_PROD` не задан); закрывающий PR с `Closes #107` — после
+  включения для всех.
 - Ветка: `Dev`
-- Статус: реализация завершена — 48 из 48 задач (включая исправления после
-  ревью и остаточные следы Garmin, группы 10–11); dev-стенд проверен
-  2026-12-13 и 2026-12-14 в режиме `admin`. Дальше — выпуск: мокапы в Garmin, адреса уведомлений на прод,
-  `GARMIN_MODE_PROD`, архив change и PR `Dev → main` (после #111).
+- Статус: реализация завершена (48/48 задач), change в архиве; dev-стенд
+  проверен 2026-12-13 и 2026-12-14 в режиме `admin`.
+
+## Выпуск
+
+- [ ] Мокапы экранов с атрибуцией отправлены в Garmin, срок программы выдержан
+- [ ] #111 — пользовательское соглашение (Terms of Use) на проде
+- [ ] Endpoint Configuration в портале Garmin → прод (`garmin-push-key-prod`),
+  проверка домена Garmin пройдена; после этого dev уведомлений не получает
+- [ ] `GARMIN_MODE_PROD=admin`, деплой `main`, проверка своим аккаунтом:
+  подключение, пробежка с часов, отключение (раздел 6
+  `docs/dev-stand-checklist.md`, но на проде)
+- [ ] `GARMIN_MODE_PROD=all`
+- [ ] PR `Dev → main` с `Closes #107`

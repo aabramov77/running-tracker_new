@@ -71,7 +71,7 @@ gcloud run services describe runs-api-dev --region=europe-west1 \
 
 ## Garmin Connect
 
-Интеграция с Garmin (#107, `openspec/changes/garmin-connect-integration/`).
+Интеграция с Garmin (#107, спека `openspec/specs/garmin-connect/`, change — `openspec/changes/archive/2026-12-14-garmin-connect-integration/`).
 Режим задаёт переменная репозитория (GitHub → Settings → Variables):
 `GARMIN_MODE_DEV` и `GARMIN_MODE_PROD`.
 
