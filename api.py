@@ -20,7 +20,7 @@ from ai_coach_store import (AICoachError, MemoryStale, PlanAlreadyCreated, PlanD
                             archive_ai_thread, build_ai_turn, clean_ai_text, clean_memory_edit,
                             clean_memory_ops, clean_plan_reply, clean_proposal,
                             clean_thread_summary, create_ai_thread, create_plan_from_draft,
-                            find_own_run, generate_plan_draft, list_ai_threads,
+                            find_own_run, generate_plan_draft, list_ai_threads, plan_draft_garmin,
                             mark_draft_states, mark_proposal_states, memory_facts, memory_view,
                             parse_coach_reply, plan_draft_brief, read_ai_memory,
                             read_ai_memory_history, read_ai_message, read_ai_messages,
@@ -732,8 +732,14 @@ def h_ai_threads_post(c):
     kind = c.body().get("kind")
     if kind is not None and kind != "plan":
         return jresp({"error": "invalid_kind"}, 400)
-    thread = create_ai_thread(c.bucket, c.sub, c.body().get("title"),
-                              run=None if kind == "plan" else _attached_run(c),
+    run = None if kind == "plan" else _attached_run(c)
+    if run and run.get("source") == "garmin":
+        # Разбор у пробежки из Garmin без разрешения не завести (#107, 13.3)
+        cfg = read_llm_config_full(c.bucket) or {}
+        garmin_ok, garmin_reason = garmin.ai_permission(c.bucket, c.sub, cfg.get("provider"))
+        if not garmin_ok:
+            return jresp({"error": "garmin_ai_not_allowed", "reason": garmin_reason}, 409)
+    thread = create_ai_thread(c.bucket, c.sub, c.body().get("title"), run=run,
                               created_by=c.email, kind=kind)
     return jresp({"thread": thread}, 201)
 
@@ -754,6 +760,16 @@ def h_ai_thread_archive(c):
     return jresp({"ok": True}, 200)
 
 
+def _thread_on_garmin_run(c, thread):
+    """Разбор открыт у пробежки из Garmin (13.3): вопрос в нём без
+    разрешения — тот же 409, что и прикрепление такой пробежки."""
+    run_id = thread.get("run_id")
+    if run_id is None:
+        return False
+    run = find_own_run(c.bucket, c.sub, run_id)
+    return bool(run and run.get("source") == "garmin")
+
+
 def h_ai_message_post(c):
     thread = read_ai_thread(c.bucket, c.sub, c.args[0])
     if not thread:
@@ -770,7 +786,8 @@ def h_ai_message_post(c):
     # провайдеру. Пробежку из Garmin без этого прикрепить нельзя; попытка
     # из лимита при этом не тратится.
     garmin_ok, garmin_reason = garmin.ai_permission(c.bucket, c.sub, cfg.get("provider"))
-    if run and run.get("source") == "garmin" and not garmin_ok:
+    if not garmin_ok and ((run and run.get("source") == "garmin")
+                          or _thread_on_garmin_run(c, thread)):
         return jresp({"error": "garmin_ai_not_allowed", "reason": garmin_reason}, 409)
     # Попытка занимается до обращения к модели (#53). «Лимит не исчерпан» и
     # прибавление — одна атомарная запись: при проверке до вызова и прибавлении
@@ -804,7 +821,9 @@ def h_ai_message_post(c):
     memory = _remember(c, thread, turn, envelope.get("memory"))
     # Краткое содержание разбора (#82): модель не дала нового — переносим
     # прежнее, чтобы последняя реплика тренера всегда несла свежее.
-    summary = clean_thread_summary(envelope.get("summary")) or turn["thread_summary"]
+    new_summary = clean_thread_summary(envelope.get("summary"))
+    summary = new_summary or turn["thread_summary"]
+    garmin_data = turn["garmin_data"] or (not new_summary and turn["thread_summary_garmin"])
 
     # Вопрос пишется только вместе с ответом: сбой модели не оставляет в
     # разборе реплику, на которую никто не ответил.
@@ -840,7 +859,7 @@ def h_ai_message_post(c):
         **draft,
         **({"memory_changes": memory["changes"], "memory_version": memory["version"]}
            if memory else {}),
-        "garmin_data": turn["garmin_data"],
+        "garmin_data": bool(garmin_data),
         # Пробежки Garmin не вошли в ход — причина остаётся в реплике, и
         # пометка под ответом видна и после перезагрузки.
         **({"garmin_excluded": garmin_reason} if turn["garmin_excluded"] else {}),
@@ -963,6 +982,7 @@ def h_ai_plan_weeks(c):
         "input_tokens": draft["input_tokens"], "output_tokens": draft["output_tokens"],
         "based_on_llm_config_version": cfg["version"],
         "based_on_profile_version": profile_version,
+        "garmin_data": plan_draft_garmin(c.bucket, c.sub, thread["id"], message),
     })
     return jresp({"messages": [question, {**answer, "plan_draft_state": "open"}],
                   "usage": usage}, 201)
@@ -1493,7 +1513,8 @@ def h_garmin_connect(c):
                         "описание=%s (%s)", exc.step, exc.status, exc.error,
                         exc.description, exc)
         return jresp({"error": "garmin_exchange_failed"}, 502)
-    return jresp(garmin.status(c.bucket, c.sub), 200)
+    # Только что спросили права — в pending не переспрашиваем сразу же
+    return jresp(garmin.status(c.bucket, c.sub, resolve=False), 200)
 
 
 def h_garmin_disconnect(c):
@@ -1501,7 +1522,7 @@ def h_garmin_disconnect(c):
     if off:
         return off
     result = garmin.disconnect(c.bucket, c.sub)
-    return jresp({**garmin.status(c.bucket, c.sub), **result}, 200)
+    return jresp({**garmin.status(c.bucket, c.sub, resolve=False), **result}, 200)
 
 
 def h_garmin_ai_consent(c):
@@ -1512,7 +1533,7 @@ def h_garmin_ai_consent(c):
     if not isinstance(granted, bool):
         return jresp({"error": "Invalid granted"}, 400)
     garmin.set_ai_consent(c.bucket, c.sub, granted, PRIVACY_REVISION)
-    return jresp(garmin.status(c.bucket, c.sub), 200)
+    return jresp(garmin.status(c.bucket, c.sub, resolve=False), 200)
 
 
 def h_garmin_erase(c):
@@ -1521,7 +1542,7 @@ def h_garmin_erase(c):
         return off
     if c.body().get("confirm") != GARMIN_ERASE_CONFIRM:
         return jresp({"error": "confirmation_required"}, 400)
-    return jresp(garmin.erase(c.bucket, c.sub, author=c.email), 200)
+    return _garmin_erase(c, c.sub)
 
 
 def h_admin_garmin_erase(c):
@@ -1531,7 +1552,18 @@ def h_admin_garmin_erase(c):
         return jresp({"error": "Invalid sub"}, 400)
     if body.get("confirm") != GARMIN_ERASE_CONFIRM:
         return jresp({"error": "confirmation_required"}, 400)
-    return jresp(garmin.erase(c.bucket, target, author=c.email), 200)
+    return _garmin_erase(c, target)
+
+
+def _garmin_erase(c, sub):
+    # Память ИИ-тренера меняли параллельно трижды подряд (решение 13.6б):
+    # удаление безопасно повторить — сделанное не теряется
+    try:
+        return jresp(garmin.erase(c.bucket, sub, author=c.email), 200)
+    except AICoachError as e:
+        if str(e) != "memory_busy":
+            raise
+        return jresp({"error": "memory_busy"}, 409)
 
 
 GARMIN_PUSH_RE = re.compile(r"^/garmin/push/([A-Za-z0-9_-]{16,256})$")
@@ -1573,7 +1605,11 @@ def handle_garmin_service(request, path):
         name = (request.get_json(silent=True) or {}).get("inbox")
         if not isinstance(name, str) or not re.match(r"^[0-9T]+-[0-9a-f]+$", name):
             return jresp({"error": "Invalid inbox"}, 400)
-        outcome = garmin.process(bucket, name)  # сбой — 500, задача повторится
+        try:
+            retries = int(request.headers.get("X-CloudTasks-TaskRetryCount") or 0)
+        except ValueError:
+            retries = 0
+        outcome = garmin.process(bucket, name, retries=retries)  # сбой — 500, повтор
         return jresp({"ok": True, "outcome": outcome}, 200)
     key = GARMIN_PUSH_RE.match(path)
     client_id = request.headers.get("garmin-client-id") or ""

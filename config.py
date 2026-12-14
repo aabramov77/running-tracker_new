@@ -81,6 +81,7 @@ GARMIN_REDIRECT_URI = os.environ.get("GARMIN_REDIRECT_URI",
                                      "https://aabramov77.github.io/running-tracker_new/")
 GARMIN_TIMEOUT_SEC = 15
 GARMIN_INBOX_RETRY_SEC = 300       # уведомление без задачи дольше — ставим задачу заново
+GARMIN_TASK_MAX_RETRIES = 20       # столько повторов задачи — элемент отбрасывается (13.7)
 GARMIN_REFRESH_RENEW_DAYS = 30     # refresh-токен старше — продлеваем при приёме файла
 GARMIN_DUPLICATE_START_SEC = 120   # дубль FIT: разница времени старта
 GARMIN_DUPLICATE_DIST_SHARE = 0.03 # подсказка «возможно, дубль»: разница дистанции

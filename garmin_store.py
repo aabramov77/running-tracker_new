@@ -28,10 +28,11 @@ from gcs_store import (GARMIN_INBOX, _load_json_objects, _read_json, commit_vers
 
 NOT_CONNECTED = "not_connected"
 CONNECTED = "connected"
+PENDING = "pending"          # Garmin ещё не передал права (решение 13.14)
 PAUSED = "paused"
 NEEDS_RECONNECT = "needs_reconnect"
 DISCONNECTED = "disconnected"
-STATUSES = (CONNECTED, PAUSED, NEEDS_RECONNECT, DISCONNECTED)
+STATUSES = (CONNECTED, PENDING, PAUSED, NEEDS_RECONNECT, DISCONNECTED)
 
 ACTIVITY_EXPORT = "ACTIVITY_EXPORT"
 HISTORY_LIMIT = 50

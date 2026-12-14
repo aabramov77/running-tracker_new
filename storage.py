@@ -729,6 +729,8 @@ def cleanup_old_tmp(bucket, sub, max_age_hours=24):
         if len(parts) < 3:
             continue
         token = parts[2]
+        if token.startswith(GARMIN_TMP_PREFIX):
+            token = token[len(GARMIN_TMP_PREFIX):]
         try:
             ts = int(token.split("-")[0])
             if ts < cutoff:
@@ -739,9 +741,15 @@ def cleanup_old_tmp(bucket, sub, max_age_hours=24):
     return deleted
 
 
-def write_parsed_fit_to_tmp(bucket, sub, fit_bytes, parsed):
+# Временные копии FIT, которые кладёт задача Garmin (#107, решение 13.5): по
+# префиксу их находит удаление данных из Garmin. Клиент такой токен передать
+# не может — _FIT_TOKEN_RE его не пропускает.
+GARMIN_TMP_PREFIX = "garmin-"
+
+
+def write_parsed_fit_to_tmp(bucket, sub, fit_bytes, parsed, prefix=""):
     """Кладёт FIT и parsed details во временный per-user префикс. Возвращает token."""
-    token = f"{int(datetime.utcnow().timestamp())}-{secrets_mod.token_hex(4)}"
+    token = f"{prefix}{int(datetime.utcnow().timestamp())}-{secrets_mod.token_hex(4)}"
     bucket.blob(p_tmp_fit(sub, token)).upload_from_string(
         fit_bytes, content_type="application/octet-stream"
     )
@@ -1048,6 +1056,18 @@ def _drop_tmp_fit(staged):
     """tmp/ — временные данные (CLAUDE.md): после переноса удаляются."""
     staged["fit"].delete()
     staged["details"].delete()
+
+
+def drop_tmp_fit(bucket, sub, token):
+    """Временная копия FIT по токену — прочь, если она ещё есть (tmp/ —
+    временные данные). → число удалённых объектов."""
+    dropped = 0
+    for path in (p_tmp_fit(sub, token), p_tmp_details(sub, token)):
+        blob = bucket.blob(path)
+        if blob.exists():
+            blob.delete()
+            dropped += 1
+    return dropped
 
 
 def save_run(bucket, sub, run, fit_token=None, base_version=None, change_reason="",

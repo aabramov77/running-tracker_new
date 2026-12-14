@@ -333,6 +333,7 @@ class FakeGarmin:
         self.user = "g-1"
         self.perms = ["ACTIVITY_EXPORT"]
         self.fail_exchange = False
+        self.perms_forbidden = False     # 403 на права сразу после токена (13.14)
         self.refresh_rejected = False
         self.unreachable = False
         self.downloads = 0
@@ -362,6 +363,9 @@ class FakeGarmin:
         return self.user
 
     def permissions(self, access):
+        import garmin_client
+        if self.perms_forbidden:
+            raise garmin_client.GarminAuthError(403, step="permissions")
         return list(self.perms)
 
     def delete_registration(self, access):
@@ -761,10 +765,12 @@ def test_retry_after_failure_uses_the_staged_file(api, storage_module, fake_buck
     assert len(_runs(storage_module, fake_bucket)) == 1
 
 
-def test_broken_fit_is_retried(api, fake_bucket, gm):
+def test_unreachable_garmin_is_retried(api, fake_bucket, gm):
+    """Временный сбой — задача повторится, элемент очереди на месте. Битый
+    FIT, наоборот, отбрасывается (13.7, test_unparseable_fit_is_dropped…)."""
     import garmin_store
     _connect(api)
-    gm.client.file = b"not a fit"
+    gm.client.unreachable = True
     _push(api, _file_notice())
     with pytest.raises(Exception):
         _process_all(fake_bucket)
@@ -963,3 +969,656 @@ def test_turn_with_garmin_data_tags_reply_and_memory(api, patched_api, storage_m
     doc, _ = ai_coach_store_module.read_ai_memory(fake_bucket, SUB)
     assert [f.get("garmin") for f in doc["facts"]] == [True]
     assert ai_coach_store_module.GARMIN_MEMORY_NOTE.strip()[:30] in llm[0]
+
+
+
+# ── 10.1 Права приходят позже токена (решение 13.14) ─────────────────────────
+
+def _perm_notice(perms, user="g-1"):
+    return {"userPermissionsChange": [{"userId": user, "permissions": perms}]}
+
+
+def test_forbidden_permissions_after_token_mean_pending(api, fake_bucket, gm):
+    import garmin_store
+    gm.client.perms_forbidden = True
+    response = _connect(api)
+    assert response[1] == 200 and _body(response)["status"] == "pending"
+    assert garmin_store.garmin_user_sub(fake_bucket, "g-1") == SUB
+    assert garmin_store.read_credentials(fake_bucket, SUB, gm.cipher)
+    # Garmin всё ещё не отдаёт права — статус ждёт
+    assert _body(api(FakeRequest("GET", "/garmin")))["status"] == "pending"
+    # уведомление о смене прав переводит в connected
+    assert _push(api, _perm_notice(["ACTIVITY_EXPORT"]))[1] == 200
+    _process_all(fake_bucket)
+    gm.client.perms_forbidden = False
+    assert _body(api(FakeRequest("GET", "/garmin")))["status"] == "connected"
+
+
+def test_status_request_resolves_pending(api, fake_bucket, gm):
+    import garmin_store
+    gm.client.perms_forbidden = True
+    _connect(api)
+    gm.client.perms_forbidden = False
+    body = _body(api(FakeRequest("GET", "/garmin")))
+    assert body["status"] == "connected" and body["activity_export"] is True
+    conn = garmin_store.read_connection(fake_bucket, SUB)
+    assert (conn["version"], conn["created_by"]) == (2, "garmin")
+
+
+def test_pending_skips_activity_files(api, storage_module, fake_bucket, gm):
+    gm.client.perms_forbidden = True
+    _connect(api)
+    _push(api, _file_notice())
+    assert _process_all(fake_bucket) == ["skipped_status"]
+    assert _runs(storage_module, fake_bucket) == []
+
+
+def test_other_permission_errors_still_fail_connect(api, gm):
+    import garmin_client
+
+    def broken(access):
+        raise garmin_client.GarminError(500, step="permissions")
+
+    gm.client.permissions = broken
+    assert _connect(api)[1] == 502
+    assert _body(api(FakeRequest("GET", "/garmin")))["status"] == "not_connected"
+
+
+# ── 10.2 Смена аккаунта Garmin (решение 13.9) ────────────────────────────────
+
+def test_switch_to_another_account_ignores_the_old_one(api, storage_module, fake_bucket, gm):
+    import garmin_store
+    assert _connect(api)[1] == 200                     # аккаунт g-1
+    gm.client.user = "g-2"
+    assert _connect(api)[1] == 200                     # аккаунт g-2
+    assert garmin_store.garmin_user_sub(fake_bucket, "g-1") is None
+    assert garmin_store.garmin_user_sub(fake_bucket, "g-2") == SUB
+    _push(api, _file_notice(user="g-1"))
+    _push(api, _perm_notice([], user="g-1"))
+    _push(api, {"deregistrations": [{"userId": "g-1"}]})
+    assert sorted(_process_all(fake_bucket)) == ["unknown_user"] * 3
+    assert _runs(storage_module, fake_bucket) == []
+    assert _body(api(FakeRequest("GET", "/garmin")))["status"] == "connected"
+
+
+def test_old_account_map_pointing_to_us_is_ignored(api, fake_bucket, gm):
+    """Сбой после записи нового подключения, но до освобождения старого
+    аккаунта: карта g-1 ещё ведёт к нам, уведомления о g-1 не трогают g-2."""
+    import garmin_store
+    _connect(api)
+    gm.client.user = "g-2"
+    _connect(api)
+    garmin_store.claim_garmin_user(fake_bucket, "g-1", SUB)   # «не успели освободить»
+    _push(api, {"deregistrations": [{"userId": "g-1"}]})
+    assert _process_all(fake_bucket) == ["unknown_user"]
+    assert _body(api(FakeRequest("GET", "/garmin")))["status"] == "connected"
+
+
+def test_failed_save_keeps_the_previous_account(api, fake_bucket, gm, monkeypatch):
+    import garmin_store
+    _connect(api)
+    gm.client.user = "g-2"
+
+    def broken(data):
+        raise RuntimeError("kms down")
+
+    monkeypatch.setattr(gm.cipher, "encrypt", broken)
+    assert _connect(api)[1] == 500
+    assert garmin_store.garmin_user_sub(fake_bucket, "g-1") == SUB
+    assert garmin_store.read_connection(fake_bucket, SUB)["garmin_user_id"] == "g-1"
+
+
+
+# ── 10.3 Токены: параллельный refresh и неизвестный срок (13.8, 13.11) ───────
+
+def test_refresh_rejected_after_parallel_rotation_uses_new_tokens(api, fake_bucket, gm):
+    import garmin
+    import garmin_client
+    import garmin_store
+    _connect(api)
+    stale = garmin_store.read_credentials(fake_bucket, SUB, gm.cipher)
+
+    def rotated_by_other_task(refresh_token):
+        # параллельная задача успела обновить токены, Garmin отверг старый refresh
+        garmin_store.save_credentials(fake_bucket, SUB,
+                                      {**stale, "access_token": "AT2", "refresh_token": "RT2"},
+                                      gm.cipher)
+        raise garmin_client.GarminAuthError(400, step="refresh")
+
+    gm.client.refresh = rotated_by_other_task
+    fresh = garmin._refresh(fake_bucket, SUB, stale, gm)
+    assert fresh["access_token"] == "AT2"
+    assert garmin_store.read_connection(fake_bucket, SUB)["status"] == "connected"
+
+
+def test_refresh_rejected_for_current_token_needs_reconnect(api, fake_bucket, gm):
+    import garmin
+    import garmin_client
+    import garmin_store
+    _connect(api)
+    current = garmin_store.read_credentials(fake_bucket, SUB, gm.cipher)
+    gm.client.refresh_rejected = True
+    with pytest.raises(garmin_client.GarminAuthError):
+        garmin._refresh(fake_bucket, SUB, current, gm)
+    assert garmin_store.read_connection(fake_bucket, SUB)["status"] == "needs_reconnect"
+
+
+def test_token_response_without_refresh_lifetime_is_not_expired():
+    import garmin_client
+    body = {k: v for k, v in TOKEN_BODY.items() if k != "refresh_token_expires_in"}
+    client, _ = _client({("POST", garmin_client.TOKEN_URL): FakeResponse(200, body)})
+    tokens = client.exchange_code("C", "V", "u")
+    assert tokens["refresh_expires_at"] is None
+
+
+def test_unknown_refresh_lifetime_keeps_connected(api, fake_bucket, gm, monkeypatch):
+    tokens = gm.client._tokens()
+    monkeypatch.setattr(gm.client, "_tokens", lambda now=NOW: {**tokens, "refresh_expires_at": None})
+    _connect(api)
+    assert _body(api(FakeRequest("GET", "/garmin")))["status"] == "connected"
+
+
+
+# ── 10.4 Отключение и удаление при сбое KMS или Garmin (13.4) ────────────────
+
+def _kms_failures():
+    import httpx
+    import garmin_client
+    return [httpx.ReadTimeout("kms timeout"),
+            garmin_client.GarminError(400, "kms decrypt failed"),
+            ValueError("corrupted ciphertext")]
+
+
+@pytest.mark.parametrize("failure", range(3))
+def test_disconnect_survives_kms_failure(api, fake_bucket, gm, monkeypatch, failure):
+    import garmin_store
+    _connect(api)
+    error = _kms_failures()[failure]
+
+    def broken(data):
+        raise error
+
+    monkeypatch.setattr(gm.cipher, "decrypt", broken)
+    result = _body(api(FakeRequest("POST", "/garmin/disconnect")))
+    assert result["status"] == "disconnected" and result["garmin_unreachable"] is True
+    assert garmin_store.garmin_user_sub(fake_bucket, "g-1") is None
+    assert not fake_bucket.blob(f"users/{SUB}/garmin/credentials.json").exists()
+
+
+@pytest.mark.parametrize("failure", range(3))
+def test_erase_survives_kms_failure(api, storage_module, fake_bucket, gm, monkeypatch, failure):
+    _connect(api)
+    _push(api, _file_notice())
+    _process_all(fake_bucket)
+    assert len(_runs(storage_module, fake_bucket)) == 1
+    error = _kms_failures()[failure]
+
+    def broken(data):
+        raise error
+
+    monkeypatch.setattr(gm.cipher, "decrypt", broken)
+    response = api(FakeRequest("POST", "/garmin/erase", {"confirm": "erase"}))
+    assert response[1] == 200 and _body(response)["garmin_unreachable"] is True
+    assert _runs(storage_module, fake_bucket) == []
+    assert not list(fake_bucket.list_blobs(prefix=f"users/{SUB}/garmin/"))
+
+
+
+# ── 10.5 Неисправимое уведомление (13.7) ─────────────────────────────────────
+
+def test_task_has_a_name_and_duplicate_enqueue_is_not_an_error():
+    import garmin_client
+    http = FakeHttp({("POST", "https://cloudtasks.googleapis.com/v2/q"): FakeResponse(200)})
+    queue = garmin_client.TaskQueue("q", "tasks@sa", "https://fn.run.app", http=http,
+                                    token=lambda: "GT")
+    assert queue.enqueue("20261212-ab") is True
+    assert http.calls[0][2]["json"]["task"]["name"] == "q/tasks/20261212-ab"
+    http.routes = {("POST", "https://cloudtasks.googleapis.com/v2/q"): FakeResponse(409)}
+    assert queue.enqueue("20261212-ab") is False
+
+
+def _inbox(fake_bucket):
+    import garmin_store
+    return list(fake_bucket.list_blobs(prefix=garmin_store.GARMIN_INBOX))
+
+
+def test_unparseable_fit_is_dropped_not_retried(api, storage_module, fake_bucket, gm, caplog):
+    _connect(api)
+    gm.client.file = b"not a fit file"
+    _push(api, _file_notice())
+    with caplog.at_level("WARNING"):
+        assert _process_all(fake_bucket) == ["skipped_broken"]
+    assert "не разбирается" in caplog.text
+    assert _inbox(fake_bucket) == []
+    assert not list(fake_bucket.list_blobs(prefix="tmp/garmin/"))
+    assert _runs(storage_module, fake_bucket) == []
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_refused_file_is_dropped(api, fake_bucket, gm, status):
+    import garmin_client
+    _connect(api)
+    error_class = garmin_client.GarminAuthError if status == 403 else garmin_client.GarminError
+
+    def refused(url, access):
+        raise error_class(status, step="download")
+
+    gm.client.download = refused
+    _push(api, _file_notice())
+    assert _process_all(fake_bucket) == ["file_unavailable"]
+    assert _inbox(fake_bucket) == []
+
+
+def test_transient_failure_is_retried_until_the_limit(api, patched_api, fake_bucket, gm,
+                                                      monkeypatch):
+    _connect(api)
+    gm.client.unreachable = True                     # Garmin не отвечает на загрузку
+    _push(api, _file_notice())
+    name = gm.queue.names[-1]
+    monkeypatch.setattr(patched_api, "verify_task_token", lambda r: True)
+
+    def task(retries):
+        return api(FakeRequest("POST", "/garmin/tasks/process", {"inbox": name},
+                               headers={"X-CloudTasks-TaskRetryCount": str(retries)}))
+
+    with pytest.raises(Exception):                   # 500 в Cloud Run: повтор
+        task(3)
+    assert len(_inbox(fake_bucket)) == 1
+    response = task(20)
+    assert response[1] == 200 and _body(response)["outcome"] == "gave_up"
+    assert _inbox(fake_bucket) == []
+
+
+
+# ── 10.6 Временные копии FIT (13.5) ──────────────────────────────────────────
+
+def _garmin_tmp(fake_bucket):
+    return [b.name for b in fake_bucket.list_blobs(prefix=f"tmp/{SUB}/garmin-")]
+
+
+def test_failed_save_drops_the_temporary_copy(api, fake_bucket, gm, monkeypatch):
+    import garmin
+    _connect(api)
+    _push(api, _file_notice())
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("gcs down")
+
+    monkeypatch.setattr(garmin, "save_run", broken)
+    with pytest.raises(RuntimeError):
+        _process_all(fake_bucket)
+    assert _garmin_tmp(fake_bucket) == []
+    assert len(_inbox(fake_bucket)) == 1          # задача повторится
+
+
+def test_saved_run_leaves_no_temporary_copy(api, storage_module, fake_bucket, gm):
+    _connect(api)
+    _push(api, _file_notice())
+    assert _process_all(fake_bucket) == ["created"]
+    assert _garmin_tmp(fake_bucket) == []
+    assert len(_runs(storage_module, fake_bucket)) == 1
+
+
+def test_erase_drops_leftover_temporary_copies(api, fake_bucket, gm):
+    _connect(api)
+    fake_bucket.blob(f"tmp/{SUB}/garmin-1800000000-abcd1234/activity.fit").upload_from_string(b"x")
+    fake_bucket.blob(f"tmp/{SUB}/1800000000-abcd1234/activity.fit").upload_from_string(b"y")
+    assert api(FakeRequest("POST", "/garmin/erase", {"confirm": "erase"}))[1] == 200
+    assert _garmin_tmp(fake_bucket) == []
+    # ручная загрузка в процессе не тронута
+    assert fake_bucket.blob(f"tmp/{SUB}/1800000000-abcd1234/activity.fit").exists()
+
+
+def test_cleanup_old_tmp_understands_garmin_tokens(storage_module, fake_bucket):
+    fake_bucket.blob(f"tmp/{SUB}/garmin-1000-abcd1234/activity.fit").upload_from_string(b"x")
+    assert storage_module.cleanup_old_tmp(fake_bucket, SUB) == 1
+    assert _garmin_tmp(fake_bucket) == []
+
+
+
+# ── 10.7 Гонки с удалением (13.6) ────────────────────────────────────────────
+
+def test_run_saved_during_erase_does_not_survive(api, storage_module, fake_bucket, gm,
+                                                 monkeypatch):
+    """Задача сохраняет пробежку, а удаление проходит между save_run и концом
+    задачи: пробежка из Garmin не остаётся."""
+    import garmin
+    _connect(api)
+    _push(api, _file_notice())
+    real_save = garmin.save_run
+
+    def save_then_erase(*args, **kwargs):
+        result = real_save(*args, **kwargs)
+        monkeypatch.setattr(garmin, "save_run", real_save)
+        assert api(FakeRequest("POST", "/garmin/erase", {"confirm": "erase"}))[1] == 200
+        return result
+
+    monkeypatch.setattr(garmin, "save_run", save_then_erase)
+    assert _process_all(fake_bucket) == ["erased_meanwhile"]
+    assert _runs(storage_module, fake_bucket) == []
+    assert not list(fake_bucket.list_blobs(prefix=f"users/{SUB}/runs/"))
+    assert not list(fake_bucket.list_blobs(prefix=f"users/{SUB}/garmin/"))
+
+
+def _memory_version(ai, sub, facts, version, base):
+    """Версия памяти, записанная «параллельным ходом» поверх base."""
+    import json
+    path = ai.p_ai_memory_ver(sub, version)
+    payload = {"version": version, "is_current": True, "created_at": "2026-12-14T00:00:00Z",
+               "created_by": "api", "author": "athlete", "change_reason": "ход",
+               "supersedes_version": base, "source_thread_id": None, "changes": [],
+               "next_id": len(facts) + 1, "facts": facts}
+    return path, json.dumps(payload)
+
+
+KIND = "health"
+
+
+def test_memory_written_during_erase_is_not_lost(ai_coach_store_module, fake_bucket,
+                                                 monkeypatch):
+    import json
+    ai = ai_coach_store_module
+    fact_g = {"id": "m1", "kind": KIND, "text": "болит ахилл", "status": "active",
+              "garmin": True}
+    fact_new = {"id": "m2", "kind": KIND, "text": "любит утро", "status": "active"}
+    # v1 — с фактом Garmin, текущая
+    path, body = _memory_version(ai, SUB, [fact_g], 1, None)
+    fake_bucket.blob(path).upload_from_string(body)
+    fake_bucket.blob(ai.p_ai_memory_manifest(SUB)).upload_from_string(
+        json.dumps({"current_version": 1, "gcs_object_path": path}))
+    real_commit = ai.commit_version
+    state = {"raced": False}
+
+    def racing_commit(bucket, manifest_path, claim, **kw):
+        written = real_commit(bucket, manifest_path, claim, **kw)
+        if not state["raced"]:
+            # параллельный ход выпустил v3 на базе старой v1 (с фактом Garmin)
+            state["raced"] = True
+            p3, b3 = _memory_version(ai, SUB, [fact_g, fact_new], 3, 2)
+            fake_bucket.blob(p3).upload_from_string(b3)
+            fake_bucket.blob(manifest_path).upload_from_string(
+                json.dumps({"current_version": 3, "gcs_object_path": p3}))
+        return written
+
+    monkeypatch.setattr(ai, "commit_version", racing_commit)
+    deleted = []
+
+    def delete(bucket, p):
+        deleted.append(p)
+        bucket.blob(p).delete()
+        return True
+
+    ai.erase_garmin_ai(fake_bucket, SUB, delete)
+    doc, _ = ai.read_ai_memory(fake_bucket, SUB)
+    assert [f["text"] for f in doc["facts"]] == ["любит утро"]
+    manifest = json.loads(fake_bucket.blob(ai.p_ai_memory_manifest(SUB)).download_as_text())
+    assert fake_bucket.blob(manifest["gcs_object_path"]).exists()
+    assert manifest["gcs_object_path"] not in deleted
+
+
+def test_memory_busy_after_three_races_is_409(api, fake_bucket, gm, monkeypatch):
+    import ai_coach_store
+    import garmin
+
+    def busy(bucket, sub, delete, run_ids=()):
+        raise ai_coach_store.AICoachError("memory_busy")
+
+    monkeypatch.setattr(garmin, "erase_garmin_ai", busy)
+    _connect(api)
+    response = api(FakeRequest("POST", "/garmin/erase", {"confirm": "erase"}))
+    assert response[1] == 409 and _body(response)["error"] == "memory_busy"
+
+
+
+# ── 10.8 ИИ без разрешения: производные данных Garmin (13.1) ─────────────────
+
+def _msg(mid, role, text, **extra):
+    return {"id": mid, "role": role, "text": text, **extra}
+
+
+def test_revoked_consent_drops_garmin_replies_and_their_summary(ai_coach_store_module,
+                                                                fake_bucket):
+    ai = ai_coach_store_module
+    messages = [
+        _msg("1", "athlete", "Как неделя?"),
+        _msg("2", "ai", "Неделя ровная.", thread_summary="Обсудили неделю"),
+        _msg("3", "athlete", "Как вчерашняя пробежка?"),
+        _msg("4", "ai", "Пульс 150 на 12 км.", garmin_data=True,
+             thread_summary="Пульс 150 на пробежке из Garmin"),
+        _msg("5", "athlete", "А что на завтра?"),
+    ]
+    allowed = ai.build_ai_turn(fake_bucket, SUB, {"run_id": None}, messages, garmin_ok=True)
+    assert "Пульс 150" in json.dumps(allowed["history"], ensure_ascii=False)
+    assert allowed["thread_summary"] == "Пульс 150 на пробежке из Garmin"
+
+    turn = ai.build_ai_turn(fake_bucket, SUB, {"run_id": None}, messages, garmin_ok=False)
+    sent = json.dumps(turn["history"], ensure_ascii=False) + turn["system"]
+    assert "Пульс 150" not in sent and "вчерашняя пробежка" not in sent
+    assert "Неделя ровная" in sent
+    assert turn["thread_summary"] == "Обсудили неделю"
+    roles = [h["role"] for h in turn["history"]]
+    assert all(a != b for a, b in zip(roles, roles[1:]))      # реплики чередуются
+
+
+def _seed_past_thread(ai, bucket, title, summary, garmin):
+    thread = ai.create_ai_thread(bucket, SUB, title)
+    ai.append_ai_message(bucket, SUB, thread["id"], "athlete", "Вопрос")
+    ai.append_ai_message(bucket, SUB, thread["id"], "ai", "Ответ",
+                         {"thread_summary": summary, "garmin_data": garmin})
+    return thread
+
+
+def test_past_thread_summaries_from_garmin_replies_are_hidden(ai_coach_store_module,
+                                                              fake_bucket):
+    ai = ai_coach_store_module
+    _seed_past_thread(ai, fake_bucket, "Пульс", "Пульс 150 из Garmin", True)
+    _seed_past_thread(ai, fake_bucket, "Отпуск", "Отпуск в ноябре", False)
+    turn = ai.build_ai_turn(fake_bucket, SUB, {"run_id": None}, [], garmin_ok=False)
+    assert "Пульс 150 из Garmin" not in turn["data"]
+    assert "Отпуск в ноябре" in turn["data"]
+    allowed = ai.build_ai_turn(fake_bucket, SUB, {"run_id": None}, [], garmin_ok=True)
+    assert "Пульс 150 из Garmin" in allowed["data"]
+
+
+def test_garmin_memory_facts_hidden_without_consent_but_kept(api, patched_api,
+                                                             ai_coach_store_module,
+                                                             fake_bucket, llm):
+    """Сценарий «Согласие снято» (память): факт с пометкой Garmin модели не
+    уходит — ни в ход, ни в предпросмотр, — но в карточке памяти остаётся."""
+    ai = ai_coach_store_module
+    facts = [{"id": "m1", "kind": "health", "text": "пульс покоя 48 по Garmin",
+              "status": "active", "garmin": True},
+             {"id": "m2", "kind": "life", "text": "работает посменно", "status": "active"}]
+    path, body = _memory_version(ai, SUB, facts, 1, None)
+    fake_bucket.blob(path).upload_from_string(body)
+    fake_bucket.blob(ai.p_ai_memory_manifest(SUB)).upload_from_string(
+        json.dumps({"current_version": 1, "gcs_object_path": path}))
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-test")
+
+    preview = _body(api(FakeRequest("GET", "/advise/preview")))
+    assert "пульс покоя 48" not in preview["prompt"]
+    assert "работает посменно" in preview["prompt"]
+    thread = _thread(api)
+    api(FakeRequest("POST", f"/ai-coach/threads/{thread['id']}/messages", {"text": "Привет"}))
+    assert "пульс покоя 48" not in llm[0] and "работает посменно" in llm[0]
+    doc, _ = ai.read_ai_memory(fake_bucket, SUB)
+    assert "пульс покоя 48 по Garmin" in [f["text"] for f in doc["facts"]]
+
+
+
+# ── 10.9 Разбор пробежки из Garmin без разрешения (13.3) ─────────────────────
+
+def test_thread_on_garmin_run_cannot_be_created_without_consent(api, patched_api,
+                                                                storage_module, fake_bucket):
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-test")
+    _seed_garmin_run(storage_module, fake_bucket)
+    response = api(FakeRequest("POST", "/ai-coach/threads", {"run_id": 7}))
+    assert response[1] == 409 and _body(response)["error"] == "garmin_ai_not_allowed"
+    assert _body(response)["reason"] == "consent"
+
+
+def test_question_in_garmin_run_thread_is_409_after_consent_revoked(
+        api, patched_api, storage_module, garmin_store_module, fake_bucket, llm):
+    patched_api.write_llm_config_version(fake_bucket, "anthropic", "claude-test", "sk-test")
+    garmin_store_module.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    _seed_garmin_run(storage_module, fake_bucket)
+    response = api(FakeRequest("POST", "/ai-coach/threads", {"run_id": 7}))
+    assert response[1] == 201
+    thread = _body(response)["thread"]
+    url = f"/ai-coach/threads/{thread['id']}/messages"
+    assert api(FakeRequest("POST", url, {"text": "Как пробежка?"}))[1] == 201
+    garmin_store_module.write_consent(fake_bucket, SUB, False, "2026-12-13", "athlete")
+    used = patched_api.read_advice_usage(fake_bucket, SUB).get("count", 0)
+    response = api(FakeRequest("POST", url, {"text": "А пульс?"}))
+    assert response[1] == 409 and _body(response)["error"] == "garmin_ai_not_allowed"
+    assert patched_api.read_advice_usage(fake_bucket, SUB).get("count", 0) == used
+    assert len(llm) == 1
+
+
+def test_ordinary_thread_still_works_without_consent(api, patched_api, storage_module,
+                                                     fake_bucket, llm):
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-test")
+    _seed_garmin_run(storage_module, fake_bucket)
+    storage_module.save_run(fake_bucket, SUB, {"id": 3, "date": "2026-05-02", "dist": 5.0})
+    response = api(FakeRequest("POST", "/ai-coach/threads", {"run_id": 3}))
+    assert response[1] == 201
+    thread = _body(response)["thread"]
+    response = api(FakeRequest("POST", f"/ai-coach/threads/{thread['id']}/messages",
+                               {"text": "Как пробежка?"}))
+    assert response[1] == 201
+
+
+
+# ── 10.10 Следы Garmin (13.2) ────────────────────────────────────────────────
+
+def test_carried_summary_carries_the_garmin_flag(api, patched_api, ai_coach_store_module,
+                                                 garmin_store_module, fake_bucket, llm):
+    """Сценарий «Краткое содержание перенесено»: модель не дала нового
+    содержания, прежнее — из реплики с данными Garmin."""
+    ai = ai_coach_store_module
+    patched_api.write_llm_config_version(fake_bucket, "anthropic", "claude-test", "sk-test")
+    garmin_store_module.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    thread = _thread(api)
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "Как пробежка?")
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "Пульс 150.",
+                         {"thread_summary": "Пульс 150 из Garmin", "garmin_data": True})
+    body = _body(api(FakeRequest("POST", f"/ai-coach/threads/{thread['id']}/messages",
+                                 {"text": "А что завтра?"})))
+    answer = body["messages"][1]
+    assert answer["thread_summary"] == "Пульс 150 из Garmin"
+    assert answer["garmin_data"] is True
+
+
+def test_new_summary_does_not_inherit_the_flag(api, patched_api, ai_coach_store_module,
+                                               garmin_store_module, fake_bucket, monkeypatch):
+    ai = ai_coach_store_module
+    patched_api.write_llm_config_version(fake_bucket, "anthropic", "claude-test", "sk-test")
+    garmin_store_module.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    monkeypatch.setattr(patched_api, "call_llm", lambda *a, **k: {
+        "text": json.dumps({"reply": "Ок.", "summary": "Про завтра"}, ensure_ascii=False),
+        "input_tokens": 1, "output_tokens": 1})
+    thread = _thread(api)
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "Как пробежка?")
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "Пульс 150.",
+                         {"thread_summary": "Пульс 150 из Garmin", "garmin_data": True})
+    body = _body(api(FakeRequest("POST", f"/ai-coach/threads/{thread['id']}/messages",
+                                 {"text": "А что завтра?"})))
+    assert body["messages"][1]["garmin_data"] is False
+
+
+def test_plan_draft_from_garmin_outline_is_flagged(ai_coach_store_module, fake_bucket):
+    ai = ai_coach_store_module
+    thread = ai.create_ai_thread(fake_bucket, SUB, None, kind="plan")
+    brief = ai.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "Бриф",
+                                 {"brief": {"goal": "10к"}, "garmin_data": True})
+    outline = {"id": "x", "outline": {"brief_message_id": brief["id"]}}
+    assert ai.plan_draft_garmin(fake_bucket, SUB, thread["id"], outline) is True
+    plain = ai.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "Бриф 2",
+                                 {"brief": {"goal": "21к"}})
+    assert ai.plan_draft_garmin(fake_bucket, SUB, thread["id"], plain) is False
+    assert ai.plan_draft_garmin(fake_bucket, SUB, thread["id"],
+                                {"id": "y", "garmin_data": True}) is True
+
+
+def test_erase_rewrites_garmin_run_thread_and_keeps_athlete_words(
+        api, storage_module, ai_coach_store_module, fake_bucket, gm):
+    """Сценарий «Разбор пробежки из Garmin»."""
+    ai = ai_coach_store_module
+    _connect(api)
+    _push(api, _file_notice())
+    assert _process_all(fake_bucket) == ["created"]
+    run = next(r for r in _runs(storage_module, fake_bucket) if r.get("source") == "garmin")
+    thread = ai.create_ai_thread(fake_bucket, SUB, None, run=run)
+    assert thread["kind"] == "run" and thread["run_id"] == run["id"]
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "Болело колено")
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "Пульс 150.",
+                         {"garmin_data": True})
+    other = ai.create_ai_thread(fake_bucket, SUB, "Отпуск")
+
+    response = api(FakeRequest("POST", "/garmin/erase", {"confirm": "erase"}))
+    assert response[1] == 200
+    assert _body(response)["erased"]["ai_threads"] == 1
+    card = ai.read_ai_thread(fake_bucket, SUB, thread["id"])
+    assert (card["title"], card["run_id"], card["kind"]) == ("Разбор", None, "general")
+    texts = [m["text"] for m in ai.read_ai_messages(fake_bucket, SUB, thread["id"])]
+    assert texts == ["Болело колено"]
+    assert ai.read_ai_thread(fake_bucket, SUB, other["id"])["title"] == "Отпуск"
+
+
+
+# ── 10.11 Местная дата из FIT (13.10) ────────────────────────────────────────
+
+@pytest.fixture(name="fit_generator")
+def _fit_generator_fixture():
+    from conftest import fit_generator
+    return fit_generator()
+
+
+def test_night_run_gets_the_local_date(fit_generator):
+    """Сценарий «Ночная пробежка»: старт 01:30 по Москве = 22:30 UTC накануне."""
+    from datetime import datetime
+    import fit_parser
+    fit = fit_generator.build_activity(start=datetime(2026, 5, 1, 22, 30),
+                                       local_offset_sec=3 * 3600)
+    parsed = fit_parser.parse_fit_file(fit)
+    assert parsed["date"] == "2026-05-02"
+    assert parsed["summary"]["start_time"] == "2026-05-01T22:30:00Z"   # дубли — по UTC
+
+
+def test_fit_without_offset_keeps_utc_date(fit_generator):
+    """Сценарий «FIT без смещения»."""
+    from datetime import datetime
+    import fit_parser
+    fit = fit_generator.build_activity(start=datetime(2026, 5, 1, 22, 30))
+    assert fit_parser.parse_fit_file(fit)["date"] == "2026-05-01"
+
+
+@pytest.mark.parametrize("offset,date", [(-5 * 3600, "2026-05-01"),
+                                         (3 * 3600 + 7, "2026-05-02"),    # секунды — шум
+                                         (20 * 3600, "2026-05-01")])      # не пояс — UTC
+def test_local_offset_edge_cases(fit_generator, offset, date):
+    from datetime import datetime
+    import fit_parser
+    fit = fit_generator.build_activity(start=datetime(2026, 5, 1, 22, 30),
+                                       local_offset_sec=offset)
+    assert fit_parser.parse_fit_file(fit)["date"] == date
+
+
+def test_committed_fit_samples_keep_their_dates():
+    import fit_parser
+    from conftest import REPO
+    for name, date in (("synthetic_activity.fit", "2026-05-01"),
+                       ("synthetic_other_watch.fit", "2026-11-23")):
+        data = (REPO / "tests" / "fixtures" / name).read_bytes()
+        assert fit_parser.parse_fit_file(data)["date"] == date
+
+
+def test_garmin_night_run_is_saved_under_the_local_date(api, storage_module, fake_bucket, gm,
+                                                        fit_generator):
+    from datetime import datetime
+    _connect(api)
+    gm.client.file = fit_generator.build_activity(start=datetime(2026, 5, 1, 22, 30),
+                                                  local_offset_sec=3 * 3600)
+    _push(api, _file_notice())
+    assert _process_all(fake_bucket) == ["created"]
+    assert [r["date"] for r in _runs(storage_module, fake_bucket)] == ["2026-05-02"]

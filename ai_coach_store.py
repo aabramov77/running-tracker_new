@@ -185,9 +185,10 @@ def list_ai_threads(bucket, sub):
     return threads
 
 
-def past_ai_threads(bucket, sub, exclude_id=None, limit=AI_PAST_THREADS):
+def past_ai_threads(bucket, sub, exclude_id=None, limit=AI_PAST_THREADS, garmin_ok=True):
     """Последние limit разборов, кроме exclude_id: название, время и краткое
-    содержание (#82). Скрытые не берутся.
+    содержание (#82). Скрытые не берутся. garmin_ok=False (#107, 13.1) —
+    краткое содержание из реплики с данными Garmin не отдаётся.
 
     Содержание лежит в последней реплике тренера: при записи ответа оно
     переносится из прежней, если модель нового не дала. Поэтому на разбор —
@@ -205,6 +206,8 @@ def past_ai_threads(bucket, sub, exclude_id=None, limit=AI_PAST_THREADS):
     result = []
     for (tid, ids), card, mid in zip(picked, cards, last_ai):
         answer = next(answers) if mid else None
+        if not garmin_ok and (answer or {}).get("garmin_data"):
+            answer = None
         result.append({"id": tid, "title": (card or {}).get("title") or "Разбор",
                        "last_ts": _message_ts(ids[-1]),
                        "summary": (answer or {}).get("thread_summary") or ""})
@@ -269,8 +272,12 @@ def clean_thread_summary(value):
 
 def latest_thread_summary(messages):
     """Самое свежее краткое содержание разбора; "" — его ещё нет."""
-    return next((m["thread_summary"] for m in reversed(messages)
-                 if m.get("role") == "ai" and m.get("thread_summary")), "")
+    return (_summary_message(messages) or {}).get("thread_summary", "")
+
+
+def _summary_message(messages):
+    return next((m for m in reversed(messages)
+                 if m.get("role") == "ai" and m.get("thread_summary")), None)
 
 
 def ai_history(messages, budget=AI_HISTORY_CHARS):
@@ -508,6 +515,16 @@ class PlanDraftIncomplete(Exception):
     """Модель не дала всех недель куска и после повтора (llm_bad_draft)."""
 
 
+def plan_draft_garmin(bucket, sub, thread_id, message):
+    """Каркас или бриф черновика получены в ходе с данными Garmin (13.2):
+    реплика с черновиком тоже несёт garmin_data."""
+    if message.get("garmin_data"):
+        return True
+    ref = outline_brief_id(message)
+    source = read_ai_message(bucket, sub, thread_id, ref) if ref else None
+    return bool((source or {}).get("garmin_data"))
+
+
 def plan_draft_brief(bucket, sub, thread_id, message):
     """Бриф, к которому относится каркас реплики; None — его нет."""
     if message.get("brief"):
@@ -684,6 +701,21 @@ def mark_draft_states(bucket, sub, thread_id, messages):
     return messages
 
 
+def without_garmin_replies(messages):
+    """Переписка без реплик модели с данными Garmin (#107, 13.1) и без
+    вопросов, на которые они отвечали: вопрос без ответа модели не нужен, а
+    реплики должны чередоваться. Краткое содержание из таких реплик тоже
+    выпадает — его ищут в оставшихся."""
+    kept = []
+    for message in messages:
+        if message.get("role") == "ai" and message.get("garmin_data"):
+            if kept and kept[-1].get("role") == "athlete":
+                kept.pop()
+            continue
+        kept.append(message)
+    return kept
+
+
 GARMIN_MEMORY_NOTE = (
     "\n\nВ данных этого хода есть тренировки из Garmin. В память (memory) записывай "
     "только то, что спортсмен сказал сам: здоровье, обстоятельства, предпочтения, "
@@ -708,6 +740,8 @@ def build_ai_turn(bucket, sub, thread, messages, run=None, garmin_ok=True):
     Garmin, а память в таком ходе пополняется только сказанным спортсменом.
     """
     ctx = build_llm_context(bucket, sub, garmin_ok=garmin_ok)
+    if not garmin_ok:
+        messages = without_garmin_replies(messages)
     all_runs, _ = garmin_filtered_runs(read_runs(bucket, sub), garmin_ok)
     own = {r.get("id"): r for r in all_runs if not r.get("deleted", False)}
     focus_ids = [rid for rid in ai_focus_run_ids(thread, messages, run and run["id"])
@@ -733,8 +767,10 @@ def build_ai_turn(bucket, sub, thread, messages, run=None, garmin_ok=True):
     if ctx["garmin_included"]:
         instructions += GARMIN_MEMORY_NOTE
     data = coach_chat_data(format_context_for_llm(ctx), blocks, side_text,
-                           format_memory_block(memory_facts(memory)),
-                           format_past_threads(past_ai_threads(bucket, sub, thread.get("id"))),
+                           format_memory_block([f for f in memory_facts(memory)
+                                                if garmin_ok or not f.get("garmin")]),
+                           format_past_threads(past_ai_threads(bucket, sub, thread.get("id"),
+                                                               garmin_ok=garmin_ok)),
                            format_thread_start(summary) if cut else "")
     return {
         "ctx": ctx,
@@ -742,6 +778,9 @@ def build_ai_turn(bucket, sub, thread, messages, run=None, garmin_ok=True):
         "memory": memory,
         "memory_version": memory_version,
         "thread_summary": summary,
+        # Краткое содержание из реплики с данными Garmin: перенесённое в новую
+        # реплику, оно переносит и признак (13.2)
+        "thread_summary_garmin": bool((_summary_message(messages) or {}).get("garmin_data")),
         "focus_run_ids": focus_ids,
         "plan_window": window,
         "instructions": instructions,
@@ -1236,57 +1275,105 @@ def _garmin_reply_paths(bucket, sub):
             if isinstance(msg, dict) and msg.get("garmin_data")]
 
 
+def _neutralize_garmin_threads(bucket, sub, run_ids):
+    """Карточки разборов у пробежек из Garmin → «Разбор» без run_id, вид
+    general (13.2). Заголовок и привязка взяты из пробежки Garmin; перезапись
+    на месте — часть стирания по исключению versioned-storage, прежний вид
+    не хранится. Реплики спортсмена остаются. → сколько карточек
+    перезаписано."""
+    if not run_ids:
+        return 0
+    root = p_ai_root(sub)
+    paths = [b.name for b in bucket.list_blobs(prefix=root)
+             if b.name.endswith("/thread.json")
+             and _AI_THREAD_ID_RE.match(b.name[len(root):].partition("/")[0])]
+    done = 0
+    for path in paths:
+        blob = bucket.get_blob(path)
+        card = json.loads(blob.download_as_text()) if blob else None
+        if isinstance(card, dict) and card.get("run_id") in run_ids:
+            card.update(title="Разбор", run_id=None, kind="general")
+            # Карточка после создания не меняется; предусловие — на случай
+            # параллельного удаления того же пользователя (повтор безопасен)
+            blob.upload_from_string(_dumps(card), content_type="application/json",
+                                    if_generation_match=blob.generation)
+            done += 1
+    return done
+
+
 def _has_garmin_fact(payload):
     return isinstance(payload, dict) and any(
         isinstance(f, dict) and f.get("garmin") for f in payload.get("facts") or [])
 
 
-def erase_garmin_ai(bucket, sub, delete):
-    """Стирает данные Garmin из ИИ-тренера → {"ai_replies": n, "memory_versions": m}.
+def erase_garmin_ai(bucket, sub, delete, run_ids=()):
+    """Стирает данные Garmin из ИИ-тренера → {"ai_replies": n,
+    "ai_threads": k, "memory_versions": m}.
 
     delete(bucket, path) — физическое удаление (garmin_store._garmin_delete).
+    run_ids — стираемые пробежки из Garmin: карточки разборов, открытых у
+    них, перезаписываются как обычный «Разбор» (решение 13.2).
     Память: новая версия с текущими фактами без пометки garmin (автор
     garmin-erase), затем удаляются все версии, где такие факты есть. История
     памяти дальше читается без удалённых версий (version_chain их пропускает).
     Повторный запуск безопасен."""
     replies = sum(bool(delete(bucket, path)) for path in _garmin_reply_paths(bucket, sub))
+    threads = _neutralize_garmin_threads(bucket, sub, set(run_ids))
+    erased = set()
+    # Параллельный ход может выпустить новую версию памяти с фактами Garmin,
+    # пока идёт удаление (решение 13.6б). Поэтому удаляются только версии
+    # СТАРШЕ чистой текущей: более новая может оказаться в манифесте в любой
+    # момент, и её удаление оставило бы манифест без объекта. Если за это
+    # время появилась новая версия — шаг повторяется поверх неё.
+    for _ in range(GARMIN_ERASE_MEMORY_ATTEMPTS):
+        manifest = _read_json(bucket, p_ai_memory_manifest(sub))
+        if not manifest:
+            return {"ai_replies": replies, "ai_threads": threads, "memory_versions": len(erased)}
+        if _has_garmin_fact(_read_json(bucket, manifest["gcs_object_path"])):
+            manifest = _commit_memory_without_garmin(bucket, sub)
+        clean = manifest["current_version"]
+        # Версии, не попавшие в манифест, тоже: их объекты содержат те же факты.
+        prefix = p_ai_memory_ver(sub, 0).rsplit("/v0/", 1)[0] + "/v"
+        for blob in bucket.list_blobs(prefix=prefix):
+            number = _memory_version_number(blob.name, prefix)
+            if number is not None and number < clean and blob.name not in erased \
+                    and _has_garmin_fact(_read_json(bucket, blob.name)):
+                if delete(bucket, blob.name):
+                    erased.add(blob.name)
+        latest = _read_json(bucket, p_ai_memory_manifest(sub)) or {}
+        if latest.get("current_version") == clean:
+            return {"ai_replies": replies, "ai_threads": threads, "memory_versions": len(erased)}
+    raise AICoachError("memory_busy")
 
-    manifest = _read_json(bucket, p_ai_memory_manifest(sub))
-    if not manifest:
-        return {"ai_replies": replies, "memory_versions": 0}
-    current = manifest["current_version"]
-    numbers = list(range(1, current + 1))
-    payloads = dict(zip(numbers, _load_json_objects(
-        bucket, [p_ai_memory_ver(sub, v) for v in numbers], skip_broken=True)))
-    tainted = [v for v, p in payloads.items() if _has_garmin_fact(p)]
-    if not tainted:
-        return {"ai_replies": replies, "memory_versions": 0}
 
-    if current in tainted:
-        now = datetime.utcnow().isoformat() + "Z"
+def _memory_version_number(name, prefix):
+    """…/memory/v{n}/memory.json → n; чужой объект → None."""
+    head = name[len(prefix):].split("/", 1)[0]
+    return int(head) if head.isdigit() else None
 
-        def claim(version, base):
-            prev = _memory_doc(_read_json(bucket, p_ai_memory_ver(sub, base)) if base else None)
-            facts = [f for f in prev["facts"] if not f.get("garmin")]
-            path = p_ai_memory_ver(sub, version)
-            payload = {"version": version, "is_current": True, "created_at": now,
-                       "created_by": GARMIN_ERASE_AUTHOR, "author": GARMIN_ERASE_AUTHOR,
-                       "change_reason": "удаление данных из Garmin",
-                       "supersedes_version": base or None, "source_thread_id": None,
-                       "changes": [], "next_id": prev["next_id"], "facts": facts}
-            if not create_json(bucket, path, payload):
-                return None
-            return ({"current_version": version, "gcs_object_path": path, "updated_at": now,
-                     "created_by": GARMIN_ERASE_AUTHOR, "author": GARMIN_ERASE_AUTHOR,
-                     "checksum": hashlib.sha256(_dumps(payload).encode()).hexdigest()},
-                    payload)
 
-        written = commit_version(bucket, p_ai_memory_manifest(sub), claim)
-        # Пока писали, могла появиться ещё версия: её проверяем вместе со всеми.
-        if _has_garmin_fact(written):
-            raise AICoachError("memory_busy")
-    # Версии, не попавшие в манифест, тоже: их объекты содержат те же факты.
-    for blob in bucket.list_blobs(prefix=p_ai_memory_ver(sub, 0).rsplit("/v0/", 1)[0] + "/v"):
-        if _has_garmin_fact(_read_json(bucket, blob.name)):
-            delete(bucket, blob.name)
-    return {"ai_replies": replies, "memory_versions": len(tainted)}
+GARMIN_ERASE_MEMORY_ATTEMPTS = 3
+
+
+def _commit_memory_without_garmin(bucket, sub):
+    """Новая версия памяти с текущими фактами без пометки garmin (автор
+    garmin-erase) → манифест."""
+    now = datetime.utcnow().isoformat() + "Z"
+
+    def claim(version, base):
+        prev = _memory_doc(_read_json(bucket, p_ai_memory_ver(sub, base)) if base else None)
+        facts = [f for f in prev["facts"] if not f.get("garmin")]
+        path = p_ai_memory_ver(sub, version)
+        payload = {"version": version, "is_current": True, "created_at": now,
+                   "created_by": GARMIN_ERASE_AUTHOR, "author": GARMIN_ERASE_AUTHOR,
+                   "change_reason": "удаление данных из Garmin",
+                   "supersedes_version": base or None, "source_thread_id": None,
+                   "changes": [], "next_id": prev["next_id"], "facts": facts}
+        if not create_json(bucket, path, payload):
+            return None
+        manifest = {"current_version": version, "gcs_object_path": path, "updated_at": now,
+                    "created_by": GARMIN_ERASE_AUTHOR, "author": GARMIN_ERASE_AUTHOR,
+                    "checksum": hashlib.sha256(_dumps(payload).encode()).hexdigest()}
+        return manifest, manifest
+
+    return commit_version(bucket, p_ai_memory_manifest(sub), claim)

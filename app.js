@@ -7083,17 +7083,33 @@ async function loadGarmin() {
 const GARMIN_STATUS_TEXT = {
   not_connected: 'Не подключён.',
   connected: 'Подключено',
-  paused: 'Подключено, но передача тренировок выключена в Garmin Connect. Включите доступ для Running Tracker в настройках аккаунта Garmin Connect (раздел о подключённых приложениях и обмене данными).',
+  pending: 'Подключено. Garmin передаёт права доступа — это займёт несколько секунд.',
+  paused:'Подключено, но передача тренировок выключена в Garmin Connect. Включите доступ для Running Tracker в настройках аккаунта Garmin Connect (раздел о подключённых приложениях и обмене данными).',
   needs_reconnect: 'Доступ к Garmin истёк — подключите аккаунт заново.',
   disconnected: 'Отключено. Тренировки из Garmin, полученные раньше, остаются в журнале.',
 };
 
+// pending (права ещё не пришли от Garmin): несколько раз переспрашиваем статус
+const GARMIN_PENDING_POLLS = 6;
+const GARMIN_PENDING_POLL_MS = 5000;
+let garminPendingPolls = 0;
+let garminPendingTimer = null;
+
+function scheduleGarminPendingPoll(status) {
+  if (status !== 'pending') { garminPendingPolls = 0; return; }
+  if (garminPendingTimer || garminPendingPolls >= GARMIN_PENDING_POLLS) return;
+  garminPendingPolls += 1;
+  garminPendingTimer = setTimeout(() => { garminPendingTimer = null; loadGarmin(); },
+                                  GARMIN_PENDING_POLL_MS);
+}
+
 function renderGarmin() {
   const g = GARMIN || {};
   const status = g.status || 'not_connected';
+  scheduleGarminPendingPoll(status);
   const since = g.connected_at && status === 'connected'
     ? ` с ${new Date(g.connected_at).toLocaleDateString('ru-RU')}` : '';
-  const linked = ['connected', 'paused', 'needs_reconnect'].includes(status);
+  const linked = ['connected', 'pending', 'paused', 'needs_reconnect'].includes(status);
   const buttons = [
     !linked || status === 'needs_reconnect'
       ? `<button class="btn-primary" onclick="garminConnect()" ${garminBusy ? 'disabled' : ''}>Подключить Garmin</button>` : '',

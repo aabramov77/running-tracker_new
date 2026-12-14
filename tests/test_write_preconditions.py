@@ -25,7 +25,7 @@ def _token(sub):
 
 # Временные tmp/ пишутся и удаляются без предусловия: это не бизнес-данные.
 TMP_WRITERS = {"write_parsed_fit_to_tmp"}
-TMP_DELETERS = {"cleanup_old_tmp", "_drop_tmp_fit"}
+TMP_DELETERS = {"cleanup_old_tmp", "_drop_tmp_fit", "drop_tmp_fit"}
 # Garmin (#107): токены, карта аккаунтов, очередь и стирание данных из Garmin
 # по запросу — явное исключение (CLAUDE.md, спека versioned-storage). Все
 # такие удаления идут через одну функцию garmin_store.

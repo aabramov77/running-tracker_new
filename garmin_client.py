@@ -90,11 +90,14 @@ class GarminClient:
         now = int(self.clock())
         if not data.get("access_token") or not data.get("refresh_token"):
             raise GarminError(response.status_code, "garmin token response incomplete", step=step)
+        # Нет срока refresh-токена — срок неизвестен (None), а не «истёк
+        # сейчас»: needs_reconnect тогда только по отказу Garmin (решение 13.11)
+        refresh_in = data.get("refresh_token_expires_in")
         return {
             "access_token": data["access_token"],
             "access_expires_at": now + int(data.get("expires_in") or 0),
             "refresh_token": data["refresh_token"],
-            "refresh_expires_at": now + int(data.get("refresh_token_expires_in") or 0),
+            "refresh_expires_at": now + int(refresh_in) if refresh_in else None,
             "refresh_issued_at": now,
         }
 
@@ -201,13 +204,16 @@ class TaskQueue:
         self.token = token
 
     def enqueue(self, inbox_name):
+        """Задача с именем по элементу очереди: повторная постановка того же
+        элемента не создаёт вторую задачу (Cloud Tasks отвечает 409 — это
+        «уже стоит», решение 13.7). → True — поставлена сейчас."""
         if not (self.queue and self.service_account and self.target):
             raise GarminError(None, "task queue not configured")
         body = base64.b64encode(json.dumps({"inbox": inbox_name}).encode()).decode()
         response = self.http.post(
             f"https://cloudtasks.googleapis.com/v2/{self.queue}/tasks",
             headers={"Authorization": f"Bearer {self.token()}"},
-            json={"task": {"httpRequest": {
+            json={"task": {"name": f"{self.queue}/tasks/{inbox_name}", "httpRequest": {
                 "url": self.target.rstrip("/") + "/garmin/tasks/process",
                 "httpMethod": "POST",
                 "headers": {"Content-Type": "application/json"},
@@ -215,5 +221,8 @@ class TaskQueue:
                 "oidcToken": {"serviceAccountEmail": self.service_account,
                               "audience": self.target},
             }}})
+        if response.status_code == 409:
+            return False
         if response.status_code >= 300:
             raise GarminError(response.status_code, "task enqueue failed")
+        return True
