@@ -2323,3 +2323,12 @@ def test_ai_answer_notes_when_garmin_runs_were_left_out():
     assert "showTab('profile')" in got[0]
     assert "showTab" not in got[1]
     assert "garmin_ai_not_allowed" in _fn(js, "aiErrorText")
+
+
+def test_openai_offers_gpt_5_6_and_gpt_6_luna():
+    """add-gpt-6-luna: у OpenAI две модели, по умолчанию — первая."""
+    import re
+    js = APP_JS.read_text(encoding="utf-8")
+    block = re.search(r"const LLM_MODELS = \{(.*?)\n\};", js, re.S).group(1)
+    openai = re.search(r"openai: \[(.*?)\]", block, re.S).group(1)
+    assert re.findall(r"id: '([^']+)'", openai) == ["gpt-5.6-luna", "gpt-6-luna"]

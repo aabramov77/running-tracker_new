@@ -3697,6 +3697,7 @@ function todayLoadHtml() {
 const LLM_MODELS = {
   openai: [
     { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
+    { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
   ],
   deepseek: [
     { id: 'deepseek-v4-pro', label: 'DeepSeek V4-Pro' },
