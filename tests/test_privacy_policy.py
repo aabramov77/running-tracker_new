@@ -144,3 +144,17 @@ def test_help_faq_links_policy_in_new_tab():
     faq = re.search(r'<section class="card help-section" id="help-faq">(.*?)</section>',
                     html, re.S).group(1)
     assert re.search(r'<a href="privacy\.html" target="_blank" rel="noopener">', faq)
+
+
+TERMS = {"ru": "terms.html", "en": "terms-en.html"}
+
+
+@pytest.mark.parametrize("lang", PAGES)
+def test_policy_links_terms_and_lists_acceptance(lang):
+    """#111: политика ссылается на соглашение на своём языке и называет запись
+    о его принятии среди хранимых данных."""
+    html = _page(lang)
+    assert f'href="{TERMS[lang]}"' in html
+    data = re.search(r'<section id="data">(.*?)</section>', html, re.S).group(1)
+    assert f'href="{TERMS[lang]}"' in data
+    assert ("какую редакцию вы приняли" if lang == "ru" else "which revision you accepted") in data

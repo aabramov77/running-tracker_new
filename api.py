@@ -34,7 +34,8 @@ import garmin
 from config import (ADMIN_DAILY_AI_COACH_LIMIT, BUCKET_NAME, CLIENT_ID,
                     DAILY_AI_COACH_LIMIT, GARMIN_CLIENT_ID, GARMIN_PUSH_KEY,
                     GARMIN_TASKS_SA, GARMIN_TASKS_URL, LLM_DEFAULT_EFFORT, LLM_EFFORT_LEVELS,
-                    MAX_FIT_BODY_BYTES, MAX_JSON_BODY_BYTES, PRIVACY_REVISION)
+                    MAX_FIT_BODY_BYTES, MAX_JSON_BODY_BYTES, PRIVACY_REVISION,
+                    TERMS_REVISION)
 from domain import personal_bests
 from fit_parser import _fmt_pace, parse_fit_file
 from garmin_client import GarminError
@@ -82,6 +83,7 @@ from storage import (EntityDeleted,
                      set_user_status, update_plan_meta,
                      write_athlete_version, write_llm_config_version,
                      write_parsed_fit_to_tmp)
+import terms_store
 from weather import clean_geocode_query, geocode
 
 
@@ -1573,6 +1575,18 @@ def _garmin_erase(c, sub):
         return jresp({"error": "memory_busy"}, 409)
 
 
+TERMS_ACCEPT_PATH = "/terms/accept"
+
+
+def h_terms_accept(c):
+    """POST /terms/accept {revision} — принять текущую редакцию соглашения (#111)."""
+    revision = c.body().get("revision")
+    if revision != TERMS_REVISION:
+        return jresp({"error": "terms_revision_mismatch", "terms_revision": TERMS_REVISION}, 409)
+    terms_store.accept(c.bucket, c.sub, c.user.get("email"), revision)
+    return jresp({"ok": True, "terms": {"current": TERMS_REVISION, "accepted": revision}}, 200)
+
+
 GARMIN_PUSH_RE = re.compile(r"^/garmin/push/([A-Za-z0-9_-]{16,256})$")
 GARMIN_TASK_PATH = "/garmin/tasks/process"
 
@@ -1807,8 +1821,24 @@ def handle_request(request):
                       "email": user.get("email"), "name": user.get("name"),
                       "is_coach": bool(user.get("is_coach")),
                       "coach": current_coach(bucket, user["sub"]),
-                      "garmin": user["status"] == "approved" and garmin_visible(bucket, user)},
+                      "garmin": user["status"] == "approved" and garmin_visible(bucket, user),
+                      "terms": terms_store.terms_status(bucket, user["sub"])},
                      200)
+
+    # Принятие соглашения (#111) тоже вне таблицы: принимать нужно и с заявкой
+    # на рассмотрении, и до принятия, когда остальное API закрыто.
+    if path == TERMS_ACCEPT_PATH:
+        if request.method != "POST":
+            return jresp({"error": "Method not allowed"}, 405, {"Allow": "POST"})
+        try:
+            return h_terms_accept(Ctx(request, bucket, user, ()))
+        except StorageBusy:
+            return jresp({"error": "storage_busy"}, 503)
+
+    # Без принятия текущей редакции соглашения закрыто всё остальное — при любом
+    # статусе и роли, до проверки одобрения и до разбора пути (#111).
+    if not terms_store.has_accepted_current(bucket, user["sub"]):
+        return jresp({"error": "terms_not_accepted", "terms_revision": TERMS_REVISION}, 403)
 
     # Не одобрен → 403 на всё остальное, ещё до разбора маршрута: иначе по коду
     # ответа можно было бы перебирать существующие пути.

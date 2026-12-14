@@ -13,7 +13,7 @@
 <meta property="og:title" content="Running Tracker — план, журнал и ИИ-тренер для бегуна">
 <meta property="og:description" content="План к забегу, журнал пробежек из Garmin, нагрузка по темпу и пульсу и ИИ-тренер, который видит ваши данные.">
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=43">
+<link rel="stylesheet" href="style.css?v=44">
 <link rel="stylesheet" href="landing.css?v=2">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -206,7 +206,7 @@
   </main>
 
   <footer class="l-foot">
-    <div class="l-wrap"><span class="l-logo"><svg class="l-mark" aria-hidden="true"><use href="#rt-mark"/></svg>Running Tracker</span><span>Abgus Software (регистрация компании планируется)</span><a href="privacy.html">Политика конфиденциальности</a></div>
+    <div class="l-wrap"><span class="l-logo"><svg class="l-mark" aria-hidden="true"><use href="#rt-mark"/></svg>Running Tracker</span><span>Abgus Software (регистрация компании планируется)</span><a href="privacy.html">Политика конфиденциальности</a><a href="terms.html">Пользовательское соглашение</a></div>
   </footer>
 </div>
 
@@ -216,6 +216,25 @@
     <svg class="rt-mark" aria-hidden="true"><use href="#rt-mark"/></svg>
     <h2>Running Tracker</h2>
     <p>Загрузка…</p>
+  </div>
+</div>
+
+<!-- Экран: принятие пользовательского соглашения (#111) — до приложения и до
+     экранов заявки, пока текущая редакция не принята -->
+<div id="terms-screen" class="login-screen">
+  <div class="login-card terms-card">
+    <svg class="rt-mark" aria-hidden="true"><use href="#rt-mark"/></svg>
+    <h2>Пользовательское соглашение</h2>
+    <p>Чтобы пользоваться Running Tracker, примите <a href="terms.html" target="_blank" rel="noopener">Пользовательское соглашение</a>. Как мы обращаемся с данными — в <a href="privacy.html" target="_blank" rel="noopener">Политике конфиденциальности</a>.</p>
+    <label class="check-row terms-check">
+      <input type="checkbox" id="terms-agree" onchange="termsAgreeChanged()">
+      <span>Мне есть 18 лет, я принимаю Пользовательское соглашение и ознакомлен(а) с Политикой конфиденциальности</span>
+    </label>
+    <div class="terms-actions">
+      <button class="btn-primary" id="terms-accept-btn" onclick="acceptTerms()" disabled>Принять</button>
+      <button class="btn-sm" onclick="signOut()">Выйти</button>
+    </div>
+    <p class="terms-error" id="terms-error" style="display:none"></p>
   </div>
 </div>
 
@@ -1436,7 +1455,7 @@
         <dt class="garmin-only" style="display:none">Как подключить Garmin?</dt>
         <dd class="garmin-only" style="display:none">«Ещё» → «Профиль», блок «Garmin» → «Подключить Garmin»: войдите в аккаунт Garmin и разрешите доступ. Новые беговые тренировки с часов сами появятся в журнале с подписью «Garmin»; прошлые не загружаются, другие виды занятий не приходят. ИИ-тренер видит их только с вашего согласия — переключатель в том же блоке, снять его можно в любой момент. «Отключить» останавливает получение, полученные тренировки остаются. «Удалить данные из Garmin» стирает их навсегда вместе со связанными ответами и заметками ИИ-тренера. Если тренировка уже была добавлена вручную, у одной из двух появится подсказка «возможно, дубль» — скройте лишнюю.</dd>
         <dt>Где хранятся мои данные и кому передаются?</dt>
-        <dd>В Google Cloud, в ЕС. Видите их вы и тренер, которого вы выбрали сами. Сведения о тренировках уходят LLM-провайдеру, только когда вы обращаетесь к ИИ-тренеру; данные не продаются и не передаются для рекламы. Подробно — в <a href="privacy.html" target="_blank" rel="noopener">политике конфиденциальности</a>.</dd>
+        <dd>В Google Cloud, в ЕС. Видите их вы и тренер, которого вы выбрали сами. Сведения о тренировках уходят LLM-провайдеру, только когда вы обращаетесь к ИИ-тренеру; данные не продаются и не передаются для рекламы. Подробно — в <a href="privacy.html" target="_blank" rel="noopener">политике конфиденциальности</a>. Условия пользования — в <a href="terms.html" target="_blank" rel="noopener">пользовательском соглашении</a>.</dd>
       </dl>
     </section>
 
@@ -1635,6 +1654,6 @@
   </button>
 </nav>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<script src="app.js?v=67"></script>
+<script src="app.js?v=68"></script>
 </body>
 </html>

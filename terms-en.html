@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Terms of Use — Running Tracker</title>
+<meta name="description" content="Terms of using Running Tracker: who may use it, what the service provides, liability and disputes.">
+<link rel="alternate" hreflang="ru" href="terms.html">
+<!-- #111. Пользовательское соглашение. Страница статичная, как политика
+     конфиденциальности: без скриптов и внешних ресурсов. Вторая языковая
+     версия — terms.html: те же разделы (id) и та же дата редакции, а дата =
+     TERMS_REVISION в config.py; это проверяет tests/test_terms_of_use.py.
+     Новая дата редакции — все пользователи принимают соглашение заново. -->
+<style>
+  :root {
+    --paper: #F8F7F4; --card: #FFFFFF; --text: #1a1a18; --muted: #5f5e5a;
+    --line: rgba(0, 0, 0, 0.1); --brand: #1D9E75; --link: #0F6E56;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #0E1311; --card: #151B18; --text: #F2F1EC; --muted: #9AA39E;
+      --line: rgba(255, 255, 255, 0.09); --link: #2BD49A;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 24px 20px 48px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+  .logo { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text); text-decoration: none; }
+  .logo svg { width: 28px; height: 28px; }
+  a { color: var(--link); }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 4px; }
+  .rev { color: var(--muted); margin: 0 0 20px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 20px 12px; margin: 0 0 16px; }
+  h2 { font-size: 19px; margin: 16px 0 8px; }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 4px 0; }
+  /* по ширине — с переносами по lang страницы, иначе на телефоне дыры между словами */
+  section p, section li, .wrap > p:not(.rev) { text-align: justify; hyphens: auto; -webkit-hyphens: auto; }
+  /* строка с почтой: адрес не переносится, и по ширине строка перед ним растягивается */
+  section p.contact { text-align: left; }
+  /* заявление об обработке ИИ данных из Garmin: заметно, отдельной рамкой */
+  .notice { border-left: 3px solid var(--brand); padding: 6px 0 6px 12px; }
+  footer { color: var(--muted); font-size: 14px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="logo" href="./"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#1D9E75"/><path d="M4 13h3.5l2.5-6 4 10 2.5-5H20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Running Tracker</a>
+    <a href="terms.html" hreflang="ru" lang="ru">Русский</a>
+  </header>
+
+  <h1>Terms of Use</h1>
+  <p class="rev">Revision of <time id="revision" datetime="2026-12-15">December 15, 2026</time></p>
+
+  <p>These terms are an agreement between you and the operator of Running Tracker on the conditions of using the service. How the service handles your data is described in the <a href="privacy-en.html">Privacy Policy</a>.</p>
+
+  <section id="parties">
+    <h2>Parties and acceptance</h2>
+    <p>Running Tracker is a non-commercial web tracker for running training (the “service”). The service is operated by a private individual, the developer of the Running Tracker project (the “operator”). Registration of a company, Abgus Software, is planned; once registered, the company will become the operator, and a new revision of these terms will say so.</p>
+    <p>You enter into these terms when you tick the box and press “Accept” in the app. Your acceptance is stored together with the revision date and the time. If you do not agree to these terms, do not use the service.</p>
+  </section>
+
+  <section id="eligibility">
+    <h2>Who may use the service</h2>
+    <p>You must be at least 18 years old to use the service. By accepting these terms you confirm that you are 18 or older.</p>
+    <p>You sign in with a Google account. After your first sign-in, an administrator opens access; the administrator may decline a request.</p>
+    <p>You are responsible for keeping access to your Google account secure and for everything done in the service under your sign-in. Do not share your sign-in with others.</p>
+  </section>
+
+  <section id="service">
+    <h2>What the service provides</h2>
+    <p>The service is free. It helps you keep a running log, plans and races, track training load, and work with a coach and the AI coach. Features may change.</p>
+    <p>The service is provided “as is”. The operator tries to keep it running and your data safe, but does not promise uninterrupted or error-free operation or that the service fits your purposes, to the extent the law allows such disclaimers.</p>
+    <p>The operator may suspend the service temporarily for maintenance and may discontinue it, giving users advance notice where possible.</p>
+  </section>
+
+  <section id="not-medical">
+    <h2>Not medical advice</h2>
+    <p>Training plans, load estimates, predictions and recommendations in the service are for information only. They are not medical advice, diagnosis or treatment.</p>
+    <p>Running puts strain on the heart, joints and muscles. Before starting or increasing training, and if you have an illness, injury, pregnancy, pain, dizziness or an irregular heartbeat, consult a doctor. You decide whether and how hard to train.</p>
+  </section>
+
+  <section id="ai">
+    <h2>AI coach</h2>
+    <p>AI coach replies are generated by a language model of an external provider. They may be inaccurate, incomplete or wrong, even when they sound confident. Check important advice and do not follow recommendations that seem unsafe to you.</p>
+    <p>What data is sent to the model and on what terms is described in the <a href="privacy-en.html#ai">Privacy Policy</a>.</p>
+  </section>
+
+  <section id="coach">
+    <h2>Coach</h2>
+    <p>You choose your coach yourself and decide whether to give them access to your data. Your relationship with the coach is between you and them: the operator is not a party to it and is not responsible for the coach’s advice.</p>
+  </section>
+
+  <section id="conduct">
+    <h2>Rules of conduct</h2>
+    <p>You must not:</p>
+    <ul>
+      <li>break the law or infringe the rights of others;</li>
+      <li>upload other people’s data without their consent, or offensive or unlawful material;</li>
+      <li>try to access other users’ data, bypass the service’s limits, disrupt it, or look for and exploit vulnerabilities without the operator’s agreement;</li>
+      <li>scrape the service automatically or place excessive load on it.</li>
+    </ul>
+    <p>If you break these rules, the operator may restrict or close your access.</p>
+  </section>
+
+  <section id="abuse">
+    <h2>Reporting abuse</h2>
+    <p class="contact">To report a rule violation, abuse, a vulnerability or unlawful content: <a href="mailto:abgussoft@gmail.com">abgussoft@gmail.com</a>.</p>
+    <p>Describe what happened and include details where possible. The operator will review the report and, where needed, restrict the offender’s access.</p>
+  </section>
+
+  <section id="data">
+    <h2>Your data</h2>
+    <p>Data you enter or upload remains yours. You allow the operator to store and process it to the extent needed to run the service, as described in the <a href="privacy-en.html">Privacy Policy</a>.</p>
+    <p>You confirm that you have the right to upload this data.</p>
+  </section>
+
+  <section id="third-party">
+    <h2>Third-party services</h2>
+    <p>The service uses Google (sign-in and storage), Garmin Connect if you choose to connect it, language models and other services listed in the <a href="privacy-en.html#recipients">Privacy Policy</a>. They operate under their own terms; the operator is not responsible for their operation or availability.</p>
+  </section>
+
+  <section id="garmin">
+    <h2>Garmin</h2>
+    <p>Connecting a Garmin Connect account is optional, and you can disconnect it at any time.</p>
+    <p>Garmin Ltd. and its affiliates (“Garmin”) are not a party to these terms and are not responsible for the service.</p>
+    <p>Garmin gives you no warranties of any kind, express or implied, regarding Garmin data, interfaces and services used by the service, including their accuracy, completeness, availability and fitness for your purposes.</p>
+    <p>To the fullest extent permitted by applicable law, Garmin is not liable to you for any direct or indirect damage related to the service’s integration with Garmin Connect, data from Garmin, or its use in the service.</p>
+    <p>To the fullest extent permitted by applicable law, you waive any claims against Garmin related to the service’s integration with Garmin Connect.</p>
+    <p>The provisions of this section are made also for the benefit of Garmin as a third party (Article 430 of the Civil Code of the Russian Federation): Garmin may rely on them and enforce them.</p>
+  </section>
+
+  <section id="liability">
+    <h2>Limitation of liability</h2>
+    <p>The service is free, so the operator is not liable for indirect damage or lost profits, for the consequences of training and decisions made based on the service’s data, for interruptions, or for loss of data for reasons beyond the operator’s control.</p>
+    <p>These limitations apply to the extent permitted by law. They do not cover intentional breach and do not limit rights that the law does not allow to be waived.</p>
+  </section>
+
+  <section id="changes">
+    <h2>Changes to these terms</h2>
+    <p>The operator may change these terms. A new revision is published on this page with a new date. The app will ask you to accept it; until you do, the service is unavailable. If you do not agree with the new revision, stop using the service.</p>
+  </section>
+
+  <section id="termination">
+    <h2>Ending use of the service</h2>
+    <p>You may stop using the service at any time. To have your access closed, write to <a href="mailto:abgussoft@gmail.com">abgussoft@gmail.com</a>. What happens to your data is described in the <a href="privacy-en.html#retention">Privacy Policy</a>.</p>
+    <p>The operator may close your access if you breach these terms or if the service is discontinued.</p>
+    <p>The sections on Garmin, limitation of liability and disputes continue to apply after you stop using the service.</p>
+  </section>
+
+  <section id="law">
+    <h2>Governing law and disputes</h2>
+    <p>These terms are governed by the law of the Russian Federation. If you use the service as a consumer, this does not deprive you of the protection given by the mandatory rules of your country of residence.</p>
+    <p>Before going to court, send a claim to <a href="mailto:abgussoft@gmail.com">abgussoft@gmail.com</a>. The operator will reply within 30 days.</p>
+    <p>If the dispute is not resolved, it is heard by the court at the operator’s place of residence, unless the law entitles you to bring it before another court, for example at your place of residence.</p>
+  </section>
+
+  <section id="contact">
+    <h2>Contact</h2>
+    <p class="contact">Questions about these terms, claims and complaints: <a href="mailto:abgussoft@gmail.com">abgussoft@gmail.com</a>.</p>
+  </section>
+
+  <footer><a href="./">← Running Tracker</a></footer>
+</div>
+</body>
+</html>
