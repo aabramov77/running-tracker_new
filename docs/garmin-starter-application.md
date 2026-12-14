@@ -65,6 +65,21 @@ applications serving multiple end users"*).
 >
 > How the APIs will be used: we use the Activity API only. When Garmin notifies our backend about a new activity, we fetch its summary and the .FIT file, keep running activities and create an entry in that user's own log; other activity types are ignored. Data is used only to show the athlete their own training (and to the coach they chose), never for advertising, sale or AI model training. We only read data and do not write anything back to Garmin Connect.
 
+**What are the specific purposes for which you would use activity data provided by Garmin?**
+
+> We use Garmin activity data only to provide the app's features to the athlete who connected their Garmin account:
+>
+> 1. Run log — automatically create an entry for each new running activity: date, distance, duration, pace, laps, heart rate and cadence, with the .FIT file used for the detailed activity view.
+> 2. Plan comparison — match the run with the workout planned for that day and show how closely the athlete followed their plan.
+> 3. Training load and history — weekly volume and training load, and the athlete's run and race history.
+> 4. Coach access — only if the athlete has explicitly given access to a coach of their choice, that coach sees the same runs in order to adjust the plan. The athlete can revoke this access at any time.
+> 5. Optional AI coach — only when the athlete asks for advice, a summary of their own runs is sent to an LLM API to generate advice for that same athlete. The data is not used to train AI models, and we will exclude Garmin data from this feature if the program terms require it.
+>
+> We do not use Garmin data for advertising, sale or sharing with data brokers, profiling, research, aggregated analytics or benchmarking across users, or training AI models.
+
+Ограничение «aggregated analytics» касается #105 (аналитика в BigQuery,
+отложена): если её делать, данные из Garmin в неё не загружать.
+
 **APIs / data requested**
 
 > Activity API — activity summaries and .FIT files for running activities, to create entries in the user's run log. We do not need Health, Women's Health or Golf data.
@@ -105,3 +120,5 @@ applications serving multiple end users"*).
 | 2026-12-12 | заявка отправлена |
 | 2026-12-12 | Garmin вернул: название компании длиннее 100 символов; подать заново с коротким названием |
 | 2026-12-12 | заявка подана повторно, название «Running Tracker (individual developer)» |
+| 2026-12-12 | заявка одобрена: «Welcome to the Garmin Connect Developer Program» |
+| 2026-12-12 | приложение в портале зарегистрировано и подтверждено (redirect URL — прод, Branding image — `brand/logo-300.png`) |

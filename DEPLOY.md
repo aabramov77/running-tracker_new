@@ -69,6 +69,153 @@ gcloud run services describe runs-api-dev --region=europe-west1 \
 Без токена API отвечает 401 на любой маршрут — это норма. Работу проверяют
 через приложение на стенде.
 
+## Garmin Connect
+
+Интеграция с Garmin (#107, `openspec/changes/garmin-connect-integration/`).
+Режим задаёт переменная репозитория (GitHub → Settings → Variables):
+`GARMIN_MODE_DEV` и `GARMIN_MODE_PROD`.
+
+| Значение | Что видят пользователи |
+|---|---|
+| нет / `off` | интеграции нет; маршруты Garmin отвечают 404 |
+| `admin` | блок Garmin в профиле — только у администратора |
+| `all` | у всех одобренных пользователей |
+
+Пока переменной нет, workflow не добавляет флаги Garmin и не ссылается на
+секреты. Поэтому сначала создайте ресурсы и секреты, потом задайте переменную
+и передеплойте (workflow_dispatch).
+
+### Ресурсы (один раз на проект)
+
+`<project>` — id проекта, `<number>` — его номер,
+`RUNTIME=<number>-compute@developer.gserviceaccount.com` — под ним работает
+функция. `<env>` — `dev` или `prod`.
+
+```bash
+gcloud services enable secretmanager.googleapis.com cloudkms.googleapis.com \
+  cloudtasks.googleapis.com --project=<project>
+
+# Ключ для токенов Garmin: кольцо одно, ключ на стенд
+gcloud kms keyrings create garmin --location=europe-west1 --project=<project>
+gcloud kms keys create tokens-<env> --keyring=garmin --location=europe-west1 \
+  --purpose=encryption --project=<project>
+gcloud kms keys add-iam-policy-binding tokens-<env> --keyring=garmin \
+  --location=europe-west1 --member="serviceAccount:$RUNTIME" \
+  --role=roles/cloudkms.cryptoKeyEncrypterDecrypter --project=<project>
+
+# Очередь разбора уведомлений, на стенд
+gcloud tasks queues create garmin-<env> --location=europe-west1 --project=<project>
+gcloud tasks queues add-iam-policy-binding garmin-<env> --location=europe-west1 \
+  --member="serviceAccount:$RUNTIME" --role=roles/cloudtasks.enqueuer --project=<project>
+
+# Аккаунт, от имени которого задача вызывает функцию (OIDC); один на оба стенда
+gcloud iam service-accounts create garmin-tasks --project=<project>
+gcloud iam service-accounts add-iam-policy-binding \
+  garmin-tasks@<project>.iam.gserviceaccount.com \
+  --member="serviceAccount:$RUNTIME" --role=roles/iam.serviceAccountUser --project=<project>
+```
+
+Проверка: `gcloud kms keys list --keyring=garmin --location=europe-west1`,
+`gcloud tasks queues describe garmin-<env> --location=europe-west1`.
+
+### Секреты (на стенд)
+
+Значения вводите сами — в репозиторий и в чат с ассистентом они не попадают.
+На уровне Starter client ID один, поэтому у `dev` и `prod` пока одинаковые
+client ID и секрет приложения; ключ адреса уведомлений у каждого стенда свой.
+
+```bash
+for name in garmin-client-id-<env> garmin-client-secret-<env> garmin-push-key-<env>; do
+  gcloud secrets create "$name" --replication-policy=automatic --project=<project>
+  gcloud secrets add-iam-policy-binding "$name" --member="serviceAccount:$RUNTIME" \
+    --role=roles/secretmanager.secretAccessor --project=<project>
+done
+# ключ адреса уведомлений — случайный, 32 байта
+python -c "import secrets; print(secrets.token_urlsafe(32), end='')" | \
+  gcloud secrets versions add garmin-push-key-<env> --data-file=- --project=<project>
+```
+
+Client ID и секрет приложения — из портала Garmin. Вводите их в отдельном окне
+Git Bash (не через `!` в чате: `read` нужен интерактивный ввод):
+
+```bash
+P=<project>
+read -r  -p 'Garmin client ID: '     GID;  echo
+read -rs -p 'Garmin client secret: ' GSEC; echo
+echo "ID: длина ${#GID}, начало ${GID:0:4}; secret: длина ${#GSEC}, начало ${GSEC:0:4}"
+if [ -z "$GID" ] || [ -z "$GSEC" ]; then echo 'ОШИБКА: пустое значение'
+elif [ "$GID" = "$GSEC" ]; then echo 'ОШИБКА: ID и secret совпадают'
+else
+  read -r -p 'Начала совпадают с порталом? (y/n) ' OK
+  [ "$OK" = y ] && for e in dev prod; do
+    printf %s "$GID"  | gcloud secrets versions add garmin-client-id-$e     --data-file=- --project=$P
+    printf %s "$GSEC" | gcloud secrets versions add garmin-client-secret-$e --data-file=- --project=$P
+  done
+fi
+unset GID GSEC OK
+```
+
+- Вставка в Git Bash — Shift+Insert или правая кнопка мыши; Ctrl+V не
+  вставляет, и значение приходит пустым.
+- `printf %s` не добавляет перевод строки. Ввод в `--data-file=-` с клавиатуры
+  или конвейер из PowerShell дописывают `\n`/`\r\n`, и вход в Garmin не
+  проходит.
+- Секрет приложения в портале скрыт за «Show»; легко скопировать вместо него
+  client ID — поэтому скрипт сверяет их и показывает первые 4 символа.
+- Ошибочную версию после записи новой отключите:
+  `gcloud secrets versions disable <N> --secret=<имя> --project=<project>`
+  (версия остаётся в истории, `latest` указывает на новую).
+
+Проверка: `gcloud secrets versions list garmin-<имя>-<env>` — у каждого из трёх
+секретов есть включённая версия.
+
+### Адреса уведомлений в портале Garmin
+
+Адреса задаются в инструменте Garmin **Endpoint Configuration**. Адрес:
+`<адрес функции>/garmin/push/<ключ из garmin-push-key-<env>>`. Соберите его
+сами в Git Bash, ключ в чат не вставляйте:
+
+```bash
+echo "$(gcloud run services describe runs-api-<suffix> --region=europe-west1 \
+  --project=<project> --format='value(status.url)')/garmin/push/$(gcloud secrets \
+  versions access latest --secret=garmin-push-key-<env> --project=<project>)"
+```
+
+`<suffix>`: `dev` → `runs-api-dev`, `prod` → `runs-api`.
+
+| Раздел | Тип | Режим |
+|---|---|---|
+| Activity | **Activity Files** (не Activities) | Push |
+| Common | **Deregistrations** | Push |
+| Common | **User Permissions Change** | Push |
+
+Остальные типы не включайте: функция отвечает на них `200` и пропускает.
+Режим Push обязателен: права пользователя код читает из тела уведомления.
+В режиме `off` адрес отвечает `404`, поэтому сохраняйте его в портале после
+деплоя с `admin` или `all`.
+
+На Starter адрес уведомлений один на приложение. До выпуска он смотрит на dev,
+перед выпуском его переключают на прод. Пока адрес смотрит на прод, dev
+уведомлений не получает.
+
+Redirect URL в портале — корень фронтенда:
+`https://aabramov77.github.io/running-tracker_new/`.
+
+**Подключение на dev.** Redirect URL один и смотрит на прод, поэтому после
+согласия Garmin возвращает на прод с `?code=…&state=…`. В той же вкладке
+замените в адресе `aabramov77.github.io/running-tracker_new/` на
+`running-tracker-new-4ih.pages.dev/`, хвост `?code=…&state=…` оставьте.
+Делайте сразу: код одноразовый и короткоживущий. В новой вкладке подключение
+не пройдёт (`code_verifier` хранится в `sessionStorage` вкладки).
+
+### Откат
+
+Задайте `GARMIN_MODE_<ENV>=off` (или удалите переменную) и передеплойте:
+блок Garmin пропадает, маршруты Garmin отвечают 404, уведомления Garmin не
+принимаются, и Garmin повторяет их, пока не истечёт срок. Данные и подключения
+сохраняются, после включения всё продолжает работать. Уведомления в портале
+можно отключить там же.
+
 ## Первоначальная настройка
 
 Бакеты, сервисные аккаунты, Workload Identity Federation, Cloudflare Pages и

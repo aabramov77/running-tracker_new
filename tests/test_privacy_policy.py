@@ -21,7 +21,10 @@ CONTACT = "abgussoft@gmail.com"
 HOSTS = {
     "accounts.google.com": ("Google", "Google"),
     "fonts.googleapis.com": ("Google Fonts", "Google Fonts"),
+    "googleapis.com": ("Google Cloud", "Google Cloud"),     # KMS, Cloud Tasks (#107)
     "run.app": ("Google Cloud", "Google Cloud"),
+    "github.io": ("GitHub Pages", "GitHub Pages"),          # адрес возврата из Garmin
+    "garmin.com": ("Garmin", "Garmin"),                     # #107
     "cdnjs.cloudflare.com": ("Cloudflare", "Cloudflare"),
     "api.anthropic.com": ("Anthropic", "Anthropic"),
     "api.openai.com": ("OpenAI", "OpenAI"),
@@ -104,6 +107,28 @@ def test_operator_and_contact(lang):
     assert f'href="mailto:{CONTACT}"' in html
     assert "Abgus Software" in html
     assert ("планируется" if lang == "ru" else "planned") in html.lower()
+
+
+def test_consent_revision_matches_policy():
+    """Согласие на ИИ для данных Garmin (#107) записывается с редакцией политики
+    из config — она должна совпадать с датой на странице."""
+    import config
+    assert config.PRIVACY_REVISION == _revision(_page("ru"))
+
+
+@pytest.mark.parametrize("lang", PAGES)
+def test_garmin_section_and_ai_statement(lang):
+    """Раздел о Garmin, заметное заявление об ИИ и физическое удаление (#107);
+    блок Garmin в профиле ссылается на privacy.html#garmin."""
+    html = _page(lang)
+    assert '<section id="garmin">' in html
+    notice = re.search(r'<p class="notice" id="garmin-ai">(.*?)</p>', html, re.S)
+    assert notice, "нет заявления об обработке ИИ данных Garmin"
+    text = notice.group(1)
+    assert "Anthropic" in text and "OpenAI" in text and "DeepSeek" not in text
+    retention = re.search(r'<section id="retention">(.*?)</section>', html, re.S).group(1)
+    assert "Garmin" in retention
+    assert ("физически" if lang == "ru" else "physically deleted") in retention
 
 
 def test_landing_footer_links_policy_and_names_planned_company():

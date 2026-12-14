@@ -71,6 +71,40 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v2
 
+      # Garmin Connect (#107). Включается переменной репозитория GARMIN_MODE_DEV /
+      # GARMIN_MODE_PROD (admin | all). Пока её нет, флаги Garmin не добавляются:
+      # деплой не ссылается на секреты, которых ещё нет, а функция работает в
+      # режиме off. Ресурсы и секреты — DEPLOY.md, раздел «Garmin».
+      - id: garmin
+        name: Resolve Garmin settings
+        env:
+          MODE_DEV: ${{ vars.GARMIN_MODE_DEV }}
+          MODE_PROD: ${{ vars.GARMIN_MODE_PROD }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          SERVICE: ${{ steps.env.outputs.service }}
+          ENV_NAME: ${{ steps.env.outputs.env }}
+        run: |
+          if [ "$ENV_NAME" = "prod" ]; then MODE="$MODE_PROD"; else MODE="$MODE_DEV"; fi
+          if [ -z "$MODE" ] || [ "$MODE" = "off" ]; then
+            echo "env=" >> $GITHUB_OUTPUT
+            echo "secrets=" >> $GITHUB_OUTPUT
+            echo "Garmin: off"
+            exit 0
+          fi
+          case "$MODE" in admin|all) ;; *) echo "GARMIN_MODE: неизвестный режим '$MODE'"; exit 1;; esac
+          URL=$(gcloud run services describe "$SERVICE" --region=europe-west1 \
+                  --project="$PROJECT" --format='value(status.url)')
+          [ -n "$URL" ] || { echo "Не найден адрес $SERVICE"; exit 1; }
+          LOC="projects/$PROJECT/locations/europe-west1"
+          ENVS="GARMIN_MODE=$MODE"
+          ENVS="$ENVS,GARMIN_KMS_KEY=$LOC/keyRings/garmin/cryptoKeys/tokens-$ENV_NAME"
+          ENVS="$ENVS,GARMIN_TASKS_QUEUE=$LOC/queues/garmin-$ENV_NAME"
+          ENVS="$ENVS,GARMIN_TASKS_SA=garmin-tasks@$PROJECT.iam.gserviceaccount.com"
+          ENVS="$ENVS,GARMIN_TASKS_URL=$URL"
+          echo "env=,$ENVS" >> $GITHUB_OUTPUT
+          echo "secrets=--set-secrets=GARMIN_CLIENT_ID=garmin-client-id-$ENV_NAME:latest,GARMIN_CLIENT_SECRET=garmin-client-secret-$ENV_NAME:latest,GARMIN_PUSH_KEY=garmin-push-key-$ENV_NAME:latest" >> $GITHUB_OUTPUT
+          echo "Garmin: $MODE"
+
       # --base-image закрепляет Python: без него сборщик берёт последний
       # доступный (dev-функция так оказалась на 3.14, а прод и тесты — на 3.11)
       - name: Deploy to Cloud Run
@@ -81,7 +115,8 @@ jobs:
             --base-image=python311 \
             --region=europe-west1 \
             --allow-unauthenticated \
-            --set-env-vars="BUCKET_NAME=${{ steps.env.outputs.bucket }}" \
+            --set-env-vars="BUCKET_NAME=${{ steps.env.outputs.bucket }}${{ steps.garmin.outputs.env }}" \
+            ${{ steps.garmin.outputs.secrets }} \
             --project="${{ vars.GCP_PROJECT_ID }}"
 
       - name: Print service URL

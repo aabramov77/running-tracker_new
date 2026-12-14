@@ -25,7 +25,11 @@ def _token(sub):
 
 # Временные tmp/ пишутся и удаляются без предусловия: это не бизнес-данные.
 TMP_WRITERS = {"write_parsed_fit_to_tmp"}
-TMP_DELETERS = {"cleanup_old_tmp", "_drop_tmp_fit"}
+TMP_DELETERS = {"cleanup_old_tmp", "_drop_tmp_fit", "drop_tmp_fit"}
+# Garmin (#107): токены, карта аккаунтов, очередь и стирание данных из Garmin
+# по запросу — явное исключение (CLAUDE.md, спека versioned-storage). Все
+# такие удаления идут через одну функцию garmin_store.
+GARMIN_DELETERS = {"_garmin_delete"}
 
 
 def _calls(module_file, method):
@@ -69,9 +73,16 @@ def test_every_write_has_a_precondition(module_file, method):
 
 @pytest.mark.parametrize("module_file", BACKEND)
 def test_only_temporary_objects_are_deleted(module_file):
+    allowed = TMP_DELETERS | (GARMIN_DELETERS if module_file == "garmin_store.py" else set())
     deletes = [f"{module_file}:{call.lineno}" for scope, call in _calls(module_file, "delete")
-               if not TMP_DELETERS & set(scope)]
+               if not allowed & set(scope)]
     assert deletes == []
+
+
+def test_garmin_deletes_go_through_one_function():
+    """Исключение узкое: в garmin_store ровно одно место с .delete()."""
+    scopes = [scope for scope, _ in _calls("garmin_store.py", "delete")]
+    assert scopes == [("_garmin_delete",)]
 
 
 # ── Версии плана ──────────────────────────────────────────────────────────────

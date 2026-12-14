@@ -4,6 +4,7 @@
 Хранение разобранного (tmp/, details.json) остаётся в storage.py.
 """
 import io
+from datetime import datetime, timedelta
 
 from fitparse import FitFile
 from fitparse.records import BASE_TYPES as FIT_BASE_TYPES
@@ -83,16 +84,47 @@ def _fmt_pace(sec_per_km):
     return f"{int(sec_per_km) // 60}:{int(sec_per_km) % 60:02d}"
 
 
+FIT_MAX_LOCAL_OFFSET = timedelta(hours=14)   # самые далёкие часовые пояса
+FIT_EPOCH = datetime(1989, 12, 31)            # отсчёт времени FIT (UTC)
+
+
+def _local_offset(activity):
+    """local_timestamp − timestamp сообщения activity → timedelta или None.
+
+    fitparse отдаёт local_timestamp датой (секунды как будто UTC) или числом
+    секунд от эпохи FIT — на разных версиях по-разному; оба вида понятны.
+    Смещение округляется до 15 минут (часы пишут метки с расхождением в
+    секунды); вне ±14 ч — сбой часов, не часовой пояс."""
+    if not activity:
+        return None
+    utc, local = activity.get("timestamp"), activity.get("local_timestamp")
+    if not isinstance(utc, datetime) or local is None:
+        return None
+    if isinstance(local, datetime):
+        offset = local - utc
+    elif isinstance(local, (int, float)) and not isinstance(local, bool):
+        offset = FIT_EPOCH + timedelta(seconds=local) - utc
+    else:
+        return None
+    offset = timedelta(seconds=round(offset.total_seconds() / 900) * 900)
+    if abs(offset) > FIT_MAX_LOCAL_OFFSET:
+        return None
+    return offset
+
+
 def parse_fit_file(fit_bytes):
     """Парсит FIT и возвращает {date, summary, laps, samples}."""
     fit = FitFile(io.BytesIO(fit_bytes))
     session = None
+    activity = None
     laps = []
     records = []
     for msg in fit.get_messages():
         name = msg.name
         if name == "session" and session is None:
             session = {f.name: f.value for f in msg}
+        elif name == "activity" and activity is None:
+            activity = {f.name: f.value for f in msg}
         elif name == "lap":
             laps.append({f.name: f.value for f in msg})
         elif name == "record":
@@ -167,7 +199,15 @@ def parse_fit_file(fit_bytes):
         start = session["start_time"]
     elif records:
         start = next((r.get("timestamp") for r in records if r.get("timestamp")), None)
-    date_str = start.date().isoformat() if start and hasattr(start, "date") else None
+    # Дата — по местному времени старта (#107, решение 13.10): смещение берётся
+    # из сообщения activity; нет его — по UTC, как раньше.
+    offset = _local_offset(activity)
+    local = start + offset if start and hasattr(start, "date") and offset else start
+    date_str = local.date().isoformat() if local and hasattr(local, "date") else None
+    # Время старта (UTC, как пишут часы) — по нему пробежка из Garmin узнаёт
+    # дубль загруженного вручную FIT (#107).
+    if summary and start and hasattr(start, "strftime"):
+        summary["start_time"] = start.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     return {
         "date": date_str,

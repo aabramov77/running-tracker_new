@@ -476,6 +476,13 @@ table.plan tr:hover td { background: var(--bg-metric); }
 .pf-view { margin-top: 8px; }
 .pf-view > div > .hint { margin: 0; }
 .pf-view-actions { margin-top: 10px; }
+/* Garmin Connect (#107): статус, атрибуция у пробежек, подсказки */
+.garmin-status { font-size: 13px; margin-top: 4px; }
+/* Текстовая атрибуция «Garmin» по brand guidelines Garmin: обычный текст, не
+   имитация логотипа (сам логотип менять нельзя). */
+.garmin-badge { font-size: 12px; font-weight: 500; color: var(--text-muted); white-space: nowrap; }
+.garmin-dup { color: var(--c-warn); }
+.garmin-note { margin-top: 6px; }
 .pf-edit { display: none; margin-top: 12px; }
 .pf-block.editing .pf-edit { display: block; }
 .pf-block.editing .pf-view,

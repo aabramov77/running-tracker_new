@@ -41,6 +41,8 @@
   section p, section li, .wrap > p:not(.rev) { text-align: justify; hyphens: auto; -webkit-hyphens: auto; }
   /* the email line: the address can't wrap, so justifying stretches the line before it */
   section p.contact { text-align: left; }
+  /* заявление об обработке ИИ данных из Garmin: заметно, отдельной рамкой */
+  .notice { border-left: 3px solid var(--brand); padding: 6px 0 6px 12px; }
   footer { color: var(--muted); font-size: 14px; margin-top: 24px; }
 </style>
 </head>
@@ -70,6 +72,7 @@
       <li><b>Profile</b> — what you entered yourself: name, date of birth, sex, height, weight, heart rate values and zones, VO2max, threshold pace, running experience and schedule, injuries and limitations, notes, a place for the weather forecast (coordinates rounded to about 1 km), usual venues and time of day.</li>
       <li><b>Runs</b> with your notes, and uploaded FIT and CSV files. A FIT file is stored in full and may contain a GPS track. The app neither shows nor shares the track: it uses only the totals, laps and time series of heart rate, pace and elevation.</li>
       <li><b>Training plans</b> with their change history, races and race results.</li>
+      <li><b>Garmin connection</b>, if you turned it on: your Garmin user ID, the permissions you granted, access tokens (encrypted), when you connected and disconnected, and your consent to the AI coach using your Garmin workouts. See <a href="#garmin">“Garmin Connect”</a>.</li>
       <li><b>Communication</b>: messages with your coach, conversations with the AI coach, run reviews and what the AI coach remembers about you.</li>
       <li><b>Change metadata</b> for every change: who made it, when and why.</li>
     </ul>
@@ -97,24 +100,39 @@
     <ul>
       <li><b>Google</b>: sign-in with Google (Google Identity Services), the server and storage on Google Cloud. Interface fonts are loaded from Google Fonts, so Google's servers see your IP address.</li>
       <li><b>Cloudflare</b>: the charting library is loaded from Cloudflare's CDN (cdnjs), so Cloudflare sees your IP address.</li>
-      <li><b>The AI coach's LLM provider</b> — one of Anthropic, OpenAI or DeepSeek, chosen by the administrator. It receives data only when you use the AI coach. See “AI coach” below.</li>
+      <li><b>The AI coach's LLM provider</b> — one of Anthropic, OpenAI or DeepSeek, chosen by the administrator. It receives data only when you use the AI coach. Garmin workouts go only to Anthropic and OpenAI, and only with your consent. See “AI coach” below.</li>
+      <li><b>Garmin</b>, if you connected Garmin Connect: when you connect and disconnect, the app contacts Garmin on your behalf, and Garmin sends the app your new running workouts. Garmin receives none of your data from the app.</li>
       <li><b>Open-Meteo</b>: receives the forecast location coordinates, rounded to about 1 km, or a city name, to provide the weather forecast.</li>
       <li><b>Yandex</b>: the link for finding a race website opens a Yandex search for the race name. The query is sent only when you click the link.</li>
     </ul>
     <p>Data is not shared with anyone else. The app uses no analytics or advertising services. Providers may process data outside your country, including in the United States and China.</p>
   </section>
 
+  <section id="garmin">
+    <h2>Garmin Connect</h2>
+    <p>You can connect Garmin in your profile: you sign in to your Garmin account and allow the app access. From then on the app receives:</p>
+    <ul>
+      <li>your <b>new running workouts</b> recorded after you connect, with their FIT files (totals, laps, heart rate, pace, cadence, elevation; the file may contain a GPS track, which the app neither shows nor shares). Cycling, swimming and other activity types are not stored. Past workouts are not imported from Garmin;</li>
+      <li>your <b>Garmin user ID</b> and the <b>permissions you granted</b>, to link workouts to your account and to know whether sharing them is allowed.</li>
+    </ul>
+    <p>Garmin workouts are used the same way as workouts you add yourself: your run log, comparison with your plan, training load and history; the coach you chose sees them; the AI coach sees them only with your consent (see <a href="#ai">“AI coach”</a>). Such workouts are labelled “Garmin”. The app writes nothing to Garmin Connect and sends no workouts there.</p>
+    <p>Garmin data is not used for advertising, is not sold, is not included in aggregated analytics or comparisons across users, and is not used to train AI models.</p>
+    <p>You can disconnect Garmin in your profile: the app removes its registration with Garmin and stops receiving workouts. You can also disconnect the app on Garmin's side, in your Garmin Connect account settings; workouts then stop arriving as well. Workouts received earlier stay in your log until you delete your Garmin data (see <a href="#retention">“Retention and deletion”</a>).</p>
+  </section>
+
   <section id="ai">
     <h2>AI coach</h2>
     <p>When you message the AI coach, ask for a run review or build a plan with AI, the provider receives: sex, age, height, weight, heart rate values, VO2max, experience and schedule, injuries and notes from your profile, runs with notes, plans, training load, the weather forecast, and the AI coach's memory and past conversations. Your name, email and GPS tracks are not sent.</p>
     <p>Data is sent only to answer you. The app does not use your data to train or fine-tune any model. How the provider retains requests is governed by the provider's own terms.</p>
+    <p class="notice" id="garmin-ai"><b>Garmin workouts and AI.</b> Without your consent the AI coach does not receive your Garmin workouts. You turn consent on in your profile, in the Garmin block. With consent, the request to the model includes data from these workouts — date, distance, time, pace, heart rate, cadence, laps and training load — so the AI coach can review them and take them into account in its advice and plans. Only Anthropic and OpenAI receive this data; if the administrator chose another provider, Garmin workouts are not sent to the model. You can withdraw consent at any time with the same switch — from your next request on, Garmin workouts are left out. What the AI coach remembers from conversations that used this data is marked and deleted together with your Garmin data.</p>
   </section>
 
   <section id="retention">
     <h2>Retention and deletion</h2>
     <ul>
       <li>Every edit creates a new version; earlier versions are kept and shown in the change history.</li>
-      <li>Deletion is logical: a record disappears from the app, but its versions remain in storage. Data is not physically deleted.</li>
+      <li>Deletion is logical: a record disappears from the app, but its versions remain in storage. Data is not physically deleted — except Garmin data.</li>
+      <li><b>Garmin data</b> can be physically deleted: with “Delete Garmin data” in your profile, or by writing to the email address in <a href="#operator">“Operator and contact”</a>. This deletes every version of your Garmin workouts and their files, the AI coach replies that used them, what the AI coach remembered from those conversations, and the connection and consent records. Only a record of the deletion itself is kept — when and by whom it was made and how many objects were deleted, without any Garmin data. Garmin access tokens are deleted as soon as you disconnect.</li>
       <li>To stop using the app, write to the email address in <a href="#operator">“Operator and contact”</a>. The administrator will close access to your account; from then on your coach also loses access to your data. The version history in storage is kept.</li>
     </ul>
   </section>

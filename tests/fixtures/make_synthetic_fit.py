@@ -103,11 +103,15 @@ F_LAP     = [(253, UINT32), (7, UINT32), (9, UINT32), (15, UINT8),  # ts, elapse
 F_SESSION = [(253, UINT32), (2, UINT32), (7, UINT32), (9, UINT32),  # ts, start, elapsed, dist
              (11, UINT16), (16, UINT8), (17, UINT8), (18, UINT8),   # cal, avg_hr, max_hr, avg_cad
              (22, UINT16), (23, UINT16)]                            # ascent, descent
+F_ACTIVITY = [(253, UINT32), (5, UINT32)]                           # ts, local_timestamp
 
 
-def build_activity() -> bytes:
-    """Garmin-like activity: little-endian, speed and altitude in records."""
-    start = datetime(2026, 5, 1, 6, 0, 0)
+def build_activity(start=datetime(2026, 5, 1, 6, 0, 0), local_offset_sec=None) -> bytes:
+    """Garmin-like activity: little-endian, speed and altitude in records.
+
+    start — UTC start. local_offset_sec — adds an `activity` message whose
+    local_timestamp is that far from its timestamp (#107, local date); None —
+    no such message, as in the committed fixture."""
     t0 = to_fit_time(start)
 
     fb = FitBuilder()
@@ -157,6 +161,9 @@ def build_activity() -> bytes:
         88,                                   # avg_cadence → ×2 = 176
         24, 22,                               # ascent, descent
     ])
+    if local_offset_sec is not None:
+        fb.define(4, 34, F_ACTIVITY)
+        fb.data_msg(4, F_ACTIVITY, [t0 + 900, t0 + 900 + local_offset_sec])
     return fb.build()
 
 
