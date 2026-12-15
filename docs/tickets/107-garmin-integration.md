@@ -29,6 +29,7 @@
 
 - [x] Атрибуция по правилам бренда Garmin — change
   `openspec/changes/archive/2026-12-15-garmin-brand-attribution/`
+  — выпущено на прод PR #114 (2026-12-15, `runs-api-00045`, режим `admin`)
 - [x] Мокапы (`docs/garmin-mockups/`) отправлены в Garmin на
   connect-support@developer.garmin.com 2026-12-15 (п. 6.6 соглашения:
   уведомление не меньше чем за 30 дней) — `all` не раньше 2027-01-14,
