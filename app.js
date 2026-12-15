@@ -1435,6 +1435,8 @@ function renderPlan() {
   renderPlanHead();       // показатели плана зависят от план/факта (#94)
   renderPlanTable();
   renderPlanWeek();
+  // Отметки выполнения — по пробежкам этого плана
+  setGarminNote('plan-garmin', runs.filter(r => !r.deleted && ACTIVE_PLAN && r.plan_id === ACTIVE_PLAN.id));
   renderToday();
 }
 
@@ -1901,7 +1903,7 @@ function renderToday() {
       ${recent.length
         ? recent.map(r => runItemHtml(r, { onclick: `showRunDetail(${Number(r.id)})`, weekLabel: getWeekLabel(r) })).join('')
         : '<div class="empty">Пробежек пока нет. Добавьте первую!</div>'}
-    </div>`;
+    </div>` + garminDerivedNoteHtml(runs.filter(r => !r.deleted));   // план дня и нагрузка — из пробежек
 
   // Погода на сегодня (#72) — в любой ветке, где для плана есть прогноз
   const wxToday = wxDetailHtml(weatherByDate(WEATHER)[today]);
@@ -2500,6 +2502,7 @@ function renderMetrics() {
   document.getElementById('m-pace').textContent = bestPace ? formatPace(bestPace) : '—';
   document.getElementById('m-progress').textContent = Math.round((cw/n)*100)+'%';
   document.getElementById('m-week').textContent = `неделя ${Math.min(cw+1, n)} из ${n}`;
+  setGarminNote('m-garmin', activeRuns);
   // Обратный отсчёт — только если задана дата гонки в профиле
   const block = document.getElementById('countdown-block');
   const rd = ACTIVE_PLAN?.race_date ? new Date(ACTIVE_PLAN.race_date) : null;
@@ -2537,12 +2540,37 @@ function renderLog() {
   })).join('');
 }
 
-// Атрибуция Garmin (#107) у пробежки, пришедшей из Garmin Connect: в журнале,
-// карточке пробежки и у тренера. Ручным пробежкам её нет. Модель устройства
-// мы не получаем, поэтому по правилам бренда — просто «Garmin» текстом.
+// Атрибуция Garmin (#107, garmin-brand-attribution) у пробежки, пришедшей из
+// Garmin Connect: в журнале, карточке пробежки, над графиками и у тренера.
+// Ручным пробежкам её нет. По правилам бренда — «Garmin [модель]»; модель
+// (device) приходит в уведомлении Garmin, без неё — просто «Garmin».
+function isGarminRun(r) {
+  return !!r && r.source === 'garmin';
+}
+
+function garminSourceLabel(r) {
+  const device = r && typeof r.device === 'string' ? r.device.trim() : '';
+  if (!device) return 'Garmin';
+  return /^garmin(\s|$)/i.test(device) ? device : 'Garmin ' + device;
+}
+
 function garminBadgeHtml(r) {
-  return r && r.source === 'garmin'
-    ? '<span class="garmin-badge" title="Данные получены из Garmin Connect">Garmin</span>' : '';
+  return isGarminRun(r)
+    ? `<span class="garmin-badge" title="Данные получены из Garmin Connect">${escapeHtml(garminSourceLabel(r))}</span>` : '';
+}
+
+// Подпись производных данных (решение 3): сводка, график или план, в расчёт
+// которых вошла хотя бы одна пробежка из Garmin. Вызывающий передаёт ровно те
+// пробежки, что вошли в расчёт.
+const GARMIN_DERIVED_NOTE = 'Данные частично получены с устройств Garmin';
+function garminDerivedNoteHtml(list) {
+  return (list || []).some(isGarminRun)
+    ? `<div class="garmin-derived">${GARMIN_DERIVED_NOTE}</div>` : '';
+}
+
+function setGarminNote(id, list) {
+  const el = document.getElementById(id);
+  if (el) el.innerHTML = garminDerivedNoteHtml(list);
 }
 
 const RUN_TYPE_LABELS = {easy:'Лёгкий',interval:'Интервалы',tempo:'Темповый',long:'Длительный',race:'Соревнование',recovery:'Восстановление'};
@@ -3063,6 +3091,11 @@ function openRunDetail(run, { detailsUrl, onDelete = null, onAiReview = null,
   const loadText = runLoadText(load);
   document.getElementById('rd-title').textContent =
     `${typeLabels[run.type] || run.type} · ${run.date}`;
+  // Атрибуция Garmin — сразу под заголовком (garmin-brand-attribution, решение 2)
+  const rdSource = document.getElementById('rd-source');
+  rdSource.textContent = isGarminRun(run) ? garminSourceLabel(run) : '';
+  rdSource.style.display = isGarminRun(run) ? '' : 'none';
+  detailRun = run;
   const rows = [
     ['Дата',         escapeHtml(run.date)],
     ['Дистанция',    `${escapeHtml(String(run.dist))} км`],
@@ -3072,7 +3105,6 @@ function openRunDetail(run, { detailsUrl, onDelete = null, onAiReview = null,
     loadText  ? ['Нагрузка',     loadText] : null,               // #66
     ['Самочувствие', feelLabels[run.feel] || escapeHtml(run.feel)],
     run.notes ? ['Заметки',      `<span style="font-style:italic">${escapeHtml(run.notes)}</span>`] : null,
-    run.source === 'garmin' ? ['Источник', garminBadgeHtml(run)] : null,      // #107
   ].filter(Boolean);
   document.getElementById('rd-body').innerHTML = rows
     .map(([label, val]) =>
@@ -3106,6 +3138,7 @@ function openRunDetail(run, { detailsUrl, onDelete = null, onAiReview = null,
 }
 
 let detailCharts = [];
+let detailRun = null;           // пробежка открытой карточки: атрибуция над графиками
 function destroyDetailCharts() {
   detailCharts.forEach(c => { try { c.destroy(); } catch (e) {} });
   detailCharts = [];
@@ -3145,7 +3178,8 @@ function renderDetailCharts(details) {
     return;
   }
 
-  let html = '';
+  let html = isGarminRun(detailRun)
+    ? `<div class="garmin-badge rd-charts-source">Данные: ${escapeHtml(garminSourceLabel(detailRun))}</div>` : '';
   if (t.length) {
     html += '<div class="card-title" style="margin-top:18px">Пульс по времени</div><div class="chart-wrap" style="height:160px"><canvas id="rd-hr-chart"></canvas></div>';
     html += '<div class="card-title" style="margin-top:14px">Темп по времени</div><div class="chart-wrap" style="height:160px"><canvas id="rd-pace-chart"></canvas></div>';
@@ -3460,6 +3494,7 @@ function renderCharts() {
     wChart=new Chart(document.getElementById('weekChart').getContext('2d'),
                      weekChartConfig(n, planned, exact, actual));
   if(pChart)pChart.destroy();
+  setGarminNote('stats-garmin', activeRuns);
   pChart=new Chart(document.getElementById('paceChart').getContext('2d'),{type:'line',data:{labels:sortedRuns.map(r=>String(r.date).slice(5)),datasets:[{label:'темп',data:sortedRuns.map(r=>{const p=parsePace(r.pace);return p?+p.toFixed(2):null;}),borderColor:'#185FA5',backgroundColor:'rgba(24,95,165,0.08)',pointRadius:4,tension:.3,spanGaps:true}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{y:{reverse:true,ticks:{callback:v=>v?formatPace(v):''},beginAtZero:false},x:{ticks:{font:{size:10}}}}}});
   renderLoadCard('athlete');
 }
@@ -3718,6 +3753,8 @@ function renderLoadCard(view) {
     + '<span><i style="background:#B4B2A9"></i>мало данных</span>'
     + '<span><i style="background:rgba(29,158,117,0.35)"></i>неделя идёт</span>'
     + '<span>- - - обычная</span>';
+  // «Все пробежки» — и подпись о Garmin по всем нескрытым пробежкам этого вида
+  const garminNote = garminDerivedNoteHtml((coach ? COACH.runs : runs).filter(r => !r.deleted));
   el.innerHTML = `<div class="load-head">
       <div class="load-sub">Все пробежки, недели пн–вс. Пунктир — обычная нагрузка: среднее за 4 предыдущие недели.</div>
       ${toggle}
@@ -3725,6 +3762,7 @@ function renderLoadCard(view) {
     <div class="chart-wrap"><canvas id="${canvasId}"></canvas></div>
     <div class="load-legend">${legend}</div>
     <div class="load-tiles">${tiles}</div>
+    ${garminNote}
     ${notes}${loadHowHtml(load, coach)}`;
   cfg.chart = new Chart(document.getElementById(cfg.canvas).getContext('2d'), loadChartConfig(load, key));
 }
@@ -4778,7 +4816,7 @@ function aiErrorText(e) {
   if (e.code === 'proposal_stale') return 'План изменился после этого предложения — попросите тренера предложить правки заново';
   // #107: пробежку из Garmin модели отдавать нельзя; попытка не потрачена
   if (e.code === 'garmin_ai_not_allowed') return (e.data && e.data.reason === 'consent')
-    ? 'Пробежку из Garmin можно разобрать только с согласием на обработку ИИ — включите его в профиле, блок Garmin. Попытка не потрачена.'
+    ? 'Пробежку из Garmin можно разобрать только с согласием на обработку ИИ — включите его в профиле, блок Garmin Connect. Попытка не потрачена.'
     : 'Текущая модель ИИ не получает пробежки из Garmin — эту тренировку разобрать нельзя. Попытка не потрачена.';
   // Новый план с ИИ (#69)
   if (e.code === 'llm_bad_draft') return 'Модель расписала не все недели — попробуйте ещё раз. Попытка не потрачена.';
@@ -4950,7 +4988,8 @@ function aiMessageHtml(m) {
     + (m.plan_draft ? aiDraftHtml(m) : '')
     + (m.draft_rejected && m.draft_rejected.length
       ? `<div class="ai-prop-state">Тренер ошибся в ${m.draft_rejected.includes('brief') ? 'брифе' : 'каркасе'} — попросите его повторить.</div>` : '');
-  const garmin = m.garmin_excluded ? aiGarminNoteHtml(m.garmin_excluded) : '';
+  const garmin = m.garmin_excluded ? aiGarminNoteHtml(m.garmin_excluded)
+    : (!mine && m.garmin_data ? '<div class="ai-prop-state garmin-derived">Ответ учитывает данные с устройств Garmin</div>' : '');
   return `<div class="chat-msg${mine ? ' mine' : ''}">${mine ? escapeHtml(m.text) : mdLite(m.text)}${chip}${proposal}${plan}${memory}${garmin}<span class="chat-time">${chatTime(m.ts)}</span></div>`;
 }
 
@@ -4959,7 +4998,7 @@ function aiMessageHtml(m) {
 function aiGarminNoteHtml(reason) {
   return reason === 'consent'
     ? '<div class="ai-prop-state garmin-note">Пробежки из Garmin не учтены: нет согласия на их обработку ИИ. '
-      + '<a href="#" onclick="event.preventDefault();showTab(\'profile\')">Включить в профиле, блок Garmin</a></div>'
+      + '<a href="#" onclick="event.preventDefault();showTab(\'profile\')">Включить в профиле, блок Garmin Connect</a></div>'
     : '<div class="ai-prop-state garmin-note">Пробежки из Garmin не учтены: текущая модель ИИ их не получает.</div>';
 }
 
@@ -6764,6 +6803,7 @@ function renderCoachPlanTable() {
     coachCollect();               // перерисовка не должна терять набранное
     body.innerHTML = planEditRowsHtml(COACH.draft, { onDelete: 'coachDeleteWeek', onAdd: 'coachAddWeek' });
     body.dataset.draft = String(COACH.draftToken);
+    setGarminNote('coach-plan-garmin', []);
     return;
   }
   body.dataset.draft = '';
@@ -6777,6 +6817,12 @@ function renderCoachPlanTable() {
         { onDay: coachPlanEditable() ? 'coachOpenDay' : 'coachViewDay',
           pastOpen: COACH.pastOpen, onTogglePast: 'coachTogglePast' })
     : coachEmptyPlanHtml();
+  setGarminNote('coach-plan-garmin', coachPlanRuns());
+}
+
+// Пробежки спортсмена в выбранном плане: по ним отметки и недельный график
+function coachPlanRuns() {
+  return (COACH.runs || []).filter(r => !r.deleted && r.plan_id === COACH.planId);
 }
 
 function coachTogglePast() {
@@ -6810,6 +6856,7 @@ function renderCoachChart() {
       weekChartConfig(c.weeks.length, c.weeks.map(w => w.planned_km || null),
                       c.weeks.map(w => w.complete), c.weeks.map(w => w.actual_km)));
   }
+  setGarminNote('coach-chart-garmin', dated ? coachPlanRuns() : []);
 }
 
 function renderCoachRunLog() {
@@ -7161,12 +7208,12 @@ async function loadGarmin() {
 }
 
 const GARMIN_STATUS_TEXT = {
-  not_connected: 'Не подключён.',
-  connected: 'Подключено',
-  pending: 'Подключено. Garmin передаёт права доступа — это займёт несколько секунд.',
-  paused:'Подключено, но передача тренировок выключена в Garmin Connect. Включите доступ для Running Tracker в настройках аккаунта Garmin Connect (раздел о подключённых приложениях и обмене данными).',
-  needs_reconnect: 'Доступ к Garmin истёк — подключите аккаунт заново.',
-  disconnected: 'Отключено. Тренировки из Garmin, полученные раньше, остаются в журнале.',
+  not_connected: 'Garmin Connect не подключён.',
+  connected: 'Garmin Connect подключён',
+  pending: 'Garmin Connect подключён. Garmin передаёт права доступа — это займёт несколько секунд.',
+  paused:'Garmin Connect подключён, но передача тренировок выключена в Garmin Connect. Включите доступ для Running Tracker в настройках аккаунта Garmin Connect (раздел о подключённых приложениях и обмене данными).',
+  needs_reconnect: 'Доступ к Garmin Connect истёк — подключите аккаунт заново.',
+  disconnected: 'Garmin Connect отключён. Тренировки из Garmin, полученные раньше, остаются в журнале.',
 };
 
 // pending (права ещё не пришли от Garmin): несколько раз переспрашиваем статус
@@ -7192,7 +7239,7 @@ function renderGarmin() {
   const linked = ['connected', 'pending', 'paused', 'needs_reconnect'].includes(status);
   const buttons = [
     !linked || status === 'needs_reconnect'
-      ? `<button class="btn-primary" onclick="garminConnect()" ${garminBusy ? 'disabled' : ''}>Подключить Garmin</button>` : '',
+      ? `<button class="btn-primary" onclick="garminConnect()" ${garminBusy ? 'disabled' : ''}>Подключить Garmin Connect</button>` : '',
     linked ? `<button class="btn-sm" onclick="garminDisconnect()" ${garminBusy ? 'disabled' : ''}>Отключить</button>` : '',
     status !== 'not_connected'
       ? `<button class="btn-sm" style="color:var(--c-danger)" onclick="garminErase()" ${garminBusy ? 'disabled' : ''}>Удалить данные из Garmin</button>` : '',

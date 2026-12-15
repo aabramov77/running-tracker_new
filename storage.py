@@ -789,8 +789,9 @@ RUN_FIELDS = ("date", "dist", "type", "time", "pace", "hr", "feel", "notes", "pl
 RUN_FIT_FIELDS = ("details_available", "max_hr", "avg_cadence", "total_ascent_m", "calories",
                   "start_time")
 # Источник пробежки (#107): выставляет сервер при создании пробежки из Garmin,
-# из запроса не берётся, переходит в каждую версию.
-RUN_SOURCE_FIELDS = ("source", "garmin_activity_id", "possible_duplicate_of")
+# из запроса не берётся, переходит в каждую версию. device — модель устройства
+# для атрибуции «Garmin [модель]» (garmin-brand-attribution).
+RUN_SOURCE_FIELDS = ("source", "garmin_activity_id", "possible_duplicate_of", "device")
 SOURCE_GARMIN = "garmin"
 RACE_FIELDS = ("name", "date", "dist_label", "time")
 ENTITY_HISTORY_LIMIT = 50
