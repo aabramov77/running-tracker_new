@@ -278,6 +278,34 @@ def _reset_registry_cache(storage_module):
     yield
 
 
+class _Everyone:
+    """Множество, в котором есть все: «соглашение принято каждым»."""
+    def __contains__(self, sub):
+        return True
+
+    def add(self, sub):
+        pass
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "real_terms: настоящая проверка принятия соглашения (#111)")
+
+
+@pytest.fixture(autouse=True)
+def _terms_accepted(request, monkeypatch):
+    """Пользовательское соглашение (#111): без принятия API закрыт. Тестам
+    маршрутов это не мешает — по умолчанию все считаются принявшими текущую
+    редакцию. Тест с меткой real_terms получает настоящую проверку с пустым
+    кэшем."""
+    import terms_store
+    if request.node.get_closest_marker("real_terms"):
+        monkeypatch.setattr(terms_store, "_accepted_current", set())
+    else:
+        monkeypatch.setattr(terms_store, "_accepted_current", _Everyone())
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _offline_weather(monkeypatch):
     """Погода (#72) в тестах в сеть не ходит: иначе контекст ИИ и маршруты

@@ -96,6 +96,11 @@ def legacy_run_manifest(rid): return f"runs/{rid}/manifest.json"
 def legacy_run_fit(rid):      return f"runs/{rid}/v1/activity.fit"
 
 
+# Пользовательское соглашение (#111): принятие редакции — версии записи.
+def p_terms_manifest(sub):              return f"{upfx(sub)}terms/manifest.json"
+def p_terms_ver(sub, v):                return f"{upfx(sub)}terms/v{v}/acceptance.json"
+
+
 # ── Запись в GCS (#35) ────────────────────────────────────────────────────────
 #
 # Каждая запись идёт с предусловием по поколению объекта (if_generation_match),
@@ -271,6 +276,53 @@ def _load_json_objects(bucket, paths, skip_broken=False):
         with ThreadPoolExecutor(max_workers=8) as pool:
             return list(pool.map(load, paths))
     return [load(path) for path in paths]
+
+
+# ── Версионные записи состояния ─────────────────────────────────────────────
+# Маленькие записи «текущее состояние + история»: подключение и согласие Garmin
+# (#107), принятие пользовательского соглашения (#111). Манифест указывает на
+# текущую неизменяемую версию; одинаковое состояние новой версии не создаёт.
+
+STATE_HISTORY_LIMIT = 50
+
+
+def write_state_record(bucket, manifest_path, ver_path, state, author, reason):
+    """Новая версия записи со state → payload. Если текущая версия уже
+    такая же, новая не пишется (повтор запроса) и возвращается текущая."""
+    def claim(version, current):
+        prev = _read_json(bucket, ver_path(current)) if current else None
+        if prev and all(prev.get(k) == v for k, v in state.items()):
+            return {"current_version": current, "gcs_object_path": ver_path(current),
+                    "updated_at": prev.get("created_at")}, prev
+        now = datetime.utcnow().isoformat() + "Z"
+        payload = {"version": version, "is_current": True, "created_at": now,
+                   "created_by": author, "change_reason": reason,
+                   "supersedes_version": current or None, **state}
+        if not create_json(bucket, ver_path(version), payload):
+            return None
+        return {"current_version": version, "gcs_object_path": ver_path(version),
+                "updated_at": now}, payload
+
+    return commit_version(bucket, manifest_path, claim)
+
+
+def read_state_record(bucket, manifest_path):
+    """Текущая версия записи или None."""
+    manifest = _read_json(bucket, manifest_path)
+    return _read_json(bucket, manifest["gcs_object_path"]) if manifest else None
+
+
+def state_record_history(bucket, manifest_path, ver_path, limit=STATE_HISTORY_LIMIT):
+    """Версии записи от старых к новой (только зафиксированные)."""
+    manifest = _read_json(bucket, manifest_path)
+    if not manifest:
+        return []
+    current = manifest["current_version"]
+    numbers = list(range(max(1, current - limit + 1), current + 1))
+    payloads = dict(zip(numbers, _load_json_objects(
+        bucket, [ver_path(v) for v in numbers], skip_broken=True)))
+    return [payloads[v] for v in reversed(version_chain(payloads, current))
+            if isinstance(payloads[v], dict)]
 
 
 # ── Ветки сообщений ───────────────────────────────────────────────────────────

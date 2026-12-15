@@ -2332,3 +2332,39 @@ def test_openai_offers_gpt_5_6_and_gpt_6_luna():
     block = re.search(r"const LLM_MODELS = \{(.*?)\n\};", js, re.S).group(1)
     openai = re.search(r"openai: \[(.*?)\]", block, re.S).group(1)
     assert re.findall(r"id: '([^']+)'", openai) == ["gpt-5.6-luna", "gpt-6-luna"]
+
+
+def test_terms_screen_markup():
+    """#111: экран принятия соглашения — ссылки в новой вкладке, отметка,
+    «Принять» неактивна до отметки, «Выйти»."""
+    html = INDEX.read_text(encoding="utf-8")
+    m = re.search(r'<div id="terms-screen" class="login-screen">(.*?)\n</div>', html, re.S)
+    assert m, "нет экрана terms-screen"
+    screen = m.group(1)
+    assert '<a href="terms.html" target="_blank" rel="noopener">' in screen
+    assert '<a href="privacy.html" target="_blank" rel="noopener">' in screen
+    assert '<input type="checkbox" id="terms-agree"' in screen
+    assert "Мне есть 18 лет" in screen
+    assert re.search(r'<button[^>]*id="terms-accept-btn"[^>]*disabled', screen)
+    assert 'onclick="signOut()"' in screen
+
+
+def test_terms_flow_in_app_js():
+    """#111: /me без принятия ведёт на экран принятия; 403 terms_not_accepted
+    перехватывается; принятие уходит на /terms/accept."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "'terms-screen'" in js.split("const ACCESS_SCREENS", 1)[1].split("\n", 1)[0]
+    assert "terms.accepted !== terms.current" in js
+    assert "'terms/accept'" in js
+    assert "terms_not_accepted" in js and "window.fetch = async function" in js
+
+
+def test_terms_links_on_landing_faq_and_garmin():
+    html = INDEX.read_text(encoding="utf-8")
+    foot = re.search(r'<footer class="l-foot">(.*?)</footer>', html, re.S).group(1)
+    assert 'href="terms.html"' in foot
+    faq = re.search(r'<section class="card help-section" id="help-faq">(.*?)</section>',
+                    html, re.S).group(1)
+    assert re.search(r'<a href="terms.html" target="_blank" rel="noopener">', faq)
+    js = APP_JS.read_text(encoding="utf-8")
+    assert 'href="terms.html#garmin" target="_blank" rel="noopener"' in js

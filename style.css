@@ -380,6 +380,11 @@ table.plan tr:hover td { background: var(--bg-metric); }
 }
 .login-card h2 { font-size: 20px; font-weight: 500; margin-bottom: 6px; }
 .login-card p  { font-size: 13px; color: var(--text-muted); margin-bottom: 24px; }
+/* Принятие пользовательского соглашения (#111) */
+.terms-card { max-width: 400px; }
+.terms-card .terms-check { text-align: left; margin: 0 0 20px; }
+.terms-actions { display: flex; gap: 8px; justify-content: center; }
+.login-card p.terms-error { color: var(--c-danger); margin: 16px 0 0; }
 
 /* ── Редактирование плана ── */
 .plan-save-bar {

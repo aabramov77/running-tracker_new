@@ -99,7 +99,7 @@ function offerOneTap() {
 }
 
 // ── Экраны доступа ──
-const ACCESS_SCREENS = ['landing', 'splash-screen', 'pending-screen', 'rejected-screen'];
+const ACCESS_SCREENS = ['landing', 'splash-screen', 'terms-screen', 'pending-screen', 'rejected-screen'];
 function hideAccessScreens() {
   ACCESS_SCREENS.forEach(id => document.getElementById(id).classList.remove('active'));
   document.body.classList.remove('landing-mode');
@@ -142,6 +142,12 @@ async function checkAccessAndInit() {
     if (res.status === 401) { handleAuthError(); return; }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const me = await res.json();
+    // #111: без принятия текущей редакции соглашения — только экран принятия
+    const terms = me.terms || {};
+    if (terms.current && terms.accepted !== terms.current) {
+      showTermsScreen(terms.current);
+      return;
+    }
     if (me.status === 'approved') {
       currentRole = me.role;
       currentUser = { name: me.name, email: me.email };
@@ -165,6 +171,78 @@ async function checkAccessAndInit() {
   }
 }
 
+// ── Пользовательское соглашение (#111) ──
+let termsRevision = null;   // редакция, которую предлагаем принять
+let termsBusy = false;
+
+function showTermsScreen(revision) {
+  // Повторный 403 от фонового запроса не сбрасывает уже поставленную отметку
+  if (termsRevision === revision &&
+      document.getElementById('terms-screen').classList.contains('active')) return;
+  termsRevision = revision;
+  document.getElementById('terms-agree').checked = false;
+  document.getElementById('terms-error').style.display = 'none';
+  termsAgreeChanged();
+  showAccessScreen('terms-screen');
+}
+
+function termsAgreeChanged() {
+  document.getElementById('terms-accept-btn').disabled =
+    termsBusy || !document.getElementById('terms-agree').checked;
+}
+
+function termsError(text) {
+  const el = document.getElementById('terms-error');
+  el.textContent = text;
+  el.style.display = '';
+}
+
+async function acceptTerms() {
+  if (termsBusy || !document.getElementById('terms-agree').checked) return;
+  termsBusy = true;
+  termsAgreeChanged();
+  try {
+    const res = await fetch(API_URL + 'terms/accept', {
+      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ revision: termsRevision }),
+    });
+    if (res.status === 401) { handleAuthError(); return; }
+    if (res.status === 409) {
+      // Пока экран был открыт, вышла новая редакция — предлагаем её
+      const body = await res.json().catch(() => ({}));
+      termsRevision = null;
+      showTermsScreen(body.terms_revision);
+      termsError('Соглашение обновилось — прочитайте новую редакцию и примите её.');
+      return;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    termsRevision = null;
+    showAccessScreen('splash-screen');
+    checkAccessAndInit();
+  } catch (e) {
+    termsError('Не удалось сохранить принятие. Попробуйте ещё раз.');
+  } finally {
+    termsBusy = false;
+    termsAgreeChanged();
+  }
+}
+
+// Новая редакция соглашения во время работы: любой запрос к API получит
+// 403 terms_not_accepted. Общего помощника запросов нет, поэтому ответ
+// перехватывает обёртка над fetch и показывает экран принятия; вызывающему
+// ответ отдаётся как есть (design, решение 5).
+const rawFetch = window.fetch.bind(window);
+window.fetch = async function (input, init) {
+  const res = await rawFetch(input, init);
+  const url = typeof input === 'string' ? input : (input && input.url) || '';
+  if (res.status === 403 && idToken && url.startsWith(API_URL)) {
+    res.clone().json()
+      .then(body => { if (body && body.error === 'terms_not_accepted') showTermsScreen(body.terms_revision); })
+      .catch(() => {});
+  }
+  return res;
+};
+
 function handleCredentialResponse(response) {
   idToken = response.credential;
   userSub = jwtSub(idToken);
@@ -177,6 +255,7 @@ function handleCredentialResponse(response) {
 
 function signOut() {
   idToken = null; userSub = null; currentRole = null;
+  termsRevision = null;         // #111: экран принятия — следующему заново
   aiReset();                  // #46: разборы прежнего пользователя — не следующему
   LOAD = null;                // #66: и его нагрузка тоже
   endRunEdit(); endRaceEdit();  // #76: и его незаконченная правка
@@ -7128,7 +7207,8 @@ function renderGarmin() {
   document.getElementById('garmin-view').innerHTML =
     `<div class="garmin-status"><b>${escapeHtml(GARMIN_STATUS_TEXT[status] || status)}${escapeHtml(since)}</b></div>
      ${consent}
-     <div class="pf-view-actions">${buttons}</div>`;
+     <div class="pf-view-actions">${buttons}</div>
+     <p class="hint garmin-legal">Garmin — в <a href="terms.html#garmin" target="_blank" rel="noopener">Пользовательском соглашении</a> и <a href="privacy.html#garmin" target="_blank" rel="noopener">Политике конфиденциальности</a>.</p>`;
 }
 
 async function garminConnect() {

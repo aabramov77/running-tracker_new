@@ -1,6 +1,6 @@
 """Garmin Connect (#107): хранилище интеграции.
 
-Записи подключения и согласия на обработку ИИ — версии (commit_version), как
+Записи подключения и согласия на обработку ИИ — версии (write_state_record), как
 прочие сущности. Остальное — служебные объекты, которые по исключению из
 append-only (CLAUDE.md, спека versioned-storage) удаляются физически:
 - токены пользователя (credentials.json) — зашифрованы ключом KMS, истории
@@ -19,12 +19,13 @@ from datetime import datetime, timedelta
 
 from google.api_core.exceptions import PreconditionFailed
 
-from gcs_store import (GARMIN_INBOX, _load_json_objects, _read_json, commit_version,
+from gcs_store import (GARMIN_INBOX, _load_json_objects, _read_json,
                        create_json, create_unique_json, p_garmin_conn_manifest,
                        p_garmin_conn_ver, p_garmin_consent_manifest, p_garmin_consent_ver,
                        p_garmin_credentials, p_garmin_inbox, p_garmin_link,
                        p_garmin_links_dir, p_garmin_staged_fit, p_garmin_staging_dir,
-                       p_garmin_user, update_json, version_chain)
+                       p_garmin_user, read_state_record, state_record_history,
+                       update_json, write_state_record)
 
 NOT_CONNECTED = "not_connected"
 CONNECTED = "connected"
@@ -35,7 +36,6 @@ DISCONNECTED = "disconnected"
 STATUSES = (CONNECTED, PENDING, PAUSED, NEEDS_RECONNECT, DISCONNECTED)
 
 ACTIVITY_EXPORT = "ACTIVITY_EXPORT"
-HISTORY_LIMIT = 50
 
 
 class GarminAccountInUse(Exception):
@@ -63,47 +63,9 @@ def erase_prefix(bucket, prefix):
 
 # ── Версионные записи: подключение и согласие ────────────────────────────────
 
-def _write_record(bucket, manifest_path, ver_path, state, author, reason):
-    """Новая версия записи со state → payload. Если текущая версия уже
-    такая же, новая не пишется (повтор уведомления) и возвращается текущая."""
-    def claim(version, current):
-        prev = _read_json(bucket, ver_path(current)) if current else None
-        if prev and all(prev.get(k) == v for k, v in state.items()):
-            return {"current_version": current, "gcs_object_path": ver_path(current),
-                    "updated_at": prev.get("created_at")}, prev
-        now = _now()
-        payload = {"version": version, "is_current": True, "created_at": now,
-                   "created_by": author, "change_reason": reason,
-                   "supersedes_version": current or None, **state}
-        if not create_json(bucket, ver_path(version), payload):
-            return None
-        return {"current_version": version, "gcs_object_path": ver_path(version),
-                "updated_at": now}, payload
-
-    return commit_version(bucket, manifest_path, claim)
-
-
-def _read_record(bucket, manifest_path):
-    manifest = _read_json(bucket, manifest_path)
-    return _read_json(bucket, manifest["gcs_object_path"]) if manifest else None
-
-
-def _record_history(bucket, manifest_path, ver_path, limit=HISTORY_LIMIT):
-    """Версии записи от старых к новой (только зафиксированные)."""
-    manifest = _read_json(bucket, manifest_path)
-    if not manifest:
-        return []
-    current = manifest["current_version"]
-    numbers = list(range(max(1, current - limit + 1), current + 1))
-    payloads = dict(zip(numbers, _load_json_objects(
-        bucket, [ver_path(v) for v in numbers], skip_broken=True)))
-    return [payloads[v] for v in reversed(version_chain(payloads, current))
-            if isinstance(payloads[v], dict)]
-
-
 def read_connection(bucket, sub):
     """Текущая версия подключения или None (не подключался)."""
-    return _read_record(bucket, p_garmin_conn_manifest(sub))
+    return read_state_record(bucket, p_garmin_conn_manifest(sub))
 
 
 def write_connection(bucket, sub, status, garmin_user_id, permissions, author, reason,
@@ -115,17 +77,17 @@ def write_connection(bucket, sub, status, garmin_user_id, permissions, author, r
         connected_at = current.get("connected_at")
     state = {"status": status, "garmin_user_id": garmin_user_id,
              "permissions": sorted(set(permissions or [])), "connected_at": connected_at}
-    return _write_record(bucket, p_garmin_conn_manifest(sub),
+    return write_state_record(bucket, p_garmin_conn_manifest(sub),
                          lambda v: p_garmin_conn_ver(sub, v), state, author, reason)
 
 
 def connection_history(bucket, sub):
-    return _record_history(bucket, p_garmin_conn_manifest(sub),
+    return state_record_history(bucket, p_garmin_conn_manifest(sub),
                            lambda v: p_garmin_conn_ver(sub, v))
 
 
 def read_consent(bucket, sub):
-    return _read_record(bucket, p_garmin_consent_manifest(sub))
+    return read_state_record(bucket, p_garmin_consent_manifest(sub))
 
 
 def consent_granted(bucket, sub):
@@ -135,13 +97,13 @@ def consent_granted(bucket, sub):
 
 def write_consent(bucket, sub, granted, policy_revision, author):
     state = {"granted": bool(granted), "policy_revision": policy_revision}
-    return _write_record(bucket, p_garmin_consent_manifest(sub),
+    return write_state_record(bucket, p_garmin_consent_manifest(sub),
                          lambda v: p_garmin_consent_ver(sub, v), state, author,
                          "согласие выдано" if granted else "согласие отозвано")
 
 
 def consent_history(bucket, sub):
-    return _record_history(bucket, p_garmin_consent_manifest(sub),
+    return state_record_history(bucket, p_garmin_consent_manifest(sub),
                            lambda v: p_garmin_consent_ver(sub, v))
 
 
