@@ -491,6 +491,11 @@ table.plan tr:hover td { background: var(--bg-metric); }
 .rd-source { margin: -10px 0 12px; }
 .rd-charts-source { display: block; margin-top: 18px; }
 .garmin-derived { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
+.metrics-garmin { grid-column: 1 / -1; }
+.metrics-garmin:empty { display: none; }
+/* На «Сегодня» подпись уже стоит у всего экрана (по всем пробежкам) */
+body[data-tab="today"] .metrics-garmin { display: none; }
+.metrics-garmin .garmin-derived { margin-top: 0; }
 .garmin-head { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
 .garmin-tile { width: 88px; height: 88px; flex: none; }
 .garmin-dup { color: var(--c-warn); }

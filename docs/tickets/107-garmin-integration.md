@@ -27,8 +27,11 @@
 
 ## Выпуск
 
-- [ ] Мокапы экранов с атрибуцией отправлены в Garmin, срок программы выдержан
-- [ ] #111 — пользовательское соглашение (Terms of Use) на проде
+- [x] Атрибуция по правилам бренда Garmin — change
+  `openspec/changes/garmin-brand-attribution/` (в работе)
+- [ ] Мокапы (`docs/garmin-mockups/`) отправлены в Garmin на
+  connect-support@developer.garmin.com — дата: ____ (с неё 30 дней до `all`)
+- [x] #111 — пользовательское соглашение (Terms of Use) на проде (PR #113, 2026-12-15)
 - [x] Endpoint Configuration в портале Garmin → прод (`garmin-push-key-prod`),
   проверка домена Garmin пройдена; после этого dev уведомлений не получает
   (2026-12-14: первое уведомление пришло через ~3 мин)
@@ -37,5 +40,5 @@
   `docs/dev-stand-checklist.md`, но на проде) — 2026-12-14, ревизия
   `runs-api-00043`: подключение с первой попытки, пробежка с часов дошла;
   отключение на проде не проверялось
-- [ ] `GARMIN_MODE_PROD=all`
+- [ ] `GARMIN_MODE_PROD=all` — не раньше чем через 30 дней после письма в Garmin
 - [ ] PR `Dev → main` с `Closes #107`
