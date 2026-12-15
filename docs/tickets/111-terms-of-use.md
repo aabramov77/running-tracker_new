@@ -5,8 +5,8 @@
   [`openspec/specs/terms-of-use/`](../../openspec/specs/terms-of-use/)
 - Связан с #107: соглашение нужно, чтобы открыть Garmin всем
   (`GARMIN_MODE_PROD=all`).
-- PR: —
+- PR: #113 (`Dev → main`, смержен 2026-12-15)
 - Ветка: `Dev`
 - Статус: реализовано (12/12 задач), проверено на dev 2026-12-14
-  (`runs-api-dev-00057`), change в архиве; дальше — PR `Dev → main`
-  (`Closes #111`).
+  (`runs-api-dev-00057`), change в архиве; выпущено на прод 2026-12-15
+  (`runs-api-00044`). Перед `GARMIN_MODE_PROD=all` — показать текст юристу.

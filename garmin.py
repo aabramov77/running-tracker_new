@@ -417,6 +417,20 @@ def _new_run_id(svc):
     return int(svc.clock() * 1000)
 
 
+DEVICE_MAX_LEN = 80
+
+
+def device_name(item):
+    """Модель устройства из уведомления Garmin (deviceName) для атрибуции
+    «Garmin [модель]»; пустая или не строка — None (решение 1
+    garmin-brand-attribution)."""
+    value = item.get("deviceName")
+    if not isinstance(value, str):
+        return None
+    value = " ".join(value.split())[:DEVICE_MAX_LEN].strip()
+    return value or None
+
+
 def process_activity_file(bucket, item, svc):
     """Решение 6 design.md. → что сделано: created / matched / already / skipped_*."""
     sub = garmin_user_sub(bucket, item.get("userId"))
@@ -495,7 +509,7 @@ def process_activity_file(bucket, item, svc):
                  created_by=AUTHOR, author=AUTHOR,
                  default_plan=lambda day: plan_for_date(bucket, sub, index, day),
                  origin={"source": SOURCE_GARMIN, "garmin_activity_id": activity_id,
-                         "possible_duplicate_of": maybe})
+                         "possible_duplicate_of": maybe, "device": device_name(item)})
     finally:
         # Копия с GPS-треком не должна пережить сбой (решение 13.5); после
         # удачного save_run её уже нет — перенесена в версию пробежки

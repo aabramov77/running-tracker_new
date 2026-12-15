@@ -720,6 +720,39 @@ def test_running_activity_becomes_a_run(api, storage_module, fake_bucket, gm, mo
     assert not fake_bucket.list_blobs(prefix=f"tmp/garmin/{SUB}/")
 
 
+def _with_device(name):
+    notice = _file_notice()
+    notice["activityFiles"][0]["deviceName"] = name
+    return notice
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Forerunner 965", "Forerunner 965"),
+    ("  Garmin   fenix 8 ", "Garmin fenix 8"),
+    ("X" * 120, "X" * 80),
+    ("   ", None),
+    (None, None),
+    (42, None),
+])
+def test_run_keeps_the_device_model(api, storage_module, fake_bucket, gm, name, expected):
+    """garmin-brand-attribution, решение 1: модель для «Garmin [модель]»."""
+    _connect(api)
+    _push(api, _with_device(name) if name is not None else _file_notice())
+    assert _process_all(fake_bucket) == ["created"]
+    run = _runs(storage_module, fake_bucket)[0]
+    assert run.get("device") == expected
+
+
+def test_device_model_survives_an_edit(api, storage_module, fake_bucket, gm):
+    _connect(api)
+    _push(api, _with_device("Forerunner 965"))
+    _process_all(fake_bucket)
+    run = _runs(storage_module, fake_bucket)[0]
+    storage_module.save_run(fake_bucket, SUB, {**run, "notes": "правка"},
+                            base_version=run["version"], change_reason="правка")
+    assert _runs(storage_module, fake_bucket)[0]["device"] == "Forerunner 965"
+
+
 @pytest.mark.parametrize("notice", [_file_notice(kind="CYCLING"),
                                     _file_notice(file_type="GPX"),
                                     _file_notice(user="g-unknown")])

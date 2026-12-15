@@ -515,7 +515,7 @@ _SAFE_CALLS = ("escapeHtml", "Number", "km1", "chatTime", "mdLite", "ddmm", "sec
                "runItemHtml", "kmCell", "dayCell", "inp", "typeSel", "hero",
                "wxDeg", "wxVenueHtml", "wxCellShortHtml", "wxShortHtml", "wxDetailHtml",
                "workoutKindHtml",
-               "aiWarningsHtml", "aiDraftWeeksHtml")
+               "aiWarningsHtml", "aiDraftWeeksHtml", "garminDerivedNoteHtml")
 # Словари подписей в коде: значение берётся из них, а не из данных.
 _SAFE_MAPS = r"(?:[A-Z][A-Z_0-9]*|label|feelEmoji|typeLabels|statusLabel)"
 _MARKUP = re.compile(r"</?[a-zA-Z]")
@@ -2296,23 +2296,103 @@ def test_garmin_pkce_challenge_is_s256_base64url():
     assert got == [True, True, True]
 
 
+def _garmin_attr_js(js):
+    return (_fn(js, "isGarminRun") + "\n}\n" + _fn(js, "garminSourceLabel") + "\n}\n"
+            + _fn(js, "garminBadgeHtml") + "\n}\n"
+            + re.search(r"const GARMIN_DERIVED_NOTE = '[^']+';", js).group(0) + "\n"
+            + _fn(js, "garminDerivedNoteHtml") + "\n}\n")
+
+
 def test_garmin_attribution_and_duplicate_hint():
-    """Пробежка из Garmin подписана «Garmin» в строке журнала (её же рисует экран
-    тренера) и в карточке; подсказка о дубле — только когда её попросили."""
+    """Пробежка из Garmin подписана «Garmin [модель]» в строке журнала (её же
+    рисует экран тренера), под заголовком карточки и над графиками; подсказка
+    о дубле — только когда её попросили (garmin-brand-attribution)."""
     js = APP_JS.read_text(encoding="utf-8")
     assert "garminBadgeHtml(r)" in _fn(js, "runItemHtml")
-    assert "garminBadgeHtml(run)" in _js_section(js, "function openRunDetail(", "\n}\n")
+    detail = _js_section(js, "function openRunDetail(", "\n}\n")
+    assert "garminSourceLabel(run)" in detail and "'rd-source'" in detail
+    assert "'Источник'" not in detail
+    assert "garminSourceLabel(detailRun)" in _fn(js, "renderDetailCharts")
+    html = INDEX.read_text(encoding="utf-8")
+    assert html.index('id="rd-title"') < html.index('id="rd-source"') < html.index('id="rd-body"')
     assert "possible_duplicate_of" in _fn(js, "renderLog")
     stubs = ("const escapeHtml = s => String(s);\nconst parsePace = () => null;\n"
              "const RUN_TYPE_LABELS = {easy: 'Лёгкий'};\n")
-    got = _run_js(stubs + _fn(js, "garminBadgeHtml") + "\n}\n" + _fn(js, "runItemHtml") + "\n}\n"
+    got = _run_js(stubs + _garmin_attr_js(js) + _fn(js, "runItemHtml") + "\n}\n"
                   "const g = {id: 1, date: '2026-05-01', dist: 10, type: 'easy', source: 'garmin'};\n"
                   "const m = {id: 2, date: '2026-05-01', dist: 10, type: 'easy'};\n"
                   "console.log(JSON.stringify([runItemHtml(g, {onclick: ''}),\n"
-                  "  runItemHtml(m, {onclick: ''}), runItemHtml(g, {onclick: '', maybeDuplicate: true})]));")
+                  "  runItemHtml(m, {onclick: ''}), runItemHtml(g, {onclick: '', maybeDuplicate: true}),\n"
+                  "  garminSourceLabel({device: 'Forerunner 965'}), garminSourceLabel({device: 'Garmin Fenix 8'}),\n"
+                  "  garminSourceLabel({device: '  '}), garminSourceLabel({})]));")
     assert ">Garmin</span>" in got[0] and "garmin-dup" not in got[0]
     assert "Garmin" not in got[1]
     assert "garmin-dup" in got[2]
+    assert got[3:] == ["Garmin Forerunner 965", "Garmin Fenix 8", "Garmin", "Garmin"]
+
+
+def test_garmin_source_label_rules_in_source():
+    """Без Node: правила подписи видны в исходнике — модель через «Garmin »,
+    без двойного «Garmin», без модели — «Garmin»."""
+    body = _fn(APP_JS.read_text(encoding="utf-8"), "garminSourceLabel")
+    assert "if (!device) return 'Garmin';" in body
+    assert "/^garmin(\\s|$)/i.test(device) ? device : 'Garmin ' + device" in body
+
+
+# Места, где выводы из пробежек должны нести подпись о Garmin (решение 3)
+GARMIN_DERIVED_PLACES = {
+    "renderMetrics": "setGarminNote('m-garmin', activeRuns)",
+    "renderCharts": "setGarminNote('stats-garmin', activeRuns)",
+    "renderPlan": "setGarminNote('plan-garmin',",
+    "renderToday": "garminDerivedNoteHtml(",
+    "renderLoadCard": "garminDerivedNoteHtml(",
+    "renderCoachPlanTable": "setGarminNote('coach-plan-garmin', coachPlanRuns())",
+    "renderCoachChart": "setGarminNote('coach-chart-garmin',",
+}
+
+
+@pytest.mark.parametrize("fn, call", sorted(GARMIN_DERIVED_PLACES.items()))
+def test_derived_views_carry_the_garmin_note(fn, call):
+    js = APP_JS.read_text(encoding="utf-8")
+    assert call in _fn(js, fn), fn
+
+
+def test_garmin_note_containers_exist():
+    html = INDEX.read_text(encoding="utf-8")
+    for el in ("m-garmin", "stats-garmin", "plan-garmin", "coach-plan-garmin", "coach-chart-garmin"):
+        assert f'id="{el}"' in html, el
+
+
+def test_garmin_derived_note_only_with_garmin_runs():
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "Данные частично получены с устройств Garmin" in js
+    got = _run_js(_garmin_attr_js(js) + "console.log(JSON.stringify(["
+                  "garminDerivedNoteHtml([{source: 'garmin'}, {}]), garminDerivedNoteHtml([{}]),"
+                  " garminDerivedNoteHtml(null)]));")
+    assert "Данные частично получены с устройств Garmin" in got[0]
+    assert got[1:] == ["", ""]
+
+
+def test_ai_answer_with_garmin_data_is_attributed():
+    body = _fn(APP_JS.read_text(encoding="utf-8"), "aiMessageHtml")
+    assert "m.garmin_data" in body and "Ответ учитывает данные с устройств Garmin" in body
+
+
+def test_garmin_connect_block_names_the_app_and_shows_the_tile():
+    """Полное имя «Garmin Connect» в блоке, на кнопке и в справке; официальная
+    плитка не меньше 88 px."""
+    html = INDEX.read_text(encoding="utf-8")
+    js = APP_JS.read_text(encoding="utf-8")
+    card = re.search(r'<div class="card" id="garmin-card".*?<div id="garmin-view">', html, re.S).group(0)
+    assert '<div class="card-title" style="margin:0">Garmin Connect</div>' in card
+    tile = re.search(r'<img src="brand/garmin-connect-tile.png"[^>]*>', card).group(0)
+    assert 'width="88"' in tile and 'height="88"' in tile and 'alt="Garmin Connect"' in tile
+    assert (REPO / "brand" / "garmin-connect-tile.png").is_file()
+    css = STYLE.read_text(encoding="utf-8")
+    assert re.search(r"\.garmin-tile \{[^}]*height: 88px", css)
+    assert ">Подключить Garmin Connect</button>" in _fn(js, "renderGarmin")
+    assert "Подключить Garmin<" not in js
+    assert "Как подключить Garmin Connect?" in html and "«Подключить Garmin Connect»" in html
 
 
 def test_ai_answer_notes_when_garmin_runs_were_left_out():
