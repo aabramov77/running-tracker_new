@@ -107,6 +107,18 @@ def test_access_is_cached_within_ttl_and_refetched_after():
     assert len(http.calls) == 2
 
 
+def test_first_access_after_add_version_reads_the_secret():
+    """«Проверить ключ» сразу после сохранения должен проверить чтение: без
+    роли secretAccessor запись проходит, а чтение — нет."""
+    sm, http = _manager([FakeResponse(200, {"name": VERSION}),
+                         FakeResponse(403, {"error": "PERMISSION_DENIED"})])
+    sm.add_version(SECRET, "sk-1")
+    with pytest.raises(gcp_rest.SecretError) as err:
+        sm.access(VERSION)
+    assert err.value.status == 403
+    assert [c["method"] for c in http.calls] == ["POST", "GET"]
+
+
 def test_disabled_version_fails_after_cache_expires():
     """Отключённая владельцем версия перестаёт читаться за срок кэша."""
     clock = Clock()

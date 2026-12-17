@@ -89,8 +89,9 @@ class SecretManager:
         name = (response.json() or {}).get("name")
         if not isinstance(name, str) or not _VERSION_RE.match(name):
             raise SecretError(response.status_code, "addVersion (no version name)")
-        with self._lock:
-            self._cache[name] = (data, self.clock() + self.ttl)
+        # Записанное в кэш не кладём: «Проверить ключ» сразу после сохранения
+        # должен прочитать секрет по-настоящему, иначе нехватку прав на чтение
+        # видно только через SECRET_CACHE_TTL_SEC.
         return name
 
     def access(self, version_name):

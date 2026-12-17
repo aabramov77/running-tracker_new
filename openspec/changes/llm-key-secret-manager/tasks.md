@@ -5,6 +5,7 @@
 - [x] 1.1 Создать `gcp_rest.py`: перенести туда `_google_access_token` из `garmin_client.py` как `google_access_token`, в `garmin_client.py` оставить импорт под прежним именем; проверка — `python -m pytest tests/test_garmin.py` зелёный.
 - [x] 1.2 В `gcp_rest.py` — класс `SecretManager` (`add_version(secret, data)` → полное имя версии, `access(version_name)` → строка) по REST через `httpx`, `SecretError(status)` без тела ответа, кэш `access` по имени версии на 10 минут под замком; тесты в новом `tests/test_gcp_rest.py` с подменённым `http`: форма запросов (URL, base64 payload, заголовок авторизации), ошибка HTTP → `SecretError` без текста ответа, повторный `access` в пределах срока не ходит в сеть, после срока — ходит.
 - [x] 1.3 `config.py`: `LLM_KEY_SECRET` из окружения (пусто по умолчанию) с комментарием про формат `projects/<project>/secrets/llm-api-key-<env>`; проверка — импорт модуля в тестах проходит.
+- [ ] 1.4 `gcp_rest.py`: `add_version` не кладёт записанное значение в кэш (design, решение 6) — первое `access` после сохранения идёт в Secret Manager; тест в `tests/test_gcp_rest.py`: после `add_version` вызов `access` той же версии делает запрос; проверка — тест зелёный, на dev «Проверить ключ» сразу после сохранения даёт запись `AccessSecretVersion` в журнале.
 
 ## 2. Фейковый Secret Manager в тестах
 
@@ -32,12 +33,12 @@
 
 ## 6. Проверка на стендах (вместе с владельцем)
 
-- [ ] 6.1 Владелец проверил роли runtime-аккаунта на уровне проекта (`DEPLOY.md`); проверка — список ролей записан в карточку; если там `roles/editor`, `roles/owner` или `roles/secretmanager.*`, в карточке записано решение владельца: снять сейчас или в тикете отдельных аккаунтов.
-- [ ] 6.2 Владелец создал секреты и выдал роли (`DEPLOY.md`); проверка — `gcloud secrets get-iam-policy llm-api-key-dev` (и `-prod`) показывает обе роли у runtime-аккаунта и больше никого.
-- [ ] 6.3 Владелец включил аудит `DATA_READ` для Secret Manager через консоль; проверка — `gcloud projects get-iam-policy <project> --format="yaml(auditConfigs)"` показывает `secretmanager.googleapis.com` с `DATA_READ`.
-- [ ] 6.4 Push в `Dev`, деплой dev; до пересохранения ИИ-тренер и «Проверить ключ» работают на прежнем конфиге; проверка — время ревизии `runs-api-dev` и ответ «Проверить ключ».
-- [ ] 6.5 Владелец выпустил у провайдера отдельный dev-ключ с лимитом расходов (и минимальными правами, если провайдер позволяет) и сохранил его на dev; «Проверить ключ» и вопрос ИИ-тренеру работают; проверка — в новом `config/llm/v{N}/config.json` dev-бакета нет поля `api_key` (список полей через `gcloud storage cat … | python -c "…keys()"`), в Cloud Logging есть запись `AccessSecretVersion` от runtime-аккаунта по `llm-api-key-dev`; что из лимитов и прав удалось поставить — в карточке.
-- [ ] 6.6 Проверка порядка смены ключа на dev: владелец сохраняет тот же dev-ключ ещё раз (секрет получает следующую версию, конфиг ссылается на неё), отключает предыдущую версию `gcloud secrets versions disable <N> --secret=llm-api-key-dev`; проверка — «Проверить ключ» и ИИ-тренер работают, `gcloud secrets versions list llm-api-key-dev` показывает предыдущую версию `DISABLED`.
+- [x] 6.1 Владелец проверил роли runtime-аккаунта на уровне проекта (`DEPLOY.md`); проверка — список ролей записан в карточку; если там `roles/editor`, `roles/owner` или `roles/secretmanager.*`, в карточке записано решение владельца: снять сейчас или в тикете отдельных аккаунтов.
+- [x] 6.2 Владелец создал секреты и выдал роли (`DEPLOY.md`); проверка — `gcloud secrets get-iam-policy llm-api-key-dev` (и `-prod`) показывает обе роли у runtime-аккаунта и больше никого.
+- [x] 6.3 Владелец включил аудит `DATA_READ` для Secret Manager через консоль; проверка — `gcloud projects get-iam-policy <project> --format="yaml(auditConfigs)"` показывает `secretmanager.googleapis.com` с `DATA_READ`.
+- [x] 6.4 Push в `Dev`, деплой dev; до пересохранения ИИ-тренер и «Проверить ключ» работают на прежнем конфиге; проверка — время ревизии `runs-api-dev` и ответ «Проверить ключ».
+- [x] 6.5 Владелец выпустил у провайдера отдельный dev-ключ с лимитом расходов (и минимальными правами, если провайдер позволяет) и сохранил его на dev; «Проверить ключ» и вопрос ИИ-тренеру работают; проверка — в новом `config/llm/v{N}/config.json` dev-бакета нет поля `api_key` (список полей через `gcloud storage cat … | python -c "…keys()"`), в Cloud Logging есть запись `AccessSecretVersion` от runtime-аккаунта по `llm-api-key-dev`; что из лимитов и прав удалось поставить — в карточке.
+- [x] 6.6 Проверка порядка смены ключа на dev: владелец сохраняет тот же dev-ключ ещё раз (секрет получает следующую версию, конфиг ссылается на неё), отключает предыдущую версию `gcloud secrets versions disable <N> --secret=llm-api-key-dev`; проверка — «Проверить ключ» и ИИ-тренер работают, `gcloud secrets versions list llm-api-key-dev` показывает предыдущую версию `DISABLED`.
 
 ## Workflow follow-up
 
