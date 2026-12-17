@@ -20,8 +20,8 @@ from gcs_store import StorageBusy, WRITE_ATTEMPTS, create_json, create_unique_js
 from starts import (assemble_news, checklist_item, collect_starts, countdown_item,
                     fact_item, forecast_item, load_catalog, pick_facts, result_item,
                     taper_item, weather_conditions)
-from storage import (plan_dating_start, read_athlete_profile, read_plan_weeks,
-                     read_plans_index, read_races)
+from storage import (llm_api_key, llm_configured, plan_dating_start, read_athlete_profile,
+                     read_plan_weeks, read_plans_index, read_races)
 from weather import (DAYS_AHEAD as WEATHER_DAYS_AHEAD, clothing, day_weather,
                      fetch_forecast, parse_run_time)
 
@@ -158,7 +158,7 @@ START_SEARCH_BLOCKED = (
 
 
 def start_search_available(cfg):
-    return bool(cfg and cfg.get("api_key") and cfg.get("provider") in START_SEARCH_PROVIDERS)
+    return llm_configured(cfg) and cfg.get("provider") in START_SEARCH_PROVIDERS
 
 
 def _start_search_prompt(start, city):
@@ -204,10 +204,12 @@ def parse_start_search(data, rejected=()):
 def search_start_site(cfg, start, city=None, rejected=()):
     """Один поиск официального сайта старта через веб-поиск OpenAI.
     {"candidates": [...], "model", "searched_at"}. Сбой сети и ответа
-    поднимается — вызывающий возвращает попытку лимита."""
+    поднимается — вызывающий возвращает попытку лимита. Сбой чтения ключа
+    из Secret Manager (#55) — тоже."""
+    api_key = llm_api_key(cfg)
     res = httpx.post(
         "https://api.openai.com/v1/responses",
-        headers={"Authorization": f"Bearer {cfg['api_key']}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
             "model": cfg["model"],
             "tools": [{"type": "web_search",

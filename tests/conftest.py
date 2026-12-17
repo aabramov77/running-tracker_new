@@ -322,6 +322,52 @@ def _offline_weather(monkeypatch):
     yield
 
 
+TEST_LLM_KEY_SECRET = "projects/test-project/secrets/llm-api-key-test"
+
+
+class FakeSecretManager:
+    """Secret Manager в памяти (#55): версии секрета по полному имени.
+    broken = True — любой вызов падает с SecretError(503), как недоступный API."""
+
+    def __init__(self):
+        self.versions = {}
+        self.calls = []
+        self.broken = False
+
+    def _check(self, op):
+        import gcp_rest
+        if self.broken:
+            raise gcp_rest.SecretError(503, op)
+
+    def add_version(self, secret, data):
+        self.calls.append(("add_version", secret))
+        self._check("addVersion")
+        number = 1 + sum(1 for name in self.versions if name.startswith(secret + "/"))
+        name = f"{secret}/versions/{number}"
+        self.versions[name] = data
+        return name
+
+    def access(self, version_name):
+        import gcp_rest
+        self.calls.append(("access", version_name))
+        self._check("access")
+        if version_name not in self.versions:
+            raise gcp_rest.SecretError(404, "access")
+        return self.versions[version_name]
+
+
+@pytest.fixture(autouse=True)
+def fake_secrets(monkeypatch):
+    """Ключ LLM в тестах пишется в фейковый Secret Manager, а стенд считается
+    настроенным (LLM_KEY_SECRET задан). Тест сценария «стенд без секрета»
+    обнуляет storage.LLM_KEY_SECRET сам."""
+    import storage
+    fake = FakeSecretManager()
+    monkeypatch.setattr(storage, "secret_manager", lambda: fake)
+    monkeypatch.setattr(storage, "LLM_KEY_SECRET", TEST_LLM_KEY_SECRET)
+    return fake
+
+
 @pytest.fixture
 def fake_bucket():
     return FakeBucket()

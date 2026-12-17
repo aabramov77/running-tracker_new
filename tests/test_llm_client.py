@@ -221,13 +221,13 @@ def test_anthropic_gets_history_as_turns_and_system_separately(llm_module, captu
 def test_config_version_stores_effort(storage_module, fake_bucket):
     storage_module.write_llm_config_version(fake_bucket, "openai", "gpt-5.6-luna",
                                             "sk-test", effort="high")
-    cfg = storage_module.read_llm_config_full(fake_bucket)
+    cfg = storage_module.read_llm_config(fake_bucket)
     assert cfg["effort"] == "high"
 
 
 def test_config_version_without_effort_gets_default(storage_module, llm_module, fake_bucket):
     storage_module.write_llm_config_version(fake_bucket, "openai", "gpt-5.6-luna", "sk-test")
-    cfg = storage_module.read_llm_config_full(fake_bucket)
+    cfg = storage_module.read_llm_config(fake_bucket)
     assert cfg["effort"] == llm_module.LLM_DEFAULT_EFFORT
 
 

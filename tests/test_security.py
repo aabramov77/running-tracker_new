@@ -349,11 +349,111 @@ def test_llm_config_value_of_a_wrong_type_is_rejected_and_nothing_is_stored(
     assert not _stored(fake_bucket, "config/llm/")
 
 
-def test_llm_config_from_the_form_is_stored_with_the_key_trimmed(api, patched_api, fake_bucket):
+def test_llm_config_from_the_form_is_stored_with_the_key_trimmed(api, patched_api, fake_bucket,
+                                                                fake_secrets):
     assert _status(_post(api, "/config/llm", {**LLM_CONFIG, "api_key": "  sk-test\n"},
                          **ADMIN)) == 201
-    cfg = patched_api.read_llm_config_full(fake_bucket)
-    assert (cfg["provider"], cfg["model"], cfg["api_key"]) == ("openai", "gpt-test", "sk-test")
+    cfg = patched_api.read_llm_config(fake_bucket)
+    assert (cfg["provider"], cfg["model"]) == ("openai", "gpt-test")
+    assert fake_secrets.versions[cfg["api_key_ref"]] == "sk-test"
+
+
+# ── Ключ LLM в Secret Manager (#55) ───────────────────────────────────────────
+
+LEGACY_KEY = "sk-legacy-1234567890"
+
+
+def _put_legacy_llm_config(fake_bucket):
+    """Конфиг, записанный до #55: ключ лежит в бакете."""
+    put_json(fake_bucket, "config/llm/v6/config.json", {
+        "version": 6, "is_current": True, "created_at": "2026-10-01T00:00:00Z",
+        "created_by": "aabramov77@gmail.com", "provider": "openai", "model": "gpt-test",
+        "api_key": LEGACY_KEY, "effort": "medium", "supersedes_version": 5})
+    put_json(fake_bucket, "config/llm/manifest.json", {
+        "current_version": 6, "gcs_object_path": "config/llm/v6/config.json",
+        "updated_at": "2026-10-01T00:00:00Z", "provider": "openai", "model": "gpt-test"})
+
+
+@pytest.fixture
+def keys_seen(patched_api, monkeypatch):
+    """Подменённая модель, которая запоминает, с каким ключом её позвали."""
+    seen = []
+
+    def fake(provider, model, api_key, system_prompt, user_prompt, effort=None, history=None):
+        seen.append(api_key)
+        return {"text": json.dumps({"reply": "Хорошо.", "ok": True}, ensure_ascii=False),
+                "input_tokens": 1, "output_tokens": 1}
+
+    monkeypatch.setattr(patched_api, "call_llm", fake)
+    return seen
+
+
+def test_llm_config_save_without_secret_name_is_503(api, patched_api, fake_bucket, monkeypatch):
+    import storage
+    monkeypatch.setattr(storage, "LLM_KEY_SECRET", "")
+    body, code, _ = _post(api, "/config/llm", LLM_CONFIG, **ADMIN)
+    assert (code, json.loads(body)) == (503, {"error": "llm_secret_not_configured"})
+    assert not _stored(fake_bucket, "config/llm/")
+
+
+def test_llm_config_save_with_secret_manager_down_is_502(api, patched_api, fake_bucket,
+                                                         fake_secrets):
+    _put_legacy_llm_config(fake_bucket)
+    fake_secrets.broken = True
+    body, code, _ = _post(api, "/config/llm", {**LLM_CONFIG, "api_key": "sk-new-key"}, **ADMIN)
+    assert (code, json.loads(body)) == (502, {"error": "llm_secret_failed"})
+    assert patched_api.read_llm_config(fake_bucket)["version"] == 6   # текущая не сменилась
+    assert not any(b"sk-new-key" in data for data in fake_bucket._store.values())
+
+
+def test_llm_config_mask_is_read_without_secret_manager(api, patched_api, fake_bucket,
+                                                         fake_secrets):
+    _post(api, "/config/llm", {**LLM_CONFIG, "api_key": "sk-abcdef-1234567890-wxyz"}, **ADMIN)
+    fake_secrets.broken = True
+    fake_secrets.calls.clear()
+    body, code, _ = api(FakeRequest("GET", "/config/llm"), **ADMIN)
+    assert code == 200 and json.loads(body)["api_key_masked"] == "sk-abc***wxyz"
+    assert fake_secrets.calls == []
+
+
+def test_ai_coach_calls_the_model_with_the_key_from_secret_manager(api, patched_api, fake_bucket,
+                                                                   keys_seen):
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-from-secret")
+    assert _status(_say(api, _thread(api))) == 201
+    assert keys_seen == ["sk-from-secret"]
+
+
+def test_ai_coach_fails_when_the_key_cannot_be_read(api, patched_api, fake_bucket, keys_seen,
+                                                    fake_secrets):
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-from-secret")
+    thread = _thread(api)
+    fake_secrets.broken = True
+    body, code, _ = _say(api, thread)
+    assert (code, json.loads(body)) == (502, {"error": "llm_failed"})
+    assert keys_seen == []
+
+
+def test_key_check_reports_unreadable_key_without_the_key(api, patched_api, fake_bucket,
+                                                          keys_seen, fake_secrets):
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-from-secret")
+    fake_secrets.broken = True
+    body, code, _ = _post(api, "/config/llm/test", {}, **ADMIN)
+    answer = json.loads(body)
+    assert code == 200 and answer["ok"] is False and answer["error"]
+    assert "sk-" not in body and keys_seen == []
+
+
+def test_config_written_before_secret_manager_keeps_working(api, patched_api, fake_bucket,
+                                                            keys_seen, fake_secrets):
+    """Переход без простоя: пока админ не пересохранил ключ, работает ключ
+    из прежнего конфига, а Secret Manager не нужен вовсе."""
+    _put_legacy_llm_config(fake_bucket)
+    fake_secrets.broken = True
+    cfg = _json(api(FakeRequest("GET", "/config/llm"), **ADMIN))
+    assert cfg["api_key_masked"] == "sk-leg***7890"
+    assert _json(_post(api, "/config/llm/test", {}, **ADMIN))["ok"] is True
+    assert _status(_say(api, _thread(api))) == 201
+    assert keys_seen == [LEGACY_KEY, LEGACY_KEY]
 
 
 def _coach_picked(api):

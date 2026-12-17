@@ -45,11 +45,13 @@ gcloud meta list-files-for-upload .   # что уйдёт в образ
 gcloud run deploy runs-api-dev \
   --source=. --function=runs_api --base-image=python311 \
   --region=europe-west1 --allow-unauthenticated \
-  --set-env-vars=BUCKET_NAME=running-tracker-aabramov77-dev \
+  --set-env-vars=BUCKET_NAME=running-tracker-aabramov77-dev,LLM_KEY_SECRET=projects/<PROJECT_ID>/secrets/llm-api-key-dev \
   --project=<PROJECT_ID>
 ```
 
-Для прода — `runs-api` и `BUCKET_NAME=running-tracker-aabramov77`.
+Для прода — `runs-api`, `BUCKET_NAME=running-tracker-aabramov77` и
+`llm-api-key-prod`. `--set-env-vars` заменяет все переменные функции: если
+Garmin включён, добавьте его переменные и `--set-secrets` из workflow.
 
 ## Проверка после деплоя
 
@@ -68,6 +70,129 @@ gcloud run services describe runs-api-dev --region=europe-west1 \
 
 Без токена API отвечает 401 на любой маршрут — это норма. Работу проверяют
 через приложение на стенде.
+
+## Ключ LLM в Secret Manager
+
+Ключ LLM-провайдера (#55, change — `openspec/changes/llm-key-secret-manager/`)
+хранится в Secret Manager: секрет `llm-api-key-dev` или `llm-api-key-prod`,
+имя передаёт деплой в `LLM_KEY_SECRET`. Админ сохраняет ключ в «Настройках
+LLM», функция сама добавляет версию секрета. В бакет пишется только ссылка на
+версию и маска. Значение ключа через `gcloud` не вводится.
+
+Пока секрета нет или у функции нет прав, сохранить новый ключ нельзя (`503` /
+`502`), но конфиг, записанный до #55 с ключом в бакете, продолжает работать.
+
+`P=<project>`, `RUNTIME=<number>-compute@developer.gserviceaccount.com` —
+аккаунт, под которым работает функция.
+
+### Роли runtime-аккаунта на проект
+
+Права «только на два секрета» ничего не значат, если у аккаунта есть широкая
+роль на весь проект. Проверьте:
+
+```bash
+gcloud projects get-iam-policy $P --flatten="bindings[].members" \
+  --filter="bindings.members:serviceAccount:$RUNTIME" --format="table(bindings.role)"
+```
+
+Широкими считаются `roles/owner`, `roles/editor` и любые `roles/secretmanager.*`
+на уровне проекта. Список ролей и решение (снять сейчас или вместе с
+отдельными аккаунтами для dev и prod) записываются в карточку
+`docs/tickets/55-llm-key-secret-manager.md`. Перед тем как снимать роль,
+проверьте, кто ещё работает под этим аккаунтом: сборка при
+`gcloud run deploy --source` тоже может идти под ним.
+
+### Секреты и роли на них (один раз)
+
+```bash
+for e in dev prod; do
+  gcloud secrets create llm-api-key-$e --replication-policy=automatic --project=$P
+  for role in roles/secretmanager.secretAccessor roles/secretmanager.secretVersionAdder; do
+    gcloud secrets add-iam-policy-binding llm-api-key-$e \
+      --member="serviceAccount:$RUNTIME" --role=$role --project=$P
+  done
+done
+```
+
+Проверка: `gcloud secrets get-iam-policy llm-api-key-dev --project=$P` (и
+`-prod`) — у `RUNTIME` обе роли, других участников нет.
+
+Аккаунт пока общий для dev и prod, поэтому dev-функция технически может
+прочитать и прод-секрет. Полная изоляция — только с отдельными аккаунтами,
+это отдельный тикет.
+
+### Журнал чтения секретов
+
+Включайте в консоли, не через `gcloud projects set-iam-policy`: та
+заменяет всю политику проекта, и ошибка в файле удаляет роли.
+
+Консоль → IAM и администрирование → Журналы аудита (Audit Logs) → Secret
+Manager API → отметить «Чтение данных» (Data Read) → Сохранить.
+
+Проверка:
+
+```bash
+gcloud projects get-iam-policy $P --format="yaml(auditConfigs)"
+# ожидается service: secretmanager.googleapis.com с logType: DATA_READ
+```
+
+Кто и когда читал ключ:
+
+```bash
+gcloud logging read 'protoPayload.serviceName="secretmanager.googleapis.com"
+  AND protoPayload.methodName:"AccessSecretVersion"' --project=$P --limit=10 \
+  --format="table(timestamp, protoPayload.authenticationInfo.principalEmail, protoPayload.resourceName)"
+```
+
+Функция читает ключ не чаще раза в 10 минут на инстанс, поэтому записей
+немного. Журналы Data Access сверх бесплатной квоты Cloud Logging платные.
+
+### Ключ у провайдера
+
+- У каждого стенда свой ключ: утечка dev-ключа не раскрывает прод.
+- У каждого ключа — месячный лимит расходов. Если провайдер позволяет,
+  ограничьте права ключа вызовами моделей. Приложению нужны Chat Completions
+  (ИИ-тренер) и Responses (поиск сайта старта у OpenAI).
+- Что из лимитов и прав удалось поставить, отметьте в карточке тикета.
+- Ключ вводится только в «Настройках LLM» на стенде, не в чат с ассистентом и
+  не в репозиторий.
+
+### Смена ключа
+
+1. Выпустить новый ключ у провайдера.
+2. Сохранить его в «Настройках LLM» на стенде — появится новая версия
+   секрета, конфиг сошлётся на неё.
+3. «Проверить ключ» и вопрос ИИ-тренеру.
+4. Отключить предыдущую версию секрета:
+
+   ```bash
+   gcloud secrets versions list llm-api-key-<env> --project=$P
+   gcloud secrets versions disable <N> --secret=llm-api-key-<env> --project=$P
+   ```
+
+   Конфиг ссылается на конкретную версию, поэтому отключение предыдущей
+   текущий ключ не задевает. Версия остаётся в истории; вернуть —
+   `gcloud secrets versions enable <N> --secret=llm-api-key-<env> --project=$P`.
+5. Отозвать старый ключ у провайдера.
+
+При утечке — те же шаги, как можно быстрее. Отключённую версию функция
+перестаёт читать не позже чем через 10 минут (кэш). Не отключайте текущую
+версию, пока не сохранён новый ключ: ИИ-тренер перестанет отвечать.
+
+### Ключа нет в бакете
+
+После сохранения выведите список полей новой версии конфига — не значения:
+
+```bash
+B=running-tracker-aabramov77-dev   # прод: running-tracker-aabramov77
+gcloud storage cat gs://$B/config/llm/manifest.json
+gcloud storage cat gs://$B/config/llm/v<N>/config.json | \
+  python -c "import json,sys; print(sorted(json.load(sys.stdin)))"
+```
+
+Ожидаются `api_key_ref` и `api_key_masked`, поля `api_key` быть не должно.
+Версии, записанные до #55, ключ содержат и остаются как есть: они безвредны,
+только когда старый ключ отозван у провайдера.
 
 ## Garmin Connect
 

@@ -65,7 +65,8 @@ from storage import (EntityDeleted,
                      create_plan,
                      delete_race, delete_run,
                      find_plan, get_active_plan,
-                     mask_key,
+                     LLMSecretFailed, LLMSecretNotConfigured,
+                     llm_api_key, llm_configured, llm_key_mask,
                      migrate_all_entity_history, migrate_legacy_to_user,
                      plan_author,
                      plan_for_date,
@@ -73,7 +74,7 @@ from storage import (EntityDeleted,
                      read_advice_usage,
                      read_athlete_history,
                      read_athlete_profile,
-                     read_llm_config_full, read_plan_history, read_plan_state,
+                     read_llm_config, read_plan_history, read_plan_state,
                      read_plans_index,
                      read_race_history, read_races, read_registry,
                      read_run_details, read_run_history, read_runs,
@@ -582,7 +583,7 @@ def h_run_details(c):
 
 
 def h_llm_config_get(c):
-    cfg = read_llm_config_full(c.bucket)
+    cfg = read_llm_config(c.bucket)
     if not cfg:
         return jresp({"configured": False}, 200)
     return jresp({
@@ -590,7 +591,7 @@ def h_llm_config_get(c):
         "version": cfg["version"],
         "provider": cfg["provider"],
         "model": cfg["model"],
-        "api_key_masked": mask_key(cfg.get("api_key", "")),
+        "api_key_masked": llm_key_mask(cfg),   # к Secret Manager не ходит (#55)
         "effort": clean_effort(cfg.get("effort")),   # конфиг мог быть записан до #38
         "effort_levels": list(LLM_EFFORT_LEVELS),
         "default_effort": LLM_DEFAULT_EFFORT,
@@ -617,19 +618,26 @@ def h_llm_config_post(c):
     effort = body.get("effort") or LLM_DEFAULT_EFFORT
     if effort not in LLM_EFFORT_LEVELS:
         return jresp({"error": "Invalid effort", "allowed": list(LLM_EFFORT_LEVELS)}, 400)
-    result = write_llm_config_version(c.bucket, provider, model, api_key,
-                                      effort=effort, created_by=c.email)
+    # Ключ — в Secret Manager (#55). Нет секрета или запись не удалась —
+    # версии конфига нет, и ключ в бакет не уходит.
+    try:
+        result = write_llm_config_version(c.bucket, provider, model, api_key,
+                                          effort=effort, created_by=c.email)
+    except LLMSecretNotConfigured:
+        return jresp({"error": "llm_secret_not_configured"}, 503)
+    except LLMSecretFailed:
+        return jresp({"error": "llm_secret_failed"}, 502)
     return jresp(result, 201)
 
 
 def h_llm_config_test(c):
-    cfg = read_llm_config_full(c.bucket)
+    cfg = read_llm_config(c.bucket)
     if not cfg:
         return jresp({"ok": False, "error": "LLM config not set"}, 400)
     try:
         t0 = datetime.utcnow()
         res = call_llm(
-            cfg["provider"], cfg["model"], cfg["api_key"],
+            cfg["provider"], cfg["model"], llm_api_key(cfg),
             "Ты помощник. Отвечай строго: {\"ok\":true}",
             "Верни строго JSON {\"ok\":true}",
             effort=cfg.get("effort")
@@ -669,7 +677,7 @@ def _ask_llm(cfg, system_prompt, user_prompt, history=None):
     модель.
     """
     try:
-        return call_llm(cfg["provider"], cfg["model"], cfg["api_key"],
+        return call_llm(cfg["provider"], cfg["model"], llm_api_key(cfg),
                         system_prompt, user_prompt, effort=cfg.get("effort"),
                         history=history), None
     except LLMRefused as e:
@@ -687,7 +695,7 @@ def h_advise_preview(c):
     """Данные, которые ИИ-тренер получает на каждый ход, — без самого
     вопроса и без тренировок, выбранных для разбора. Путь остался от
     разовых рекомендаций: на него смотрит кнопка в Профиле."""
-    cfg = read_llm_config_full(c.bucket) or {}
+    cfg = read_llm_config(c.bucket) or {}
     garmin_ok, _ = garmin.ai_permission(c.bucket, c.sub, cfg.get("provider"))
     turn = build_ai_turn(c.bucket, c.sub, {"run_id": None}, [], garmin_ok=garmin_ok)
     return jresp({"prompt": turn["data"],
@@ -737,7 +745,7 @@ def h_ai_threads_post(c):
     run = None if kind == "plan" else _attached_run(c)
     if run and run.get("source") == "garmin":
         # Разбор у пробежки из Garmin без разрешения не завести (#107, 13.3)
-        cfg = read_llm_config_full(c.bucket) or {}
+        cfg = read_llm_config(c.bucket) or {}
         garmin_ok, garmin_reason = garmin.ai_permission(c.bucket, c.sub, cfg.get("provider"))
         if not garmin_ok:
             return jresp({"error": "garmin_ai_not_allowed", "reason": garmin_reason}, 409)
@@ -781,8 +789,8 @@ def h_ai_message_post(c):
     except AICoachError as e:
         return jresp({"error": str(e)}, 400)
     run = _attached_run(c)
-    cfg = read_llm_config_full(c.bucket)
-    if not cfg or not cfg.get("api_key"):
+    cfg = read_llm_config(c.bucket)
+    if not llm_configured(cfg):
         return jresp({"error": "LLM config not set. Обратитесь к администратору."}, 400)
     # Данные Garmin модели (#107) — только с согласием и к допущенному
     # провайдеру. Пробежку из Garmin без этого прикрепить нельзя; попытка
@@ -936,8 +944,8 @@ def h_ai_plan_weeks(c):
         if message.get("outline") else None
     if not brief:
         return jresp({"error": "no_outline"}, 400)
-    cfg = read_llm_config_full(c.bucket)
-    if not cfg or not cfg.get("api_key"):
+    cfg = read_llm_config(c.bucket)
+    if not llm_configured(cfg):
         return jresp({"error": "LLM config not set. Обратитесь к администратору."}, 400)
     # Бриф или каркас из хода с данными Garmin — тоже данные Garmin (14.3):
     # без разрешения недель не строим, попытку не занимаем
@@ -1333,7 +1341,7 @@ START_ACTIONS = {"confirm": "confirmed", "manual": "confirmed", "reject": "rejec
 
 
 def _starts_view(c, cfg=None):
-    available = start_search_available(cfg if cfg is not None else read_llm_config_full(c.bucket))
+    available = start_search_available(cfg if cfg is not None else read_llm_config(c.bucket))
     return build_user_starts(c.bucket, c.sub, search_available=available), available
 
 
@@ -1376,7 +1384,7 @@ def h_start_site_post(c):
 
 
 def h_start_site_search(c):
-    cfg = read_llm_config_full(c.bucket)
+    cfg = read_llm_config(c.bucket)
     start = _find_start(c, c.args[0], cfg)
     if not start:
         return jresp({"error": "start not found"}, 404)

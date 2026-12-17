@@ -233,7 +233,7 @@ def test_search_uses_one_attempt_and_is_cached(api, patched_api, fake_bucket, st
     calls = []
 
     def fake_post(url, headers=None, json=None, timeout=None):
-        calls.append({"url": url, "body": json})
+        calls.append({"url": url, "body": json, "headers": headers})
         return _Resp(REPLY)
 
     monkeypatch.setattr(starts_store_module.httpx, "post", fake_post)
@@ -241,6 +241,9 @@ def test_search_uses_one_attempt_and_is_cached(api, patched_api, fake_bucket, st
     key = _get_starts(api)["starts"][0]["key"]
     data, code = _post(api, f"/starts/{key}/site/search")
     assert code == 200 and data["usage"]["count"] == 1
+    # ключ — из Secret Manager (#55): в конфиге его нет
+    assert "api_key" not in patched_api.read_llm_config(fake_bucket)
+    assert calls[0]["headers"]["Authorization"] == "Bearer sk-test"
     assert [c["domain"] for c in data["start"]["search"]["candidates"]] == ["run.example.org", "reg.example.org"]
     assert calls[0]["url"] == "https://api.openai.com/v1/responses"
     assert calls[0]["body"]["tools"][0]["type"] == "web_search"
@@ -264,4 +267,20 @@ def test_search_failure_returns_the_attempt(api, patched_api, fake_bucket, start
     key = _get_starts(api)["starts"][0]["key"]
     data, code = _post(api, f"/starts/{key}/site/search")
     assert code == 502 and data["error"] == "search_failed"
+    assert storage_module.read_advice_usage(fake_bucket, "u1").get("count", 0) == 0
+
+
+def test_search_without_readable_key_returns_the_attempt(api, patched_api, fake_bucket,
+                                                         starts_store_module, storage_module,
+                                                         fake_secrets, monkeypatch):
+    """#55: ключ не прочитался из Secret Manager — как сбой сети: к OpenAI не
+    ходим, попытку возвращаем."""
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-test")
+    calls = []
+    monkeypatch.setattr(starts_store_module.httpx, "post", lambda *a, **k: calls.append(1))
+    _half_plan(patched_api, fake_bucket)
+    key = _get_starts(api)["starts"][0]["key"]
+    fake_secrets.broken = True
+    data, code = _post(api, f"/starts/{key}/site/search")
+    assert code == 502 and data["error"] == "search_failed" and calls == []
     assert storage_module.read_advice_usage(fake_bucket, "u1").get("count", 0) == 0

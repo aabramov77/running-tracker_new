@@ -13,7 +13,8 @@ import pytest
 
 import domain
 import llm_prompt
-from conftest import FakeRequest, OTHER_WATCH_FIT, fit_generator, put_json
+from conftest import (FakeRequest, OTHER_WATCH_FIT, TEST_LLM_KEY_SECRET, fit_generator,
+                      put_json)
 
 SUB = "user-abc"
 SUB2 = "user-xyz"
@@ -768,19 +769,95 @@ def test_plan_for_date_skips_an_undated_inactive_plan(storage_module, fake_bucke
 
 # ── LLM config versioning (GLOBAL — shared key, admin-managed) ────────────────
 
-def test_llm_config_versioning(storage_module, fake_bucket):
-    assert storage_module.read_llm_config_full(fake_bucket) is None
+def test_llm_config_versioning(storage_module, fake_bucket, fake_secrets):
+    """#55: ключ — версией секрета, в бакете только ссылка на неё и маска."""
+    assert storage_module.read_llm_config(fake_bucket) is None
     storage_module.write_llm_config_version(fake_bucket, "deepseek", "deepseek-chat",
                                          "sk-secret-1234567890")
-    cfg = storage_module.read_llm_config_full(fake_bucket)
+    cfg = storage_module.read_llm_config(fake_bucket)
     assert cfg["provider"] == "deepseek"
-    assert cfg["api_key"] == "sk-secret-1234567890"
+    assert "api_key" not in cfg
+    assert cfg["api_key_masked"] == "sk-sec***7890"
+    assert cfg["api_key_ref"] == TEST_LLM_KEY_SECRET + "/versions/1"
+    assert fake_secrets.versions[cfg["api_key_ref"]] == "sk-secret-1234567890"
     assert cfg["version"] == 1
     # global path, not per-user
     assert "config/llm/v1/config.json" in fake_bucket._store
 
     storage_module.write_llm_config_version(fake_bucket, "anthropic", "claude-x", "sk-ant-999")
-    assert storage_module.read_llm_config_full(fake_bucket)["version"] == 2
+    cfg2 = storage_module.read_llm_config(fake_bucket)
+    assert cfg2["version"] == 2
+    assert cfg2["api_key_ref"] == TEST_LLM_KEY_SECRET + "/versions/2"
+    assert fake_secrets.versions[cfg2["api_key_ref"]] == "sk-ant-999"
+    # первая версия конфига по-прежнему ссылается на первую версию ключа
+    v1 = json.loads(fake_bucket._store["config/llm/v1/config.json"])
+    assert v1["api_key_ref"] == TEST_LLM_KEY_SECRET + "/versions/1"
+    # ключа нет ни в одном объекте бакета
+    for path, data in fake_bucket._store.items():
+        assert b"sk-secret-1234567890" not in data and b"sk-ant-999" not in data, path
+
+
+def test_llm_config_not_written_without_secret(storage_module, fake_bucket, fake_secrets,
+                                               monkeypatch):
+    """Нет имени секрета или Secret Manager не принял ключ — версии конфига нет,
+    ключ в бакет не попадает."""
+    monkeypatch.setattr(storage_module, "LLM_KEY_SECRET", "")
+    with pytest.raises(storage_module.LLMSecretNotConfigured):
+        storage_module.write_llm_config_version(fake_bucket, "openai", "gpt-x", "sk-a")
+    monkeypatch.setattr(storage_module, "LLM_KEY_SECRET", TEST_LLM_KEY_SECRET)
+    fake_secrets.broken = True
+    with pytest.raises(storage_module.LLMSecretFailed):
+        storage_module.write_llm_config_version(fake_bucket, "openai", "gpt-x", "sk-a")
+    assert storage_module.read_llm_config(fake_bucket) is None
+    assert not any(p.startswith("config/llm/") for p in fake_bucket._store)
+
+
+LEGACY_LLM_CONFIG = {"version": 6, "is_current": True, "created_at": "2026-10-01T00:00:00Z",
+                     "created_by": "admin@example.com", "provider": "openai",
+                     "model": "gpt-5.6-luna", "api_key": "sk-legacy-1234567890",
+                     "effort": "medium", "supersedes_version": 5}
+
+
+def _put_legacy_llm_config(fake_bucket):
+    put_json(fake_bucket, "config/llm/v6/config.json", LEGACY_LLM_CONFIG)
+    put_json(fake_bucket, "config/llm/manifest.json",
+             {"current_version": 6, "gcs_object_path": "config/llm/v6/config.json",
+              "updated_at": "2026-10-01T00:00:00Z", "provider": "openai",
+              "model": "gpt-5.6-luna"})
+
+
+def test_llm_config_written_before_secret_manager_keeps_working(storage_module, fake_bucket,
+                                                                fake_secrets):
+    """Конфиг до #55 несёт ключ сам: маска и ключ — из него, Secret Manager не нужен."""
+    _put_legacy_llm_config(fake_bucket)
+    fake_secrets.broken = True
+    cfg = storage_module.read_llm_config(fake_bucket)
+    assert storage_module.llm_configured(cfg)
+    assert storage_module.llm_key_mask(cfg) == "sk-leg***7890"
+    assert storage_module.llm_api_key(cfg) == "sk-legacy-1234567890"
+    assert fake_secrets.calls == []
+
+
+def test_llm_config_with_secret_reference(storage_module, fake_bucket, fake_secrets):
+    storage_module.write_llm_config_version(fake_bucket, "openai", "gpt-x", "sk-new-1234567890")
+    cfg = storage_module.read_llm_config(fake_bucket)
+    assert storage_module.llm_configured(cfg)
+    assert storage_module.llm_key_mask(cfg) == "sk-new***7890"
+    assert storage_module.llm_api_key(cfg) == "sk-new-1234567890"
+    assert not storage_module.llm_configured(None)
+    assert not storage_module.llm_configured({"provider": "openai"})
+
+
+def test_first_save_after_migration_keeps_legacy_version(storage_module, fake_bucket):
+    """Первое сохранение после переноса: новая версия со ссылкой, v6 с ключом
+    остаётся в бакете как была (решение владельца — старые версии не трогаем)."""
+    _put_legacy_llm_config(fake_bucket)
+    before = fake_bucket._store["config/llm/v6/config.json"]
+    storage_module.write_llm_config_version(fake_bucket, "openai", "gpt-x", "sk-new-1234567890")
+    cfg = storage_module.read_llm_config(fake_bucket)
+    assert cfg["version"] == 7 and cfg["supersedes_version"] == 6
+    assert "api_key" not in cfg and cfg["api_key_ref"]
+    assert fake_bucket._store["config/llm/v6/config.json"] == before
 
 
 def test_llm_context_takes_weeks_of_the_active_plan_and_all_recent_runs(storage_module,

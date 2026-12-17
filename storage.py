@@ -22,8 +22,9 @@ from datetime import datetime, timedelta
 
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
+import gcp_rest
 from config import (ADMIN_EMAILS, BUCKET_NAME,
-                    LLM_CONFIG_MANIFEST,
+                    LLM_CONFIG_MANIFEST, LLM_KEY_SECRET,
                     MAX_PENDING, REGISTRY_TTL_SEC, USERS_REGISTRY)
 from compliance import (DEFAULT as UNDATED, anchor_source,
                         current_week_idx, dating_start, plan_compliance,
@@ -1784,8 +1785,28 @@ def read_llm_manifest(bucket):
     return json.loads(blob.download_as_text())
 
 
-def read_llm_config_full(bucket):
-    """Возвращает полный конфиг (с реальным ключом). Только для внутреннего использования."""
+class LLMSecretNotConfigured(Exception):
+    """Стенд запущен без имени секрета ключа (LLM_KEY_SECRET) — #55."""
+
+
+class LLMSecretFailed(Exception):
+    """Ключ не удалось записать в Secret Manager — версия конфига не создаётся."""
+
+
+_SECRET_MANAGER = {"client": None}
+
+
+def secret_manager():
+    """Клиент Secret Manager, один на инстанс (в нём кэш прочитанных ключей)."""
+    if _SECRET_MANAGER["client"] is None:
+        _SECRET_MANAGER["client"] = gcp_rest.SecretManager()
+    return _SECRET_MANAGER["client"]
+
+
+def read_llm_config(bucket):
+    """Текущая версия конфига LLM, как она лежит в бакете, — без обращения к
+    Secret Manager. С #55 ключа в ней нет, только ссылка на версию секрета;
+    у конфигов, записанных раньше, ключ в поле api_key."""
     manifest = read_llm_manifest(bucket)
     if not manifest:
         return None
@@ -1795,8 +1816,43 @@ def read_llm_config_full(bucket):
     return json.loads(blob.download_as_text())
 
 
+def llm_configured(cfg):
+    """Модель настроена: есть ключ — в Secret Manager или (до #55) в конфиге."""
+    return bool(cfg and (cfg.get("api_key_ref") or cfg.get("api_key")))
+
+
+def llm_key_mask(cfg):
+    """Маска ключа для показа: сохранённая при записи, у конфигов до #55 —
+    посчитанная из ключа в конфиге."""
+    if cfg.get("api_key_masked"):
+        return cfg["api_key_masked"]
+    return mask_key(cfg.get("api_key", ""))
+
+
+def llm_api_key(cfg):
+    """Ключ для вызова модели. Конфиг до #55 несёт ключ сам; новый — ссылку на
+    версию секрета. Сбой чтения — gcp_rest.SecretError без значения ключа."""
+    if cfg.get("api_key"):
+        return cfg["api_key"]
+    return secret_manager().access(cfg.get("api_key_ref"))
+
+
 def write_llm_config_version(bucket, provider, model, api_key, effort=None, created_by="aabramov77"):
-    """Новая версия конфига LLM (commit_version)."""
+    """Новая версия конфига LLM (commit_version); ключ — новой версией секрета.
+
+    Версия секрета добавляется один раз и до commit_version: claim может
+    вызываться повторно (номер занят), а секрет при этом писать заново
+    незачем. Если конфиг не зафиксировался, версия секрета остаётся без
+    ссылки — как и незафиксированный объект версии в бакете.
+    """
+    if not LLM_KEY_SECRET:
+        raise LLMSecretNotConfigured()
+    try:
+        key_ref = secret_manager().add_version(LLM_KEY_SECRET, api_key)
+    except gcp_rest.SecretError as e:
+        logging.error("LLM key not stored: %s", e)
+        raise LLMSecretFailed() from None
+
     def claim(version, current):
         object_path = f"config/llm/v{version}/config.json"
         now = datetime.utcnow().isoformat() + "Z"
@@ -1807,7 +1863,8 @@ def write_llm_config_version(bucket, provider, model, api_key, effort=None, crea
             "created_by": created_by,
             "provider": provider,
             "model": model,
-            "api_key": api_key,
+            "api_key_ref": key_ref,
+            "api_key_masked": mask_key(api_key),
             "effort": clean_effort(effort),
             "supersedes_version": current or None,
         }
