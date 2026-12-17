@@ -9,7 +9,6 @@ httpx.Client — тесты подставляют заглушку.
 """
 import base64
 import json
-import threading
 import time
 
 import httpx
@@ -17,6 +16,7 @@ import httpx
 from config import (GARMIN_CLIENT_ID, GARMIN_CLIENT_SECRET, GARMIN_KMS_KEY,
                     GARMIN_TASKS_QUEUE, GARMIN_TASKS_SA, GARMIN_TASKS_URL,
                     GARMIN_TIMEOUT_SEC)
+from gcp_rest import google_access_token
 
 AUTHORIZE_URL = "https://connect.garmin.com/oauth2Confirm"
 TOKEN_URL = "https://diauth.garmin.com/di-oauth2-service/oauth/token"
@@ -145,24 +145,9 @@ def is_garmin_url(url):
 
 # ── Google Cloud: токен сервисного аккаунта, KMS, Cloud Tasks ────────────────
 
-_TOKEN_LOCK = threading.Lock()
-_TOKEN = {"value": None, "expires": 0}
-
-
-def _google_access_token():
-    """Access-токен сервисного аккаунта функции (метаданные Cloud Run)."""
-    with _TOKEN_LOCK:
-        if _TOKEN["value"] and _TOKEN["expires"] > time.time() + 60:
-            return _TOKEN["value"]
-        import google.auth
-        from google.auth.transport import requests as google_requests
-        credentials, _ = google.auth.default(
-            scopes=["https://www.googleapis.com/auth/cloud-platform"])
-        credentials.refresh(google_requests.Request())
-        expiry = getattr(credentials, "expiry", None)
-        _TOKEN["value"] = credentials.token
-        _TOKEN["expires"] = expiry.timestamp() if expiry else time.time() + 300
-        return _TOKEN["value"]
+# Токен общий с Secret Manager (#55) и живёт в gcp_rest; прежнее имя
+# оставлено, чтобы KMS и очередь не менялись.
+_google_access_token = google_access_token
 
 
 class KmsCipher:

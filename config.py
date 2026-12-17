@@ -14,7 +14,11 @@ BUCKET_NAME = os.environ.get("BUCKET_NAME", "running-tracker-aabramov77")
 
 # Глобальные (не per-user) объекты
 USERS_REGISTRY = "users/registry.json"
-LLM_CONFIG_MANIFEST = "config/llm/manifest.json"   # общий ключ LLM (управляет админ)
+LLM_CONFIG_MANIFEST = "config/llm/manifest.json"   # общий конфиг LLM (управляет админ)
+# Секрет с ключом LLM-провайдера (#55): projects/<project>/secrets/llm-api-key-<env>,
+# свой у каждого стенда, задаётся деплоем. Пусто — новый ключ не сохранить
+# (503), прежний конфиг с ключом в бакете работает.
+LLM_KEY_SECRET = os.environ.get("LLM_KEY_SECRET", "")
 
 # Лимиты
 REGISTRY_TTL_SEC = 30       # кэш реестра в памяти тёплого инстанса

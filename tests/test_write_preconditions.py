@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from conftest import REPO, interleave, put_json
+from conftest import REPO, TEST_LLM_KEY_SECRET, interleave, put_json
 
 SUB = "u-35"
 PID = "plan-35"
@@ -181,7 +181,8 @@ def test_profile_history_skips_a_version_left_by_a_crash(storage_module, fake_bu
     assert [(h["version"], h["weight_kg"]) for h in history] == [(1, 70.0), (3, 71.0)]
 
 
-def test_concurrent_llm_config_saves_keep_both_versions(storage_module, fake_bucket, monkeypatch):
+def test_concurrent_llm_config_saves_keep_both_versions(storage_module, fake_bucket, monkeypatch,
+                                                         fake_secrets):
     write = storage_module.write_llm_config_version
     write(fake_bucket, "openai", "gpt-a", "sk-1")
     interleave(fake_bucket, monkeypatch, lambda: write(fake_bucket, "deepseek", "ds", "sk-2"))
@@ -190,7 +191,15 @@ def test_concurrent_llm_config_saves_keep_both_versions(storage_module, fake_buc
 
     assert mine["version"] == 4                  # v3 — объект, проигравший гонку
     assert json.loads(fake_bucket._store["config/llm/v2/config.json"])["model"] == "ds"
-    assert storage_module.read_llm_config_full(fake_bucket)["model"] == "gpt-b"
+    current = storage_module.read_llm_config(fake_bucket)
+    assert current["model"] == "gpt-b"
+    # #55: повтор claim секрет заново не пишет — одна версия ключа на сохранение,
+    # и победившая версия конфига ссылается на свой ключ
+    assert [c for c in fake_secrets.calls if c[0] == "add_version"] == \
+        [("add_version", TEST_LLM_KEY_SECRET)] * 3
+    assert fake_secrets.versions[current["api_key_ref"]] == "sk-3"
+    v2 = json.loads(fake_bucket._store["config/llm/v2/config.json"])
+    assert fake_secrets.versions[v2["api_key_ref"]] == "sk-2"
 
 
 # ── Детали пробежки ───────────────────────────────────────────────────────────

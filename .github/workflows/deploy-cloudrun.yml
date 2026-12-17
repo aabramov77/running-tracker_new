@@ -107,6 +107,9 @@ jobs:
 
       # --base-image закрепляет Python: без него сборщик берёт последний
       # доступный (dev-функция так оказалась на 3.14, а прод и тесты — на 3.11)
+      # LLM_KEY_SECRET (#55) — секрет с ключом LLM своего стенда. Задаётся
+      # всегда: пока секрета нет, не сохранить только новый ключ, а прежний
+      # конфиг с ключом в бакете работает. Секрет и роли — DEPLOY.md.
       - name: Deploy to Cloud Run
         run: |
           gcloud run deploy "${{ steps.env.outputs.service }}" \
@@ -115,7 +118,7 @@ jobs:
             --base-image=python311 \
             --region=europe-west1 \
             --allow-unauthenticated \
-            --set-env-vars="BUCKET_NAME=${{ steps.env.outputs.bucket }}${{ steps.garmin.outputs.env }}" \
+            --set-env-vars="BUCKET_NAME=${{ steps.env.outputs.bucket }},LLM_KEY_SECRET=projects/${{ vars.GCP_PROJECT_ID }}/secrets/llm-api-key-${{ steps.env.outputs.env }}${{ steps.garmin.outputs.env }}" \
             ${{ steps.garmin.outputs.secrets }} \
             --project="${{ vars.GCP_PROJECT_ID }}"
 
