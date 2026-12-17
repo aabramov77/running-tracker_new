@@ -5,7 +5,7 @@
 - [x] 1.1 Создать `gcp_rest.py`: перенести туда `_google_access_token` из `garmin_client.py` как `google_access_token`, в `garmin_client.py` оставить импорт под прежним именем; проверка — `python -m pytest tests/test_garmin.py` зелёный.
 - [x] 1.2 В `gcp_rest.py` — класс `SecretManager` (`add_version(secret, data)` → полное имя версии, `access(version_name)` → строка) по REST через `httpx`, `SecretError(status)` без тела ответа, кэш `access` по имени версии на 10 минут под замком; тесты в новом `tests/test_gcp_rest.py` с подменённым `http`: форма запросов (URL, base64 payload, заголовок авторизации), ошибка HTTP → `SecretError` без текста ответа, повторный `access` в пределах срока не ходит в сеть, после срока — ходит.
 - [x] 1.3 `config.py`: `LLM_KEY_SECRET` из окружения (пусто по умолчанию) с комментарием про формат `projects/<project>/secrets/llm-api-key-<env>`; проверка — импорт модуля в тестах проходит.
-- [ ] 1.4 `gcp_rest.py`: `add_version` не кладёт записанное значение в кэш (design, решение 6) — первое `access` после сохранения идёт в Secret Manager; тест в `tests/test_gcp_rest.py`: после `add_version` вызов `access` той же версии делает запрос; проверка — тест зелёный, на dev «Проверить ключ» сразу после сохранения даёт запись `AccessSecretVersion` в журнале.
+- [x] 1.4 `gcp_rest.py`: `add_version` не кладёт записанное значение в кэш (design, решение 6) — первое `access` после сохранения идёт в Secret Manager; тест в `tests/test_gcp_rest.py`: после `add_version` вызов `access` той же версии делает запрос; проверка — тест зелёный, на dev «Проверить ключ» сразу после сохранения даёт запись `AccessSecretVersion` в журнале.
 
 ## 2. Фейковый Secret Manager в тестах
 

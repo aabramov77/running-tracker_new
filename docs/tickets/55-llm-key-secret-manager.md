@@ -1,7 +1,8 @@
 # #55 — Ключ LLM-провайдера в Secret Manager
 
 - Issue: https://github.com/aabramov77/running-tracker_new/issues/55
-- OpenSpec change: [`openspec/changes/llm-key-secret-manager/`](../../openspec/changes/llm-key-secret-manager/)
+- OpenSpec change (в архиве с 2026-12-17): [`openspec/changes/archive/2026-12-17-llm-key-secret-manager/`](../../openspec/changes/archive/2026-12-17-llm-key-secret-manager/); спека —
+  [`openspec/specs/llm-config/`](../../openspec/specs/llm-config/)
 - PR: —
 - Ветка: `Dev`
 - Решение владельца (2026-12-17): старые версии `config/llm/v{N}/config.json`
@@ -11,8 +12,11 @@
   сохранение ключа (конфиг `v10` → секрет v1), смена ключа (`v11` → v2,
   v1 отключена) — проверены; чтение ключа из Secret Manager подтверждено
   журналом аудита (11:37 UTC, `AccessSecretVersion` по `llm-api-key-dev/versions/3`
-  от runtime-аккаунта); у dev-ключа лимит $5. Все задачи change выполнены
-  (21/21); дальше — архив, PR, прод-ключ, отзыв прежнего ключа.
+  от runtime-аккаунта); у dev-ключа лимит $5. Исправление `87c077b` (ключ
+  не кэшируется при записи) проверено на `runs-api-dev-00060`: «Проверить
+  ключ» сразу после сохранения читает версию 4 секрета. Все задачи change
+  выполнены (22/22), change в архиве с 2026-12-17; дальше — PR `Dev → main`,
+  прод-ключ, отзыв прежнего ключа.
 - Шаги владельца — по [`DEPLOY.md`](../../DEPLOY.md), раздел «Ключ LLM в
   Secret Manager»:
   1. проверить роли runtime-аккаунта на проект (результат — ниже);

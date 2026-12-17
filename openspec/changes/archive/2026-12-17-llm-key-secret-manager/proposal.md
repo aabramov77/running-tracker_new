@@ -1,7 +1,7 @@
 # Proposal
 
 Тикет: [#55](https://github.com/aabramov77/running-tracker_new/issues/55),
-карточка — [`docs/tickets/55-llm-key-secret-manager.md`](../../../docs/tickets/55-llm-key-secret-manager.md).
+карточка — [`docs/tickets/55-llm-key-secret-manager.md`](../../../../docs/tickets/55-llm-key-secret-manager.md).
 
 ## Why
 

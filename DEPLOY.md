@@ -73,7 +73,7 @@ gcloud run services describe runs-api-dev --region=europe-west1 \
 
 ## Ключ LLM в Secret Manager
 
-Ключ LLM-провайдера (#55, change — `openspec/changes/llm-key-secret-manager/`)
+Ключ LLM-провайдера (#55, спека `openspec/specs/llm-config/`, change — `openspec/changes/archive/2026-12-17-llm-key-secret-manager/`)
 хранится в Secret Manager: секрет `llm-api-key-dev` или `llm-api-key-prod`,
 имя передаёт деплой в `LLM_KEY_SECRET`. Админ сохраняет ключ в «Настройках
 LLM», функция сама добавляет версию секрета. В бакет пишется только ссылка на
