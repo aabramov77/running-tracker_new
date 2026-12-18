@@ -105,6 +105,56 @@ jobs:
           echo "secrets=--set-secrets=GARMIN_CLIENT_ID=garmin-client-id-$ENV_NAME:latest,GARMIN_CLIENT_SECRET=garmin-client-secret-$ENV_NAME:latest,GARMIN_PUSH_KEY=garmin-push-key-$ENV_NAME:latest" >> $GITHUB_OUTPUT
           echo "Garmin: $MODE"
 
+      # ИИ-тренер в Telegram (#43). Включается переменной репозитория
+      # TELEGRAM_MODE_DEV / TELEGRAM_MODE_PROD (admin | all); TELEGRAM_BOT_DEV /
+      # TELEGRAM_BOT_PROD — имя бота, TELEGRAM_GARMIN_DEV / TELEGRAM_GARMIN_PROD —
+      # «on» для данных Garmin в ходах бота, APP_URL_DEV / APP_URL_PROD — адрес
+      # фронта стенда для ссылок. Пока режима нет, флаги не добавляются, а
+      # маршруты бота отвечают 404. Боты, секреты и вебхук — DEPLOY.md, раздел
+      # «Telegram». secrets= продолжает список Garmin, а не начинает свой
+      # флаг: у gcloud он один на деплой.
+      - id: telegram
+        name: Resolve Telegram settings
+        env:
+          MODE_DEV: ${{ vars.TELEGRAM_MODE_DEV }}
+          MODE_PROD: ${{ vars.TELEGRAM_MODE_PROD }}
+          GARMIN_DEV: ${{ vars.TELEGRAM_GARMIN_DEV }}
+          GARMIN_PROD: ${{ vars.TELEGRAM_GARMIN_PROD }}
+          BOT_DEV: ${{ vars.TELEGRAM_BOT_DEV }}
+          BOT_PROD: ${{ vars.TELEGRAM_BOT_PROD }}
+          APP_URL_DEV: ${{ vars.APP_URL_DEV }}
+          APP_URL_PROD: ${{ vars.APP_URL_PROD }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          SERVICE: ${{ steps.env.outputs.service }}
+          ENV_NAME: ${{ steps.env.outputs.env }}
+        run: |
+          if [ "$ENV_NAME" = "prod" ]; then
+            MODE="$MODE_PROD"; GARMIN="$GARMIN_PROD"; BOT="$BOT_PROD"; APP="$APP_URL_PROD"
+          else
+            MODE="$MODE_DEV"; GARMIN="$GARMIN_DEV"; BOT="$BOT_DEV"; APP="$APP_URL_DEV"
+          fi
+          if [ -z "$MODE" ] || [ "$MODE" = "off" ]; then
+            echo "env=" >> $GITHUB_OUTPUT
+            echo "secrets=" >> $GITHUB_OUTPUT
+            echo "Telegram: off"
+            exit 0
+          fi
+          case "$MODE" in admin|all) ;; *) echo "TELEGRAM_MODE: неизвестный режим '$MODE'"; exit 1;; esac
+          URL=$(gcloud run services describe "$SERVICE" --region=europe-west1 \
+                  --project="$PROJECT" --format='value(status.url)')
+          [ -n "$URL" ] || { echo "Не найден адрес $SERVICE"; exit 1; }
+          LOC="projects/$PROJECT/locations/europe-west1"
+          ENVS="TELEGRAM_MODE=$MODE"
+          ENVS="$ENVS,TELEGRAM_GARMIN=$GARMIN"
+          ENVS="$ENVS,TELEGRAM_BOT_USERNAME=$BOT"
+          ENVS="$ENVS,TELEGRAM_TASKS_QUEUE=$LOC/queues/telegram-$ENV_NAME"
+          ENVS="$ENVS,TELEGRAM_TASKS_SA=telegram-tasks@$PROJECT.iam.gserviceaccount.com"
+          ENVS="$ENVS,TELEGRAM_TASKS_URL=$URL"
+          ENVS="$ENVS,APP_URL=$APP"
+          echo "env=,$ENVS" >> $GITHUB_OUTPUT
+          echo "secrets=,TELEGRAM_BOT_TOKEN=telegram-bot-token-$ENV_NAME:latest,TELEGRAM_WEBHOOK_SECRET=telegram-webhook-secret-$ENV_NAME:latest" >> $GITHUB_OUTPUT
+          echo "Telegram: $MODE${GARMIN:+ (garmin on)}"
+
       # --base-image закрепляет Python: без него сборщик берёт последний
       # доступный (dev-функция так оказалась на 3.14, а прод и тесты — на 3.11)
       # LLM_KEY_SECRET (#55) — секрет с ключом LLM своего стенда. Задаётся
@@ -112,14 +162,23 @@ jobs:
       # конфиг с ключом в бакете работает. Секрет и роли — DEPLOY.md.
       - name: Deploy to Cloud Run
         run: |
+          SECRETS="${{ steps.garmin.outputs.secrets }}${{ steps.telegram.outputs.secrets }}"
+          # обе настройки дают "--set-secrets=…" либо пусто, а Telegram
+          # продолжает список Garmin через запятую. Флаг один на деплой:
+          # второй затёр бы первый.
+          case "$SECRETS" in
+            --set-secrets=*) ;;
+            ,*) SECRETS="--set-secrets=${SECRETS#,}" ;;
+            *) SECRETS="" ;;
+          esac
           gcloud run deploy "${{ steps.env.outputs.service }}" \
             --source=. \
             --function=runs_api \
             --base-image=python311 \
             --region=europe-west1 \
             --allow-unauthenticated \
-            --set-env-vars="BUCKET_NAME=${{ steps.env.outputs.bucket }},LLM_KEY_SECRET=projects/${{ vars.GCP_PROJECT_ID }}/secrets/llm-api-key-${{ steps.env.outputs.env }}${{ steps.garmin.outputs.env }}" \
-            ${{ steps.garmin.outputs.secrets }} \
+            --set-env-vars="BUCKET_NAME=${{ steps.env.outputs.bucket }},LLM_KEY_SECRET=projects/${{ vars.GCP_PROJECT_ID }}/secrets/llm-api-key-${{ steps.env.outputs.env }}${{ steps.garmin.outputs.env }}${{ steps.telegram.outputs.env }}" \
+            $SECRETS \
             --project="${{ vars.GCP_PROJECT_ID }}"
 
       - name: Print service URL

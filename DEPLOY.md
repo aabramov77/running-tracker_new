@@ -341,6 +341,163 @@ Redirect URL в портале — корень фронтенда:
 сохраняются, после включения всё продолжает работать. Уведомления в портале
 можно отключить там же.
 
+## Telegram
+
+Бот ИИ-тренера (#43, спека `openspec/changes/telegram-ai-coach/specs/telegram-bot/`).
+Режим задаёт переменная репозитория (GitHub → Settings → Variables):
+`TELEGRAM_MODE_DEV` и `TELEGRAM_MODE_PROD`.
+
+| Значение | Что видят пользователи |
+|---|---|
+| нет / `off` | бота нет; маршруты Telegram отвечают 404, блока в профиле нет |
+| `admin` | бот — только у администратора |
+| `all` | у всех одобренных пользователей |
+
+Дополнительно на стенд: `TELEGRAM_BOT_DEV` / `TELEGRAM_BOT_PROD` — имя бота
+(из BotFather, без `@`), `APP_URL_DEV` / `APP_URL_PROD` — адрес фронта стенда
+(ссылки «подключите в профиле» и на разбор), `TELEGRAM_GARMIN_DEV` /
+`TELEGRAM_GARMIN_PROD` — `on`, чтобы в ходы бота входили данные Garmin
+(включать не раньше 30 дней после уведомления Garmin, п. 6.6 соглашения
+программы; до этого бот отвечает без пробежек Garmin и помечает это под
+ответом).
+
+### Боты в BotFather
+
+Для каждого стенда — свой бот: `/newbot`, имя и адрес вида
+`running_tracker_<env>_bot`. От BotFather нужен только токен; адрес вебхука
+зададим ниже сами. Бот должен уметь отвечать только в личных сообщениях —
+группы код игнорирует.
+
+### Ресурсы (один раз на проект)
+
+`<project>` — id проекта, `<number>` — его номер,
+`RUNTIME=<number>-compute@developer.gserviceaccount.com` — под ним работает
+функция. `<env>` — `dev` или `prod`.
+
+```bash
+gcloud services enable cloudtasks.googleapis.com --project=<project>
+
+# Очередь вопросов бота, на стенд; максимум 5 попыток — дальше сообщение
+# теряется: у бота свой предел, короче гарминовского
+gcloud tasks queues create telegram-<env> --location=europe-west1 \
+  --max-attempts=5 --project=<project>
+gcloud tasks queues add-iam-policy-binding telegram-<env> --location=europe-west1 \
+  --member="serviceAccount:$RUNTIME" --role=roles/cloudtasks.enqueuer --project=<project>
+
+# Аккаунт, от имени которого задача вызывает обработчик (OIDC); один на оба стенда
+gcloud iam service-accounts create telegram-tasks --project=<project>
+gcloud iam service-accounts add-iam-policy-binding \
+  telegram-tasks@<project>.iam.gserviceaccount.com \
+  --member="serviceAccount:$RUNTIME" --role=roles/iam.serviceAccountUser --project=<project>
+```
+
+Проверка: `gcloud tasks queues describe telegram-<env> --location=europe-west1`
+(в `retryConfig.maxAttempts` — 5),
+`gcloud iam service-accounts list --project=<project> | grep telegram-tasks`.
+
+### Секреты (на стенд)
+
+Значения вводите сами — в репозиторий и в чат с ассистентом они не попадают.
+Токен бота — из BotFather; секрет вебхука — случайные 32 байта.
+
+```bash
+for name in telegram-bot-token-<env> telegram-webhook-secret-<env>; do
+  gcloud secrets create "$name" --replication-policy=automatic --project=<project>
+  gcloud secrets add-iam-policy-binding "$name" --member="serviceAccount:$RUNTIME" \
+    --role=roles/secretmanager.secretAccessor --project=<project>
+done
+
+# секрет вебхука — случайный, 32 байта
+python -c "import secrets; print(secrets.token_urlsafe(32), end='')" | \
+  gcloud secrets versions add telegram-webhook-secret-<env> --data-file=- --project=<project>
+```
+
+Токен бота вводите в отдельном окне Git Bash (не через `!` в чате: `read`
+нужен интерактивный ввод):
+
+```bash
+P=<project>
+read -rs -p 'Токен бота из BotFather: ' TBOT; echo
+echo "Токен: длина ${#TBOT}, начало ${TBOT:0:6}"
+if [ -z "$TBOT" ]; then echo 'ОШИБКА: пустое значение'
+else
+  read -r -p 'Начало совпадает с BotFather? (y/n) ' OK
+  [ "$OK" = y ] && printf %s "$TBOT" | \
+    gcloud secrets versions add telegram-bot-token-<env> --data-file=- --project=$P
+fi
+unset TBOT OK
+```
+
+- Вставка в Git Bash — Shift+Insert или правая кнопка мыши; Ctrl+V не
+  вставляет, и значение приходит пустым.
+- `printf %s` не добавляет перевод строки: с `\n` на конце Telegram отвечает
+  `401 Unauthorized`.
+- Ошибочную версию после записи новой отключите:
+  `gcloud secrets versions disable <N> --secret=<имя> --project=<project>`.
+
+Проверка: `gcloud secrets versions list telegram-bot-token-<env>` — у обоих
+секретов есть включённая версия.
+
+### Вебхук и команды
+
+Соберите адрес и зарегистрируйте вебхук; токен и секрет остаются в
+переменных оболочки и в чат не попадают. `<suffix>`: `dev` → `runs-api-dev`,
+`prod` → `runs-api`.
+
+```bash
+URL=$(gcloud run services describe runs-api-<suffix> --region=europe-west1 \
+  --project=<project> --format='value(status.url)')
+TOKEN=$(gcloud secrets versions access latest --secret=telegram-bot-token-<env> --project=<project>)
+WHSEC=$(gcloud secrets versions access latest --secret=telegram-webhook-secret-<env> --project=<project>)
+
+# вебхук: секрет сверяется по заголовку X-Telegram-Bot-Api-Secret-Token,
+# доставляются только сообщения
+curl -s "https://api.telegram.org/bot$TOKEN/setWebhook" \
+  --data-urlencode "url=$URL/telegram/webhook" \
+  --data-urlencode "secret_token=$WHSEC" \
+  --data-urlencode 'allowed_updates=["message"]'
+
+# команды для подсказки в поле ввода
+curl -s "https://api.telegram.org/bot$TOKEN/setMyCommands" \
+  -H 'Content-Type: application/json' \
+  --data '{"commands":[
+    {"command":"new","description":"начать новый разбор"},
+    {"command":"last","description":"разобрать последнюю пробежку"},
+    {"command":"usage","description":"сколько сообщений осталось на сегодня"},
+    {"command":"unlink","description":"отвязать этот аккаунт"},
+    {"command":"help","description":"справка"}]}'
+
+# проверка: адрес наш, ошибок доставки нет, апдейты — только message
+curl -s "https://api.telegram.org/bot$TOKEN/getWebhookInfo"
+unset TOKEN WHSEC
+```
+
+В `getWebhookInfo` сверьте `url` (наш `/telegram/webhook`), `pending_update_count: 0`
+и `allowed_updates: ["message"]`. Секрет в ответе не отображается.
+
+В режиме `off` вебхук отвечает `404`, и Telegram повторяет доставку, поэтому
+регистрируйте вебхук после деплоя с `admin` или `all`.
+
+### Перевыпуск токена
+
+BotFather → `/mybots` → бот → API Token → Revoke. Новый токен — новой
+версией секрета `telegram-bot-token-<env>` (скрипт выше), затем передеплой:
+`--set-secrets` привязывает значение на момент деплоя. Старый токен перестаёт
+работать сразу — до передеплоя бот временно молчит.
+
+### Откат
+
+Задайте `TELEGRAM_MODE_<ENV>=off` (или удалите переменную) и передеплойте:
+маршруты бота отвечают 404, блок в профиле пропадает. Привязки остаются в
+бакете — после включения бот продолжает работать. Остановить доставку
+обновлений можно и сразу:
+
+```bash
+TOKEN=$(gcloud secrets versions access latest --secret=telegram-bot-token-<env> --project=<project>)
+curl -s "https://api.telegram.org/bot$TOKEN/deleteWebhook"
+unset TOKEN
+```
+
 ## Первоначальная настройка
 
 Бакеты, сервисные аккаунты, Workload Identity Federation, Cloudflare Pages и

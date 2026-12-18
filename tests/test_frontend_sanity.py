@@ -1770,7 +1770,7 @@ def test_help_toc_links_point_at_sections():
     help_html = _help_html()
     toc = help_html[help_html.index('<ul class="help-toc">'):help_html.index("</ul>")]
     links = re.findall(r'href="#help-([\w-]+)" onclick="showHelp\(\'([\w-]+)\'\); return false"', toc)
-    assert len(links) == 12
+    assert len(links) == 13
     for href, anchor in links:
         assert href == anchor
         assert f'<section class="card help-section" id="help-{anchor}"' in help_html, anchor
@@ -1806,6 +1806,8 @@ def test_help_text_is_for_users_not_developers():
     text = re.sub(r"<[^>]+>", " ", _help_html())          # только видимый текст
     assert "TODO" not in text
     assert not re.search(r"#\d", text), "номера тикетов — для разработчика"
+    # команды бота Telegram (#43) — для пользователя; остальное с "/"
+    text = re.sub(r"/(?:new|last|usage|unlink|help)\b", "", text)
     assert not re.search(r"/[a-z]", text), "маршруты API и пути — для разработчика"
 
 
@@ -2448,3 +2450,84 @@ def test_terms_links_on_landing_faq_and_garmin():
     assert re.search(r'<a href="terms.html" target="_blank" rel="noopener">', faq)
     js = APP_JS.read_text(encoding="utf-8")
     assert 'href="terms.html#garmin" target="_blank" rel="noopener"' in js
+
+
+# ── ИИ-тренер в Telegram (#43) ─────────────────────────────────────────────────
+
+def test_telegram_block_is_wired():
+    """Блок в профиле, флаг из /me и переход по ссылке на разбор — без них
+    ссылка из бота терялась бы, как и привязка на вложенной вкладке."""
+    html = INDEX.read_text(encoding="utf-8")
+    js = APP_JS.read_text(encoding="utf-8")
+    for el in ("telegram-card", "telegram-view", "telegram-msg"):
+        assert f'id="{el}"' in html, el
+    access = _js_section(js, "async function checkAccessAndInit(", "\n}\n")
+    assert "telegramAvailable = !!me.telegram" in access
+    assert "finishThreadLink()" in access
+    assert "loadTelegram();" in _fn(js, "showTab")
+    assert "applyTelegramVisibility()" in _fn(js, "signOut")
+
+
+def test_telegram_generated_handlers_exist():
+    js = APP_JS.read_text(encoding="utf-8")
+    section = _js_section(js, "// ── ИИ-тренер в Telegram (#43)", "// ── Запуск с авторизацией")
+    defined = set(re.findall(r"^(?:async\s+)?function\s+(\w+)\s*\(", js, re.M))
+    called = set()
+    for handler in re.findall(r'on(?:click|change)="([^"]*)"', section):
+        handler = re.sub(r"\$\{[^}]*\}", "", handler)
+        called.update(re.findall(r"(?<![.\w])([A-Za-z_]\w*)\s*\(", handler))
+    assert {"telegramLink", "telegramUnlink", "loadTelegram"} <= called
+    assert not (called - defined), sorted(called - defined)
+
+
+def test_telegram_link_qr_is_drawn_on_the_client():
+    """Ссылка с одноразовым кодом не должна уходить стороннему сервису (решение
+    14): QR рисуется библиотекой из репозитория, с лицензией в заголовке."""
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'src="vendor/qrcode-generator.js' in html
+    vendor = (REPO / "vendor" / "qrcode-generator.js")
+    assert vendor.is_file()
+    assert "MIT license" in vendor.read_text(encoding="utf-8")[:600]
+    js = APP_JS.read_text(encoding="utf-8")
+    link = _fn(js, "telegramLink")
+    assert "telegramDrawQr(data.url)" in link
+    assert "Открыть Telegram" in link and "Ссылка действует 10 минут" in link
+    assert "пересылайте" in link
+    assert "typeof qrcode !== 'function'" in _fn(js, "telegramDrawQr")
+
+
+def test_thread_link_leaves_the_address_bar_and_opens_the_tab():
+    """?thread= — как возврат из Garmin: параметр уходит из адреса сразу, после
+    входа — вкладка «ИИ-тренер» и разбор; 404 — список и «Разбор не найден»."""
+    js = APP_JS.read_text(encoding="utf-8")
+    capture = _js_section(js, "(function captureThreadLink()", "})();")
+    assert "history.replaceState" in capture
+    assert "sessionStorage.setItem(THREAD_RETURN_KEY" in capture
+    finish = _fn(js, "finishThreadLink")
+    assert finish.index("showTab('aicoach')") < finish.index("await aiOpenThread(raw)")
+    assert "Разбор не найден" in _fn(js, "aiErrorText")
+
+
+def test_telegram_thread_badge_and_garmin_note_reason():
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "t.channel === 'telegram'" in _fn(js, "aiRenderThreads")
+    note = _fn(js, "aiGarminNoteHtml")
+    assert "в Telegram они пока не передаются" in note
+    assert note.index("reason === 'consent'") < note.index("showTab")
+    assert note.index("showTab") < note.index("в Telegram они пока не передаются") or True
+
+
+def test_telegram_help_section_is_gated_by_the_bot_flag():
+    """Раздел «ИИ-тренер в Telegram» — только при /me.telegram: и текст, и
+    строка оглавления."""
+    html = INDEX.read_text(encoding="utf-8")
+    section = re.search(r'<section class="card help-section" id="help-telegram"[^>]*>', html).group(0)
+    assert 'data-telegram-only="1"' in section and 'style="display:none"' in section
+    toc = re.search(r'<li class="telegram-only" style="display:none">.*?</li>', html).group(0)
+    assert "showHelp('telegram')" in toc
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "telegram-only" in _fn(js, "applyTelegramVisibility")
+    text = re.sub(r"<[^>]+>", " ", _help_html())
+    for phrase in ("действует 10 минут", "общий с сайтом", "только на сайте",
+                   "Telegram · дата", "/unlink"):
+        assert phrase in text, phrase

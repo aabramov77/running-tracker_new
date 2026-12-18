@@ -13,7 +13,7 @@
 <meta property="og:title" content="Running Tracker — план, журнал и ИИ-тренер для бегуна">
 <meta property="og:description" content="План к забегу, журнал пробежек из Garmin, нагрузка по темпу и пульсу и ИИ-тренер, который видит ваши данные.">
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=45">
+<link rel="stylesheet" href="style.css?v=46">
 <link rel="stylesheet" href="landing.css?v=2">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -993,6 +993,15 @@
       <span id="garmin-connect-msg" class="save-msg pf-msg"></span>
     </div>
 
+    <!-- ИИ-тренер в Telegram (#43): виден по флагу telegram из /me; содержимое
+         рисует app.js, QR-код — vendor/qrcode-generator.js на клиенте, чтобы
+         ссылка с кодом не уходила стороннему сервису -->
+    <div class="card" id="telegram-card" style="display:none">
+      <div class="card-title" style="margin:0">Telegram</div>
+      <div id="telegram-view"><div class="hint">Загрузка…</div></div>
+      <span id="telegram-msg" class="save-msg pf-msg"></span>
+    </div>
+
     <div class="card" id="llm-settings-note" style="display:none">
       <div class="card-title">Настройки ИИ</div>
       <p class="hint">ИИ-тренер настроен администратором приложения и доступен всем пользователям во вкладке «ИИ-тренер».</p>
@@ -1293,6 +1302,7 @@
           <li><a href="#help-news" onclick="showHelp('news'); return false">Старты и новости</a></li>
           <li><a href="#help-load" onclick="showHelp('load'); return false">Нагрузка</a></li>
           <li><a href="#help-ai" onclick="showHelp('ai'); return false">ИИ-тренер</a></li>
+          <li class="telegram-only" style="display:none"><a href="#help-telegram" onclick="showHelp('telegram'); return false">ИИ-тренер в Telegram</a></li>
           <li><a href="#help-coach" onclick="showHelp('coach'); return false">Тренер</a></li>
           <li><a href="#help-weather" onclick="showHelp('weather'); return false">Погода</a></li>
           <li><a href="#help-profile" onclick="showHelp('profile'); return false">Профиль</a></li>
@@ -1389,6 +1399,18 @@
       <h3 id="help-ai-memory">Что помнит тренер</h3>
       <p>Модель сама записывает то, что вы рассказали, и договорённости: здоровье, обстоятельства, предпочтения, решения. До 30 фактов, общих для всех разборов; под ответом тренера — строка «📝 Запомнил: …». На вкладке «ИИ-тренер» память видна целиком: факт можно поправить, скрыть, вернуть или добавить свой.</p>
       <p>Кроме того, тренер помнит сам разбор: начало длинного разговора заменяет краткое содержание (строка «🧠 Тренер помнит об этом разборе»), а новый разбор знает, о чём говорили в пяти последних.</p>
+    </section>
+
+    <section class="card help-section" id="help-telegram" data-telegram-only="1" style="display:none">
+      <h2>ИИ-тренер в Telegram</h2>
+      <ul>
+        <li><b>Подключение.</b> Блок «Telegram» в профиле → «Подключить Telegram»: ссылка открывает чат с ботом, в нём нажмите «Запустить». Ссылка одноразовая и действует 10 минут; никому её не пересылайте.</li>
+        <li><b>Команды.</b> /new — начать новый разбор; /last — разобрать последнюю пробежку (можно с вопросом: «/last как темп?»); /usage — сколько сообщений осталось на сегодня; /unlink — отвязать аккаунт; /help — справка.</li>
+        <li><b>Лимит общий с сайтом.</b> Сообщения бота и вопросы на сайте расходуют один суточный лимит.</li>
+        <li><b>Разборы.</b> Вопросы из Telegram идут в отдельный разбор «Telegram · дата»; на сайте он виден среди остальных, и его можно продолжить там. Скрытый на сайте разбор бот больше не продолжает — /new начнёт следующий.</li>
+        <li><b>Правки плана.</b> Тренер может предложить правки прямо в чате, но применить или отклонить их можно только на сайте — по ссылке из сообщения бота.</li>
+        <li><b>Отключение.</b> Кнопка «Отключить» в профиле или команда /unlink. Переписка остаётся на сайте; копии сообщений в Telegram останутся в вашем чате — удалить их можно только в самом Telegram.</li>
+      </ul>
     </section>
 
     <section class="card help-section" id="help-coach">
@@ -1665,6 +1687,7 @@
   </button>
 </nav>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<script src="app.js?v=69"></script>
+<script src="vendor/qrcode-generator.js?v=1"></script>
+<script src="app.js?v=70"></script>
 </body>
 </html>
