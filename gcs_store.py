@@ -101,6 +101,18 @@ def p_terms_manifest(sub):              return f"{upfx(sub)}terms/manifest.json"
 def p_terms_ver(sub, v):                return f"{upfx(sub)}terms/v{v}/acceptance.json"
 
 
+# Telegram (#43). Привязка пользователя и обратный индекс аккаунта —
+# версионные записи; одноразовые коды привязки лежат по хешу кода и не
+# удаляются: открытого кода в них нет, устаревший ничего не даёт.
+def p_telegram_link_manifest(sub):       return f"{upfx(sub)}telegram/link/manifest.json"
+def p_telegram_link_ver(sub, v):         return f"{upfx(sub)}telegram/link/v{v}/link.json"
+def p_telegram_account_manifest(tg):     return f"telegram/accounts/{tg}/manifest.json"
+def p_telegram_account_ver(tg, v):       return f"telegram/accounts/{tg}/v{v}/account.json"
+def p_telegram_code_dir(code_hash):      return f"telegram/link-codes/{code_hash}/"
+def p_telegram_code(code_hash):          return f"{p_telegram_code_dir(code_hash)}code.json"
+def p_telegram_code_used(code_hash):     return f"{p_telegram_code_dir(code_hash)}used.json"
+
+
 # ── Запись в GCS (#35) ────────────────────────────────────────────────────────
 #
 # Каждая запись идёт с предусловием по поколению объекта (if_generation_match),
@@ -122,6 +134,17 @@ class StorageBusy(Exception):
 
 class VersionStale(Exception):
     """Правка сделана поверх версии, которая уже не текущая."""
+
+
+class GuardRefused(Exception):
+    """guard(prev) не прошла: запись прервана, ничего не записано (#43).
+
+    prev — версия, которую новая должна была заменить (None — записи не
+    было): проверка «не занято другим» смотрит именно на неё."""
+
+    def __init__(self, prev=None):
+        super().__init__("state guard refused")
+        self.prev = prev
 
 
 def _dumps(obj):
@@ -286,11 +309,19 @@ def _load_json_objects(bucket, paths, skip_broken=False):
 STATE_HISTORY_LIMIT = 50
 
 
-def write_state_record(bucket, manifest_path, ver_path, state, author, reason):
+def write_state_record(bucket, manifest_path, ver_path, state, author, reason, guard=None):
     """Новая версия записи со state → payload. Если текущая версия уже
-    такая же, новая не пишется (повтор запроса) и возвращается текущая."""
+    такая же, новая не пишется (повтор запроса) и возвращается текущая.
+
+    guard(prev) вызывается внутри захвата версии с записью, которую новая
+    заменяет (None — записи ещё нет); False — запись прерывается
+    исключением GuardRefused, ничего не меняется (#43, решение 6). При
+    гонке захват повторяется на свежей версии, и guard видит победителя.
+    """
     def claim(version, current):
         prev = _read_json(bucket, ver_path(current)) if current else None
+        if guard and not guard(prev):
+            raise GuardRefused(prev)
         if prev and all(prev.get(k) == v for k, v in state.items()):
             return {"current_version": current, "gcs_object_path": ver_path(current),
                     "updated_at": prev.get("created_at")}, prev

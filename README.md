@@ -443,11 +443,21 @@ users/{sub}/
   starts/{key}/site/v{N}.json     решение о сайте старта (#30): подтверждён,
                                   отклонён, убран; текущее — последняя версия
   starts/{key}/search/{ts}.json   кандидаты поиска сайта через ИИ (кэш на старт)
+  telegram/link/manifest.json     текущая версия привязки Telegram (#43)
+  telegram/link/v{N}/link.json     неизменяемая версия: linked/unlinked, id и имя
+                                  пользователя Telegram, время привязки
 starts/catalog_suggestions/…      подтверждённые сайты не из каталога — для
                                   пополнения race_catalog.json
 users/registry.json               реестр: статус, роль, тренер ли, кто тренер,
                                   можно ли тренеру править планы
 users/events/…                    журнал изменений реестра (append-only)
+telegram/accounts/{id}/manifest.json   обратный индекс «аккаунт Telegram →
+                                  пользователь»: текущая версия linked/unlinked
+telegram/accounts/{id}/v{N}/account.json   неизменяемая версия индекса (#43)
+telegram/link-codes/{hash}/code.json   выданный код привязки — только хеш кода,
+                                  кем и когда выдан, срок действия
+telegram/link-codes/{hash}/used.json   отметка «код использован»: кто и когда;
+                                  коды и отметки не удаляются
 config/llm/…                      конфиг LLM без ключа, ключ — в Secret Manager (только админ; версии до #55 ещё с ключом)
 ```
 

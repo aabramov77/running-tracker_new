@@ -106,3 +106,188 @@ def test_telegram_turn_with_the_flag_on_takes_garmin_runs(
     assert "garmin_excluded" not in result
     assert result["messages"][1]["garmin_data"] is True
     assert "2026-05-01" in llm_ask.calls[0]["system"]
+
+
+# ── хранилище привязок (задача 3.2) ───────────────────────────────────────────
+
+import hashlib
+
+
+def _tg_path(telegram_store, name, *args):
+    return getattr(telegram_store, f"p_telegram_{name}")(*args)
+
+
+def _seed_code(telegram_store, fake_bucket, sub, expires_at, code="x" * 32):
+    """Кладёт код привязки напрямую — для сценариев «истёк» и «полузапись»."""
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    put_json(fake_bucket, _tg_path(telegram_store, "code", digest),
+             {"sub": sub, "created_by": sub, "created_at": "2026-12-18T00:00:00Z",
+              "expires_at": expires_at})
+    return code
+
+
+def test_link_code_is_stored_only_as_a_hash(telegram_store_module, fake_bucket):
+    code, expires_at = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    path = _tg_path(telegram_store_module, "code", digest)
+    assert path in fake_bucket._store
+    # открытого кода нет ни в одном объекте, и находится запись только по хешу
+    assert all(code not in raw.decode("utf-8") for raw in fake_bucket._store.values())
+    assert telegram_store_module.read_code(fake_bucket, code)["sub"] == SUB
+    assert telegram_store_module.read_code(fake_bucket, "не-наш-код") is None
+    assert expires_at.endswith("Z")
+
+
+def test_unknown_code_is_rejected_without_any_writes(telegram_store_module, fake_bucket):
+    with pytest.raises(telegram_store_module.LinkCodeInvalid) as err:
+        telegram_store_module.link_account(fake_bucket, 42, "runner", "не-наш-код",
+                                           "telegram:42")
+    assert err.value.reason == "unknown"
+    assert fake_bucket._store == {}
+
+
+def test_expired_code_is_rejected_without_any_writes(telegram_store_module, fake_bucket):
+    code = _seed_code(telegram_store_module, fake_bucket, SUB, "2020-01-01T00:00:00Z")
+    before = set(fake_bucket._store)
+    with pytest.raises(telegram_store_module.LinkCodeInvalid) as err:
+        telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+    assert err.value.reason == "expired"
+    # никаких записей сверх самого кода: ни used, ни привязки
+    assert set(fake_bucket._store) == before
+
+
+def test_used_code_is_rejected_and_changes_nothing(telegram_store_module, fake_bucket):
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    put_json(fake_bucket, _tg_path(telegram_store_module, "code_used", digest),
+             {"telegram_user_id": 42, "used_at": "2026-12-18T00:05:00Z"})
+    before = dict(fake_bucket._store)
+
+    with pytest.raises(telegram_store_module.LinkCodeInvalid) as err:
+        telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+    assert err.value.reason == "used"
+    assert fake_bucket._store == before
+
+
+def test_link_account_binds_and_repeat_start_changes_nothing(telegram_store_module,
+                                                             fake_bucket):
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    assert telegram_store_module.link_account(fake_bucket, 42, "@runner", code,
+                                              "telegram:42") == SUB
+    assert telegram_store_module.linked_sub(fake_bucket, 42) == SUB
+    link = telegram_store_module.read_link(fake_bucket, SUB)
+    assert link["status"] == "linked" and link["username"] == "runner"
+    assert link["telegram_user_id"] == 42
+
+    # повторный /start с тем же кодом — «уже использована», привязка одна
+    with pytest.raises(telegram_store_module.LinkCodeInvalid) as err:
+        telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+    assert err.value.reason == "used"
+    assert telegram_store_module.read_state_record(
+        fake_bucket, _tg_path(telegram_store_module, "account_manifest", 42))["version"] == 1
+
+
+def test_race_of_two_starts_with_one_code_leaves_one_binding(
+        telegram_store_module, fake_bucket, monkeypatch):
+    """Оба /start прошли проверку отметки, но used создаётся с предусловием:
+    выигрывает один, второй получает «уже использована»."""
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    real_create, fired = telegram_store_module.create_json, [False]
+
+    def racing_create(bucket, path, obj):
+        if not fired[0] and path.endswith("used.json"):
+            fired[0] = True                     # конкурент успел поставить отметку первым
+            real_create(bucket, path, {"telegram_user_id": 99, "used_at": "2026-12-18T00:05:00Z"})
+        return real_create(bucket, path, obj)
+
+    monkeypatch.setattr(telegram_store_module, "create_json", racing_create)
+    with pytest.raises(telegram_store_module.LinkCodeInvalid) as err:
+        telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+    assert err.value.reason == "used"
+    assert telegram_store_module.linked_sub(fake_bucket, 42) is None
+    assert telegram_store_module.read_link(fake_bucket, SUB) is None
+
+
+def test_account_busy_for_another_user_is_refused_without_burning_the_code(
+        telegram_store_module, fake_bucket):
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+
+    other, _ = telegram_store_module.issue_link_code(fake_bucket, "u2", "b@x")
+    digest = hashlib.sha256(other.encode()).hexdigest()
+    with pytest.raises(telegram_store_module.TelegramAccountInUse):
+        telegram_store_module.link_account(fake_bucket, 42, "stranger", other, "telegram:42")
+    # отказ не сжёг код второго пользователя и ничего не записал
+    assert _tg_path(telegram_store_module, "code_used", digest) not in fake_bucket._store
+    assert telegram_store_module.read_link(fake_bucket, "u2") is None
+    assert telegram_store_module.linked_sub(fake_bucket, 42) == SUB
+
+
+def test_relink_to_another_account_closes_the_old_one(telegram_store_module, fake_bucket):
+    first, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 42, "runner", first, "telegram:42")
+    second, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 43, "runner2", second, "telegram:43")
+
+    # прежний аккаунт закрыт, новый — действует
+    assert telegram_store_module.linked_sub(fake_bucket, 42) is None
+    assert telegram_store_module.linked_sub(fake_bucket, 43) == SUB
+    old = telegram_store_module.read_state_record(
+        fake_bucket, _tg_path(telegram_store_module, "account_manifest", 42))
+    assert old["status"] == "unlinked" and old["version"] == 2
+    link = telegram_store_module.read_link(fake_bucket, SUB)
+    assert (link["version"], link["telegram_user_id"], link["username"]) == (2, 43, "runner2")
+
+
+def test_unlink_writes_new_versions_of_both_records(telegram_store_module, fake_bucket):
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+    link_path = _tg_path(telegram_store_module, "link_ver", SUB, 1)
+
+    assert telegram_store_module.unlink_account(fake_bucket, SUB, "a@x") is not None
+    assert telegram_store_module.read_link(fake_bucket, SUB)["status"] == "unlinked"
+    assert telegram_store_module.linked_sub(fake_bucket, 42) is None
+    index = telegram_store_module.read_state_record(
+        fake_bucket, _tg_path(telegram_store_module, "account_manifest", 42))
+    assert index["status"] == "unlinked" and index["version"] == 2
+    # прежние версии остались, объекты не переписаны
+    assert json.loads(fake_bucket._store[link_path])["status"] == "linked"
+
+    # повтор отвязки ничего не пишет
+    assert telegram_store_module.unlink_account(fake_bucket, SUB, "a@x") is None
+    assert telegram_store_module.read_link(fake_bucket, SUB)["version"] == 2
+    assert telegram_store_module.read_state_record(
+        fake_bucket, _tg_path(telegram_store_module, "account_manifest", 42))["version"] == 2
+
+
+def test_link_unlink_link_history(telegram_store_module, fake_bucket):
+    """Сценарий «История привязки»: привязал, отвязал, привязал снова — три
+    версии, текущая «привязан»."""
+    first, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 42, "runner", first, "telegram:42")
+    telegram_store_module.unlink_account(fake_bucket, SUB, "a@x")
+    second, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 43, "runner", second, "telegram:43")
+
+    history = telegram_store_module.state_record_history(
+        fake_bucket, _tg_path(telegram_store_module, "link_manifest", SUB),
+        lambda v: _tg_path(telegram_store_module, "link_ver", SUB, v))
+    assert [h["version"] for h in history] == [1, 2, 3]
+    assert [h["status"] for h in history] == ["linked", "unlinked", "linked"]
+    assert history[-1]["change_reason"] == "link"          # после отвязки — новая привязка
+
+
+def test_half_written_binding_is_not_bound_until_the_pair_agrees(
+        telegram_store_module, fake_bucket):
+    """Сбой посередине (индекс есть, записи пользователя нет): аккаунт не
+    считается привязанным, повтор операции доводит пару до согласия."""
+    code = _seed_code(telegram_store_module, fake_bucket, SUB, "2999-12-31T00:00:00Z")
+    # только индекс аккаунта, как если бы запись пользователя не дошла
+    telegram_store_module._write_index(fake_bucket, SUB, 42, "telegram:42", "link")
+    assert telegram_store_module.linked_sub(fake_bucket, 42) is None
+
+    telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+    assert telegram_store_module.linked_sub(fake_bucket, 42) == SUB
+    # индекс уже был «наш» — вторая версия не понадобилась
+    assert telegram_store_module.read_state_record(
+        fake_bucket, _tg_path(telegram_store_module, "account_manifest", 42))["version"] == 1

@@ -118,6 +118,14 @@ def garmin_store_module():
 
 
 @pytest.fixture(scope="session")
+def telegram_store_module():
+    """Telegram (#43): одноразовые коды привязки, запись пользователя,
+    обратный индекс аккаунта."""
+    import telegram_store
+    return telegram_store
+
+
+@pytest.fixture(scope="session")
 def starts_store_module():
     """Старты пользователя и лента (#30), вынесены из storage (#103)."""
     import starts_store
