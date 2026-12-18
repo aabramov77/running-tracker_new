@@ -54,7 +54,7 @@
   </header>
 
   <h1>Privacy Policy</h1>
-  <p class="rev">Revision of <time id="revision" datetime="2026-12-15">December 15, 2026</time></p>
+  <p class="rev">Revision of <time id="revision" datetime="2026-12-18">December 18, 2026</time></p>
 
   <p>Running Tracker is a non-commercial web app for logging and planning running workouts. This page describes what data the app stores, where it is stored, who can see it and who it is shared with. We do not sell data, show ads, or share data for advertising. The conditions of using the app are set out in the <a href="terms-en.html">Terms of Use</a>.</p>
 
@@ -74,7 +74,8 @@
       <li><b>Runs</b> with your notes, and uploaded FIT and CSV files. A FIT file is stored in full and may contain a GPS track. The app neither shows nor shares the track: it uses only the totals, laps and time series of heart rate, pace and elevation.</li>
       <li><b>Training plans</b> with their change history, races and race results.</li>
       <li><b>Garmin connection</b>, if you turned it on: your Garmin user ID, the permissions you granted, access tokens (encrypted), when you connected and disconnected, and your consent to the AI coach using your Garmin workouts. See <a href="#garmin">“Garmin Connect”</a>.</li>
-      <li><b>Communication</b>: messages with your coach, conversations with the AI coach, run reviews and what the AI coach remembers about you.</li>
+      <li><b>Telegram link</b>, if you turned it on: your Telegram user ID and username, when you linked and unlinked. See <a href="#telegram">“AI coach on Telegram”</a>.</li>
+      <li><b>Communication</b>: messages with your coach, conversations with the AI coach — including questions and answers sent from Telegram — run reviews and what the AI coach remembers about you.</li>
       <li><b>Change metadata</b> for every change: who made it, when and why.</li>
     </ul>
   </section>
@@ -103,6 +104,7 @@
       <li><b>Cloudflare</b>: the charting library is loaded from Cloudflare's CDN (cdnjs), so Cloudflare sees your IP address.</li>
       <li><b>The AI coach's LLM provider</b> — one of Anthropic, OpenAI or DeepSeek, chosen by the administrator. It receives data only when you use the AI coach. Garmin workouts go only to Anthropic and OpenAI, and only with your consent. See “AI coach” below.</li>
       <li><b>Garmin</b>, if you connected Garmin Connect: when you connect and disconnect, the app contacts Garmin on your behalf, and Garmin sends the app your new running workouts. Garmin receives none of your data from the app.</li>
+      <li><b>Telegram</b>, if you linked the AI coach bot: your questions and the coach's answers pass through Telegram's servers and stay there as an ordinary chat.</li>
       <li><b>Open-Meteo</b>: receives the forecast location coordinates, rounded to about 1 km, or a city name, to provide the weather forecast.</li>
       <li><b>Yandex</b>: the link for finding a race website opens a Yandex search for the race name. The query is sent only when you click the link.</li>
     </ul>
@@ -128,12 +130,20 @@
     <p class="notice" id="garmin-ai"><b>Garmin workouts and AI.</b> Without your consent the AI coach does not receive your Garmin workouts. You turn consent on in your profile, in the Garmin block. With consent, the request to the model includes data from these workouts — date, distance, time, pace, heart rate, cadence, laps and training load — so the AI coach can review them and take them into account in its advice and plans. Only Anthropic and OpenAI receive this data; if the administrator chose another provider, Garmin workouts are not sent to the model. You can withdraw consent at any time with the same switch — from your next request on, Garmin workouts are left out. What the AI coach remembers from conversations that used this data is marked and deleted together with your Garmin data.</p>
   </section>
 
+  <section id="telegram">
+    <h2>AI coach on Telegram</h2>
+    <p>The AI coach bot is linked only by your own action: in your profile on the site you receive a one-time link and open it in Telegram. The app stores your Telegram user ID and username, and when you linked and unlinked.</p>
+    <p>Your questions and the coach's answers pass through Telegram's servers and stay there as an ordinary chat. While sharing Garmin workouts into the bot's answers is not enabled, the answer carries a note that Garmin runs were not included.</p>
+    <p>After you unlink the bot, the conversation remains on the site, while copies of the messages remain in your Telegram chat — only you can delete them in Telegram. Coach answers that have already arrived in Telegram also remain there after you delete your Garmin data: the app cannot delete messages in someone else's messenger.</p>
+    <p>You can unlink the bot at any time: with “Disconnect” in your profile or the /unlink command — after that the bot stops answering.</p>
+  </section>
+
   <section id="retention">
     <h2>Retention and deletion</h2>
     <ul>
       <li>Every edit creates a new version; earlier versions are kept and shown in the change history.</li>
       <li>Deletion is logical: a record disappears from the app, but its versions remain in storage. Data is not physically deleted — except Garmin data.</li>
-      <li><b>Garmin data</b> can be physically deleted: with “Delete Garmin data” in your profile, or by writing to the email address in <a href="#operator">“Operator and contact”</a>. This deletes every version of your Garmin workouts and their files, the AI coach replies that used them, what the AI coach remembered from those conversations, and the connection and consent records. Only a record of the deletion itself is kept — when and by whom it was made and how many objects were deleted, without any Garmin data. Garmin access tokens are deleted as soon as you disconnect.</li>
+      <li><b>Garmin data</b> can be physically deleted: with “Delete Garmin data” in your profile, or by writing to the email address in <a href="#operator">“Operator and contact”</a>. This deletes every version of your Garmin workouts and their files, the AI coach replies that used them, what the AI coach remembered from those conversations, and the connection and consent records. Only a record of the deletion itself is kept — when and by whom it was made and how many objects were deleted, without any Garmin data. Garmin access tokens are deleted as soon as you disconnect. Coach answers that have already arrived in your Telegram chat remain there: the app cannot delete messages in Telegram (see <a href="#telegram">“AI coach on Telegram”</a>).</li>
       <li>To stop using the app, write to the email address in <a href="#operator">“Operator and contact”</a>. The administrator will close access to your account; from then on your coach also loses access to your data. The version history in storage is kept.</li>
     </ul>
   </section>

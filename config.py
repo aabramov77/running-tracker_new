@@ -111,7 +111,7 @@ APP_URL = os.environ.get("APP_URL", "")
 # Редакция политики конфиденциальности — та, что в <time id="revision">
 # privacy.html (сверяет tests/test_privacy_policy.py). Пишется в запись
 # согласия на обработку данных Garmin ИИ.
-PRIVACY_REVISION = "2026-12-15"
+PRIVACY_REVISION = "2026-12-18"
 # Пользовательское соглашение (#111): текущая редакция = дата на terms.html
 # и terms-en.html (проверяет tests/test_terms_of_use.py). Новая редакция —
 # каждый пользователь принимает её заново при следующем запросе.

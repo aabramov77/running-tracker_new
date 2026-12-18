@@ -25,6 +25,7 @@ HOSTS = {
     "run.app": ("Google Cloud", "Google Cloud"),
     "github.io": ("GitHub Pages", "GitHub Pages"),          # адрес возврата из Garmin
     "garmin.com": ("Garmin", "Garmin"),                     # #107
+    "api.telegram.org": ("Telegram", "Telegram"),           # #43
     "cdnjs.cloudflare.com": ("Cloudflare", "Cloudflare"),
     "api.anthropic.com": ("Anthropic", "Anthropic"),
     "api.openai.com": ("OpenAI", "OpenAI"),
@@ -147,6 +148,24 @@ def test_help_faq_links_policy_in_new_tab():
 
 
 TERMS = {"ru": "terms.html", "en": "terms-en.html"}
+
+
+def test_telegram_section_names_the_bot_and_its_traces():
+    """#43: раздел о боте в обеих версиях, Telegram назван среди получателей,
+    копии сообщений в чате переживают отвязку и удаление данных Garmin."""
+    for lang in PAGES:
+        html = _page(lang)
+        assert '<section id="telegram">' in html
+        recipients = re.search(r'<section id="recipients">(.*?)</section>', html, re.S).group(1)
+        assert "Telegram" in recipients
+        section = re.search(r'<section id="telegram">(.*?)</section>', html, re.S).group(1)
+        assert ("только по вашему действию" if lang == "ru"
+                else "only by your own action") in section
+        assert ("остаются" in section) if lang == "ru" else ("remain" in section)
+        # удаление данных из Garmin: копии в Telegram приложению не подвластны
+        garmin_erase = re.search(r'<li><b>(Данные из Garmin|Garmin data)</b>(.*?)</li>',
+                                  html, re.S)
+        assert "Telegram" in garmin_erase.group(0)
 
 
 @pytest.mark.parametrize("lang", PAGES)
