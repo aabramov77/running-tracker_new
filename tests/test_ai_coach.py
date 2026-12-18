@@ -1450,3 +1450,40 @@ def test_weather_block_shows_the_rule_advice():
                         "осадки 0.4 мм; в плане «6×800» → Манеж (скользко)")
     assert lines[2].endswith("; гроза")
     assert llm_prompt.format_weather_block({"status": "no_location", "days": []}) == []
+
+
+# ── канал разбора и реплик (#43) ───────────────────────────────────────────────
+
+def test_web_turn_writes_channel_into_thread_and_replies(api, llm, fake_bucket,
+                                                         ai_coach_store_module):
+    """Разбор и обе реплики хода с сайта несут channel: web (задача 1.2)."""
+    thread = _new_thread(api)
+    question, answer = _json(_say(api, thread["id"]))["messages"]
+    assert question["channel"] == "web" and answer["channel"] == "web"
+
+    view = _json(api(FakeRequest("GET", f"/ai-coach/threads/{thread['id']}")))
+    assert view["thread"]["channel"] == "web"
+    assert [m["channel"] for m in view["messages"]] == ["web", "web"]
+    (listed,) = _json(api(FakeRequest("GET", "/ai-coach/threads")))["threads"]
+    assert listed["channel"] == "web"
+    assert ai_coach_store_module.read_ai_thread(fake_bucket, SUB, thread["id"])["channel"] == "web"
+
+
+def test_thread_and_replies_from_before_channels_are_served_as_web(
+        ai_coach_store_module, fake_bucket):
+    """Разборы и реплики до #43 канала не хранят — отдаются как пришедшие
+    с сайта, сама запись при этом не переписывается."""
+    thread = ai_coach_store_module.create_ai_thread(fake_bucket, SUB, "старый")
+    ai_coach_store_module.append_ai_message(fake_bucket, SUB, thread["id"],
+                                             "athlete", "вопрос")
+    old_card = {k: v for k, v in thread.items() if k != "channel"}
+    put_json(fake_bucket, ai_coach_store_module.p_ai_thread(SUB, thread["id"]), old_card)
+
+    assert ai_coach_store_module.read_ai_thread(fake_bucket, SUB, thread["id"])["channel"] == "web"
+    (listed,) = ai_coach_store_module.list_ai_threads(fake_bucket, SUB)
+    assert listed["channel"] == "web"
+    (message,) = ai_coach_store_module.read_ai_messages(fake_bucket, SUB, thread["id"])
+    assert message["channel"] == "web"
+    # хранилище не переписано: канала в объектах по-прежнему нет
+    stored = json.loads(fake_bucket._store[ai_coach_store_module.p_ai_thread(SUB, thread["id"])])
+    assert "channel" not in stored
