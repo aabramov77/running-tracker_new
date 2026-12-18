@@ -196,6 +196,33 @@ def list_ai_threads(bucket, sub):
     return threads
 
 
+def current_telegram_thread(bucket, sub):
+    """Текущий разбор Telegram: самый поздний по времени создания нескрытый
+    разбор с каналом telegram (#43, решение 10) → его карточка или None.
+
+    Список разборов (_visible_ai_threads) пустые разборы не видит: разбор
+    без реплик был бы там мусором. Здесь пустой «Telegram» нужен — его
+    заводит /new, и первый вопрос должен попасть именно в него.
+    """
+    root = p_ai_root(sub)
+    cards, archived = set(), set()
+    for blob in bucket.list_blobs(prefix=root):
+        thread_id, _, rest = blob.name[len(root):].partition("/")
+        if not _AI_THREAD_ID_RE.match(thread_id):
+            continue
+        if rest == "thread.json":
+            cards.add(thread_id)
+        elif rest == "archived.json":
+            archived.add(thread_id)
+    # идентификатор разбора начинается с времени создания — порядок имён
+    # и есть порядок «самый поздний по created_at»
+    ordered = sorted(cards - archived, reverse=True)
+    loaded = _load_json_objects(bucket, [p_ai_thread(sub, tid) for tid in ordered],
+                                skip_broken=True)
+    return next((card for card in loaded
+                 if isinstance(card, dict) and card.get("channel") == "telegram"), None)
+
+
 def past_ai_threads(bucket, sub, exclude_id=None, limit=AI_PAST_THREADS, garmin_ok=True):
     """Последние limit разборов, кроме exclude_id: название, время и краткое
     содержание (#82). Скрытые не берутся. garmin_ok=False (#107, 13.1) —

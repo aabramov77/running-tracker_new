@@ -32,10 +32,12 @@ from coach_store import (ChatError, CoachLinkError, active_coach_sub, append_cha
                          set_user_coach)
 import garmin
 import gcp_rest
+import telegram_bot
 from config import (ADMIN_DAILY_AI_COACH_LIMIT, BUCKET_NAME, CLIENT_ID,
                     DAILY_AI_COACH_LIMIT, GARMIN_CLIENT_ID, GARMIN_PUSH_KEY,
                     GARMIN_TASKS_SA, GARMIN_TASKS_URL, LLM_DEFAULT_EFFORT, LLM_EFFORT_LEVELS,
                     MAX_FIT_BODY_BYTES, MAX_JSON_BODY_BYTES, PRIVACY_REVISION,
+                    TELEGRAM_TASKS_SA, TELEGRAM_TASKS_URL, TELEGRAM_WEBHOOK_SECRET,
                     TERMS_REVISION)
 from domain import personal_bests
 from fit_parser import _fmt_pace, parse_fit_file
@@ -1502,10 +1504,19 @@ def h_terms_accept(c):
 GARMIN_PUSH_RE = re.compile(r"^/garmin/push/([A-Za-z0-9_-]{16,256})$")
 GARMIN_TASK_PATH = "/garmin/tasks/process"
 
+TELEGRAM_WEBHOOK_PATH = "/telegram/webhook"
+TELEGRAM_TASK_PATH = "/telegram/tasks/turn"
+
 
 def is_garmin_service_path(path):
     """Служебные маршруты Garmin: без Google-токена пользователя."""
     return path == GARMIN_TASK_PATH or path.startswith("/garmin/push/")
+
+
+def is_telegram_service_path(path):
+    """Служебные маршруты Telegram (#43): без Google-токена пользователя —
+    их зовут Telegram (секрет в заголовке) и Cloud Tasks (OIDC-токен)."""
+    return path in (TELEGRAM_WEBHOOK_PATH, TELEGRAM_TASK_PATH)
 
 
 def _not_found():
@@ -1549,6 +1560,35 @@ def handle_garmin_service(request, path):
         return _not_found()
     count = garmin.accept_push(bucket, request.get_json(silent=True) or {})
     return jresp({"ok": True, "accepted": count}, 200)
+
+
+def handle_telegram_service(request, path):
+    """POST /telegram/webhook — приём обновлений Telegram (секрет стенда в
+    заголовке X-Telegram-Bot-Api-Secret-Token); POST /telegram/tasks/turn —
+    ход по вопросу из бота (токен сервисного аккаунта очереди Telegram).
+    Чужие запросы и любой запрос при выключенном боте — 404, как
+    несуществующий путь (design, решения 1–2).
+
+    Ход, сборку контекста, запись памяти и проверку «почему закрыт API»
+    модуль бота получает от api: тесты подменяют их на этом уровне."""
+    if telegram_bot.mode() == "off" or request.method != "POST":
+        return _not_found()
+    bucket = get_storage_client().bucket(BUCKET_NAME)
+    if path == TELEGRAM_WEBHOOK_PATH:
+        secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") or ""
+        if not (TELEGRAM_WEBHOOK_SECRET
+                and hmac.compare_digest(secret, TELEGRAM_WEBHOOK_SECRET)):
+            return _not_found()
+        status = telegram_bot.handle_update(
+            bucket, request.get_json(silent=True) or {}, closed_reason=api_closed_reason)
+        return jresp({"ok": True}, status)
+    if not gcp_rest.verify_task_token(request, TELEGRAM_TASKS_SA, TELEGRAM_TASKS_URL,
+                                      _GOOGLE_TRANSPORT):
+        return _not_found()
+    status = telegram_bot.handle_turn_task(
+        bucket, request.get_json(silent=True) or {}, closed_reason=api_closed_reason,
+        ask=_ask_llm, build_turn=build_ai_turn, write_memory=write_ai_memory)
+    return jresp({"ok": status == 200}, status)
 
 
 # ── Таблица маршрутов (#36) ───────────────────────────────────────────────────
@@ -1722,6 +1762,11 @@ def handle_request(request):
     # Garmin (ключ в адресе) и Cloud Tasks (OIDC-токен), а не пользователь.
     if is_garmin_service_path(path):
         return handle_garmin_service(request, path)
+
+    # Служебные маршруты Telegram (#43) — по той же причине: вебхук зовёт
+    # Telegram (секрет в заголовке), задачу — Cloud Tasks.
+    if is_telegram_service_path(path):
+        return handle_telegram_service(request, path)
 
     token_info = verify_token(request)
     if not token_info:

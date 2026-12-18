@@ -477,3 +477,515 @@ def test_garmin_notes_follow_the_reason():
     assert telegram_bot.garmin_note("provider").startswith("Пробежки из Garmin не учтены")
     assert telegram_bot.garmin_note(None) == ""
     assert telegram_bot.GARMIN_DATA_NOTE == "Ответ учитывает данные с устройств Garmin"
+
+
+# ── бот: вебхук, команды, задачи (задачи 5.2–5.4) ────────────────────────────
+
+import telegram_client
+
+
+class FakeQueue:
+    def __init__(self, fail=False):
+        self.tasks = []
+        self.fail = fail
+
+    def enqueue(self, name, body):
+        if self.fail:
+            raise RuntimeError("tasks down")
+        self.tasks.append((name, body))
+        return True
+
+
+@pytest.fixture
+def bot_on(patched_api, monkeypatch):
+    """Бот включён для всех; секрет вебхука стенда — «whs»."""
+    import telegram_bot
+    monkeypatch.setattr(telegram_bot, "TELEGRAM_MODE", "all")
+    monkeypatch.setattr(patched_api, "TELEGRAM_WEBHOOK_SECRET", "whs")
+    return telegram_bot
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Все отправки Bot API — в ящик: сообщения и «печатает…»."""
+    box = {"messages": [], "actions": []}
+
+    def fake_send(chat_id, text, html=False, http=None, token=None):
+        box["messages"].append({"chat_id": chat_id, "text": text, "html": html})
+        return {"message_id": len(box["messages"])}
+
+    def fake_action(chat_id, http=None, token=None):
+        box["actions"].append(chat_id)
+        return True
+
+    monkeypatch.setattr(telegram_client, "send_message", fake_send)
+    monkeypatch.setattr(telegram_client, "send_chat_action", fake_action)
+    return box
+
+
+@pytest.fixture
+def queue(monkeypatch, bot_on):
+    fake = FakeQueue()
+    monkeypatch.setattr(bot_on, "_QUEUE", fake)
+    return fake
+
+
+@pytest.fixture
+def task_token(monkeypatch):
+    import gcp_rest
+    monkeypatch.setattr(gcp_rest, "verify_task_token", lambda *a, **k: True)
+
+
+@pytest.fixture
+def llm(patched_api, fake_bucket, monkeypatch):
+    """Модель подменена: вызовы — в список, ответы — из очереди."""
+    patched_api.write_llm_config_version(fake_bucket, "openai", "gpt-test", "sk-test")
+    calls, replies = [], []
+
+    def fake(provider, model, api_key, system_prompt, user_prompt, effort=None,
+             history=None):
+        calls.append({"system": system_prompt, "user": user_prompt, "history": history})
+        reply = replies.pop(0) if replies else _reply()
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(patched_api, "call_llm", fake)
+    return {"calls": calls, "replies": replies}
+
+
+def _update(text="/help", tg_id=42, chat_id=42, update_id=100, chat_type="private",
+            username="runner"):
+    message = {"message_id": 7, "chat": {"id": chat_id, "type": chat_type},
+               "from": {"id": tg_id, "username": username}}
+    if text is not None:
+        message["text"] = text
+    return {"update_id": update_id, "message": message}
+
+
+def _webhook(api, update, secret="whs"):
+    return api(FakeRequest("POST", "/telegram/webhook", json_body=update,
+                           headers={"X-Telegram-Bot-Api-Secret-Token": secret}))
+
+
+def _task(api, body):
+    return api(FakeRequest("POST", "/telegram/tasks/turn", json_body=body))
+
+
+def _link(telegram_store_module, fake_bucket, sub=SUB, tg_id=42, username="runner"):
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, sub, f"{sub}@x")
+    telegram_store_module.link_account(fake_bucket, tg_id, username, code,
+                                        f"telegram:{tg_id}")
+    return code
+
+
+def _texts(sent):
+    return [m["text"] for m in sent["messages"]]
+
+
+# ── сценарии спеки telegram-bot: команды и отказы (задача 5.2) ────────────────
+
+def test_group_chat_gets_no_answer(api, bot_on, sent, queue):
+    """Сценарий «Бота добавили в группу»: бот молчит, задачи нет."""
+    assert _webhook(api, _update(text="вопрос", chat_type="group"))[1] == 200
+    assert sent["messages"] == [] and queue.tasks == []
+
+
+def test_stranger_who_found_the_bot_alone_is_invited_to_the_site(api, bot_on, sent, queue):
+    """Сценарий «Пользователь нашёл бота сам»: без привязки — приглашение,
+    модель не вызывается, задачи нет."""
+    assert _webhook(api, _update(text="/start"))[1] == 200
+    assert _webhook(api, _update(text="Привет!"))[1] == 200
+    assert all(text.startswith("Чтобы пользоваться ботом") for text in _texts(sent))
+    assert queue.tasks == []
+
+
+def test_successful_link_by_code(api, bot_on, sent, queue, telegram_store_module,
+                                  fake_bucket):
+    """Сценарий «Успешная привязка»: свежая ссылка — аккаунт привязан, бот
+    отвечает приветствием с примерами вопросов и списком команд."""
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    assert _webhook(api, _update(text=f"/start {code}"))[1] == 200
+    assert telegram_store_module.linked_sub(fake_bucket, 42) == SUB
+    (answer,) = _texts(sent)
+    assert answer.startswith("Готово, аккаунт привязан.")
+    assert "Можно завтра лёгкие 8 км?" in answer and "/last" in answer
+    assert queue.tasks == []
+
+
+def test_expired_link_is_rejected(api, bot_on, sent, fake_bucket,
+                                  telegram_store_module):
+    """Сценарий «Ссылка устарела»: бот советует получить новую в профиле."""
+    code = _seed_code(telegram_store_module, fake_bucket, SUB, "2020-01-01T00:00:00Z")
+    assert _webhook(api, _update(text=f"/start {code}"))[1] == 200
+    assert _texts(sent) == ["Ссылка устарела. Получите новую в профиле на сайте"]
+    assert telegram_store_module.linked_sub(fake_bucket, 42) is None
+
+
+def test_used_link_is_rejected_and_changes_nothing(api, bot_on, sent, queue,
+                                                    telegram_store_module, fake_bucket):
+    """Повторный /start с тем же кодом — «Эта ссылка уже использована»."""
+    code = _link(telegram_store_module, fake_bucket)
+    assert _webhook(api, _update(text=f"/start {code}"))[1] == 200
+    assert _texts(sent) == ["Эта ссылка уже использована"]
+    assert telegram_store_module.read_link(fake_bucket, SUB)["version"] == 1
+
+
+def test_account_busy_for_another_user_is_refused(api, bot_on, sent, queue,
+                                                   telegram_store_module, fake_bucket):
+    """Сценарий «Аккаунт Telegram занят»: привязка к прежнему владельцу
+    не меняется, код второго пользователя не сжигается."""
+    _link(telegram_store_module, fake_bucket, sub=SUB, tg_id=42)
+    other, _ = telegram_store_module.issue_link_code(fake_bucket, "u2", "b@x")
+    assert _webhook(api, _update(text=f"/start {other}"))[1] == 200
+    assert _texts(sent) == ["Этот Telegram уже привязан к другому аккаунту. "
+                            "Сначала отвяжите его там"]
+    assert telegram_store_module.linked_sub(fake_bucket, 42) == SUB
+    assert telegram_store_module.read_link(fake_bucket, "u2") is None
+
+
+def test_unlink_from_the_bot(api, bot_on, sent, telegram_store_module, fake_bucket):
+    """Сценарий «Отвязка из бота»: команда без подтверждения, разборы из
+    Telegram на сайте остаются."""
+    ai = __import__("ai_coach_store")
+    _link(telegram_store_module, fake_bucket)
+    thread = ai.create_ai_thread(fake_bucket, SUB, "Telegram · 18.12.2026",
+                                 channel="telegram")
+    ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "вопрос")
+
+    assert _webhook(api, _update(text="/unlink"))[1] == 200
+    assert _texts(sent) == ["Аккаунт отвязан. Подключить снова можно в профиле на сайте"]
+    assert telegram_store_module.linked_sub(fake_bucket, 42) is None
+    assert ai.read_ai_thread(fake_bucket, SUB, thread["id"]) is not None
+
+
+@pytest.mark.real_terms
+def test_new_terms_revision_suspends_the_bot(api, bot_on, sent, queue, llm,
+                                             telegram_store_module, fake_bucket):
+    """Сценарий «Вышла новая редакция соглашения»: ответ с причиной, модель
+    не вызывается, суточный счётчик не меняется, привязка остаётся."""
+    import terms_store
+    _link(telegram_store_module, fake_bucket)
+    terms_store.accept(fake_bucket, SUB, "old-revision", "a@x")
+
+    assert _webhook(api, _update(text="Можно завтра 10 км?"))[1] == 200
+    (answer,) = _texts(sent)
+    assert answer.startswith("Доступ приостановлен: зайдите на сайт")
+    assert "соглашения" in answer
+    assert llm["calls"] == [] and queue.tasks == []
+    assert patched_usage_count(fake_bucket) == 0
+    assert telegram_store_module.linked_sub(fake_bucket, 42) == SUB
+
+
+def patched_usage_count(fake_bucket):
+    import storage
+    return storage.read_advice_usage(fake_bucket, SUB).get("count", 0)
+
+
+def test_usage_reports_the_day_counter(api, bot_on, sent, queue, storage_module,
+                                       fake_bucket, telegram_store_module):
+    """Сценарий «Остаток лимита»: «Сегодня использовано 7 из 30» — без
+    расхода попытки."""
+    _link(telegram_store_module, fake_bucket)
+    for _ in range(7):
+        storage_module.reserve_advice_usage(fake_bucket, SUB, limit=10 ** 6)
+    assert _webhook(api, _update(text="/usage"))[1] == 200
+    assert _texts(sent) == ["Сегодня использовано 7 из 30"]
+    assert patched_usage_count(fake_bucket) == 7
+
+
+def test_voice_message_is_not_understood(api, bot_on, sent, queue, telegram_store_module,
+                                         fake_bucket):
+    """Сценарий «Голосовое сообщение»: «Пока понимаю только текст»."""
+    _link(telegram_store_module, fake_bucket)
+    update = _update(text=None, tg_id=42)
+    update["message"]["voice"] = {"duration": 3}
+    assert _webhook(api, update)[1] == 200
+    assert _texts(sent) == ["Пока понимаю только текст"]
+
+
+def test_unknown_command_and_help_list_the_commands(api, bot_on, sent, queue,
+                                                     telegram_store_module, fake_bucket):
+    _link(telegram_store_module, fake_bucket)
+    assert _webhook(api, _update(text="/что-то"))[1] == 200
+    assert _webhook(api, _update(text="/help"))[1] == 200
+    for text in _texts(sent):
+        assert "/new —" in text and "/unlink —" in text
+    assert queue.tasks == []
+
+
+def test_too_long_question_is_refused_without_a_task(api, bot_on, sent, queue,
+                                                      telegram_store_module, fake_bucket):
+    _link(telegram_store_module, fake_bucket)
+    assert _webhook(api, _update(text="в" * 2001))[1] == 200
+    assert _texts(sent) == ["Слишком длинно, сократите до 2000 символов"]
+    assert queue.tasks == []
+
+
+def test_new_command_starts_a_thread_once(api, bot_on, sent, queue,
+                                          telegram_store_module, fake_bucket):
+    """Сценарий «Новый разбор»: /new заводит пустой разбор; повторный /new,
+    пока в нём нет реплик, — тот же ответ без второго разбора."""
+    import telegram_bot
+    _link(telegram_store_module, fake_bucket)
+    assert _webhook(api, _update(text="/new"))[1] == 200
+    thread = telegram_bot.current_telegram_thread(fake_bucket, SUB)
+    assert thread["title"].startswith("Telegram · ")
+    assert _webhook(api, _update(text="/new", update_id=101))[1] == 200
+    assert _texts(sent) == ["Начат новый разбор"] * 2
+    threads = [n for n in fake_bucket._store if n.endswith("/thread.json")
+               and json.loads(fake_bucket._store[n]).get("channel") == "telegram"]
+    assert len(threads) == 1
+
+
+def test_failed_enqueue_answers_500(api, bot_on, sent, monkeypatch,
+                                     telegram_store_module, fake_bucket):
+    _link(telegram_store_module, fake_bucket)
+    monkeypatch.setattr(bot_on, "_QUEUE", FakeQueue(fail=True))
+    assert _webhook(api, _update(text="Вопрос"))[1] == 500
+
+
+# ── разбор Telegram (задача 5.3) ───────────────────────────────────────────────
+
+def test_first_question_creates_the_telegram_thread(api, bot_on, queue, task_token,
+                                                     llm, sent, telegram_store_module,
+                                                     fake_bucket):
+    """Сценарий «Первый вопрос в боте»: заводится разбор «Telegram · дата»,
+    вопрос и ответ идут в него и видны на сайте с каналом telegram."""
+    _link(telegram_store_module, fake_bucket)
+    assert _webhook(api, _update(text="Можно завтра лёгкие 10?", update_id=500))[1] == 200
+    (name, body), = queue.tasks
+    assert name == "tg-500" and body["text"] == "Можно завтра лёгкие 10?"
+
+    assert _task(api, body)[1] == 200
+    view = json.loads(api(FakeRequest("GET", "/ai-coach/threads"))[0])
+    (thread,) = view["threads"]
+    assert thread["title"].startswith("Telegram · ")
+    assert thread["channel"] == "telegram"
+    opened = json.loads(api(FakeRequest("GET", f"/ai-coach/threads/{thread['id']}"))[0])
+    question, answer = opened["messages"]
+    assert question["channel"] == "telegram" and answer["channel"] == "telegram"
+    assert question["telegram_update_id"] == 500
+    assert question["role"] == "athlete" and answer["role"] == "ai"
+    assert view["usage"]["count"] == 1
+
+
+def test_hidden_thread_is_not_current_any_more(api, bot_on, queue, task_token, llm,
+                                               sent, telegram_store_module, fake_bucket):
+    """Сценарий «Разбор скрыт на сайте»: следующий вопрос идёт в новый разбор."""
+    _link(telegram_store_module, fake_bucket)
+    _webhook(api, _update(text="первый", update_id=500))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    api(FakeRequest("POST", "/ai-coach/threads/"
+                    + current_thread_id(fake_bucket) + "/archive"))
+
+    _webhook(api, _update(text="второй", update_id=501))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    threads = json.loads(api(FakeRequest("GET", "/ai-coach/threads"))[0])["threads"]
+    assert len(threads) == 1                       # скрытый в списке не виден
+    messages = json.loads(api(FakeRequest(
+        "GET", f"/ai-coach/threads/{threads[0]['id']}"))[0])["messages"]
+    assert [m["text"] for m in messages] == ["второй", "Ок."]
+
+
+def current_thread_id(fake_bucket):
+    import ai_coach_store
+    return ai_coach_store.current_telegram_thread(fake_bucket, SUB)["id"]
+
+
+def test_new_command_routes_the_next_question_to_the_new_thread(
+        api, bot_on, queue, task_token, llm, sent, telegram_store_module, fake_bucket):
+    """Сценарий «Новый разбор»: после /new вопрос идёт в новый разбор,
+    прежний остаётся на сайте без изменений."""
+    _link(telegram_store_module, fake_bucket)
+    _webhook(api, _update(text="старый вопрос", update_id=500))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    old_id = current_thread_id(fake_bucket)
+
+    _webhook(api, _update(text="/new", update_id=501))
+    _webhook(api, _update(text="новый вопрос", update_id=502))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+
+    assert current_thread_id(fake_bucket) != old_id
+    old = json.loads(api(FakeRequest("GET", f"/ai-coach/threads/{old_id}"))[0])["messages"]
+    assert [m["text"] for m in old] == ["старый вопрос", "Ок."]
+
+
+# ── обработчик задачи: ход и идемпотентность (задача 5.4) ─────────────────────
+
+def test_question_from_telegram_is_visible_on_the_site(api, bot_on, queue, task_token,
+                                                        llm, sent, telegram_store_module,
+                                                        fake_bucket):
+    """Сценарий «Вопрос из Telegram виден на сайте»: общий суточный счётчик
+    вырос на одно сообщение, ответ пришёл в чат."""
+    _link(telegram_store_module, fake_bucket)
+    _webhook(api, _update(text="Можно завтра лёгкие 10?", update_id=600))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    assert llm["calls"][0]["user"] == "Можно завтра лёгкие 10?"
+    assert sent["actions"] == [42]                       # «печатает…» перед ответом
+    assert _texts(sent) == ["Ок."]
+    assert patched_usage_count(fake_bucket) == 1
+
+
+def test_last_command_reviews_the_latest_run(api, bot_on, queue, task_token, llm,
+                                              sent, storage_module, fake_bucket,
+                                              telegram_store_module):
+    """Сценарий «Разбор последней пробежки»: подпись до ответа, вопрос и
+    пробежка в фокусе модели; без текста — «Разбери эту тренировку»."""
+    _link(telegram_store_module, fake_bucket)
+    api(FakeRequest("POST", "/", json_body={"id": 1, "date": "2026-12-10", "dist": 14.2,
+                                            "type": "long", "time": "1:20:00"}))
+    _webhook(api, _update(text="/last как темп?", update_id=601))
+    name, body = queue.tasks[-1]
+    assert body["last"] is True and body["text"] == "как темп?"
+
+    assert _task(api, body)[1] == 200
+    assert "Разбираю пробежку: Длительный 14.2 км · 2026-12-10" in _texts(sent)
+    assert llm["calls"][0]["user"] == "как темп?"
+    assert "2026-12-10" in llm["calls"][0]["system"]
+
+    _webhook(api, _update(text="/last", update_id=602))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    assert llm["calls"][1]["user"] == "Разбери эту тренировку"
+
+
+def test_last_on_a_garmin_run_is_refused_without_spending(api, bot_on, queue, task_token,
+                                                           llm, sent, storage_module,
+                                                           fake_bucket,
+                                                           telegram_store_module):
+    """Сценарий «/last на пробежке из Garmin»: отказ без хода, попытка не
+    расходуется, модель не вызывается."""
+    _link(telegram_store_module, fake_bucket)
+    storage_module.save_run(fake_bucket, SUB, {"id": 9, "date": "2026-12-15", "dist": 10.0},
+                            origin={"source": "garmin", "garmin_activity_id": "x"})
+    _webhook(api, _update(text="/last", update_id=603))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    assert _texts(sent)[-1].startswith("Пробежки из Garmin в Telegram пока не разбираются")
+    assert llm["calls"] == [] and patched_usage_count(fake_bucket) == 0
+
+
+def test_flag_off_notes_that_garmin_runs_are_excluded(api, bot_on, queue, task_token,
+                                                       llm, sent, storage_module,
+                                                       fake_bucket, monkeypatch,
+                                                       telegram_store_module,
+                                                       garmin_store_module):
+    """Сценарий «Флаг выключен»: пробежки Garmin не в контексте, под ответом
+    пометка с причиной telegram."""
+    import garmin_store
+    _link(telegram_store_module, fake_bucket)
+    garmin_store.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    storage_module.save_run(fake_bucket, SUB, {"id": 7, "date": "2026-12-14", "dist": 12.0,
+                                               "type": "easy"},
+                            origin={"source": "garmin", "garmin_activity_id": "1"})
+    monkeypatch.setattr(bot_on, "TELEGRAM_GARMIN", "")
+    _webhook(api, _update(text="Как неделя?", update_id=604))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    assert "2026-12-14" not in llm["calls"][0]["system"]
+    assert _texts(sent) == ["Ок.", "Пробежки из Garmin не учтены: "
+                                "в Telegram они пока не передаются"]
+
+
+def test_flag_on_takes_garmin_runs_and_notes_that(api, bot_on, queue, task_token, llm,
+                                                  sent, storage_module, fake_bucket,
+                                                  monkeypatch, telegram_store_module,
+                                                  garmin_store_module):
+    """Сценарий «Флаг включён»: с согласием данные Garmin входят в ход, ответ
+    подписан строкой про устройства Garmin."""
+    import garmin_store
+    _link(telegram_store_module, fake_bucket)
+    garmin_store.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    storage_module.save_run(fake_bucket, SUB, {"id": 7, "date": "2026-12-14", "dist": 12.0,
+                                               "type": "easy"},
+                            origin={"source": "garmin", "garmin_activity_id": "1"})
+    monkeypatch.setattr(bot_on, "TELEGRAM_GARMIN", "on")
+    _webhook(api, _update(text="Как неделя?", update_id=605))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    assert "2026-12-14" in llm["calls"][0]["system"]
+    assert _texts(sent)[-1] == "Ответ учитывает данные с устройств Garmin"
+
+
+def test_limit_ended_is_a_phrase_not_an_error(api, bot_on, queue, task_token, llm,
+                                              sent, storage_module, fake_bucket,
+                                              telegram_store_module):
+    """Сценарий «Лимит исчерпан»: 31-й вопрос — фраза про счётчик, модель
+    не вызывается."""
+    _link(telegram_store_module, fake_bucket)
+    for _ in range(30):
+        storage_module.reserve_advice_usage(fake_bucket, SUB, limit=10 ** 6)
+    _webhook(api, _update(text="ещё вопросик", update_id=606))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    assert _texts(sent) == ["На сегодня сообщения закончились (30 из 30). "
+                            "Счётчик обнулится в 03:00 по Москве"]
+    assert llm["calls"] == []
+
+
+def test_repeated_delivery_only_resends_the_recorded_answer(api, bot_on, queue,
+                                                             task_token, llm, sent,
+                                                             telegram_store_module,
+                                                             fake_bucket):
+    """Сценарий «Telegram повторил доставку»: повтор задачи после записанного
+    хода только отправляет ответ, счётчик +1, модель — один вызов."""
+    _link(telegram_store_module, fake_bucket)
+    _webhook(api, _update(text="двойной вопрос", update_id=607))
+    body = queue.tasks[-1][1]
+    assert _task(api, body)[1] == 200
+    assert _task(api, body)[1] == 200
+    assert len(llm["calls"]) == 1
+    assert _texts(sent) == ["Ок.", "Ок."]
+    assert patched_usage_count(fake_bucket) == 1
+
+
+def test_model_failure_returns_the_attempt_and_answers_200(api, bot_on, queue,
+                                                           task_token, llm, sent,
+                                                           telegram_store_module,
+                                                           fake_bucket):
+    """Сбой модели: фраза пользователю, попытка возвращена, задача — 200,
+    чтобы Cloud Tasks не повторял бесполезно."""
+    _link(telegram_store_module, fake_bucket)
+    llm["replies"].append(RuntimeError("timeout"))
+    _webhook(api, _update(text="вопрос", update_id=608))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    assert _texts(sent) == ["Тренер сейчас не может ответить, попробуйте позже"]
+    assert patched_usage_count(fake_bucket) == 0
+
+
+def test_send_failure_answers_500_and_the_retry_only_resends(api, bot_on, queue,
+                                                             task_token, llm,
+                                                             monkeypatch, fake_bucket,
+                                                             telegram_store_module):
+    """Сбой отправки — 500: Cloud Tasks повторит, повтор найдёт записанный
+    ход и второй ход не сделает."""
+    _link(telegram_store_module, fake_bucket)
+    _webhook(api, _update(text="вопрос", update_id=609))
+    body = queue.tasks[-1][1]
+
+    def broken(chat_id, text, html=False, http=None, token=None):
+        raise telegram_client.TelegramError(429, "telegram sendMessage failed", retry=True)
+
+    monkeypatch.setattr(telegram_client, "send_message", broken)
+    assert _task(api, body)[1] == 500
+    assert len(llm["calls"]) == 1 and patched_usage_count(fake_bucket) == 1
+
+    box = []
+
+    def ok(chat_id, text, html=False, http=None, token=None):
+        box.append(text)
+        return {"message_id": 1}
+
+    monkeypatch.setattr(telegram_client, "send_message", ok)
+    assert _task(api, body)[1] == 200
+    assert box == ["Ок."] and len(llm["calls"]) == 1
+    assert patched_usage_count(fake_bucket) == 1
+
+
+def test_admin_mode_denies_a_regular_user(api, bot_on, sent, queue, llm,
+                                           telegram_store_module, fake_bucket, monkeypatch):
+    """Сценарий «Режим admin»: обычному пользователю бот недоступен, без
+    обращения к модели."""
+    monkeypatch.setattr(bot_on, "TELEGRAM_MODE", "admin")
+    _link(telegram_store_module, fake_bucket)
+    assert _webhook(api, _update(text="вопрос"))[1] == 200
+    (answer,) = _texts(sent)
+    assert answer.startswith("Доступ приостановлен: зайдите на сайт")
+    assert "недоступен" in answer
+    assert llm["calls"] == [] and queue.tasks == []
