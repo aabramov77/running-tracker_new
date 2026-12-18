@@ -31,6 +31,7 @@ from coach_store import (ChatError, CoachLinkError, active_coach_sub, append_cha
                          notify_plan_change, read_chat, set_coach_flag, set_coach_plan_edit,
                          set_user_coach)
 import garmin
+import gcp_rest
 from config import (ADMIN_DAILY_AI_COACH_LIMIT, BUCKET_NAME, CLIENT_ID,
                     DAILY_AI_COACH_LIMIT, GARMIN_CLIENT_ID, GARMIN_PUSH_KEY,
                     GARMIN_TASKS_SA, GARMIN_TASKS_URL, LLM_DEFAULT_EFFORT, LLM_EFFORT_LEVELS,
@@ -1512,16 +1513,13 @@ def _not_found():
 
 
 def verify_task_token(request):
-    """OIDC-токен задачи Cloud Tasks: подпись Google, аудитория — адрес
-    функции, почта — сервисный аккаунт очереди."""
-    auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer ") or not (GARMIN_TASKS_URL and GARMIN_TASKS_SA):
-        return False
-    try:
-        info = id_token.verify_oauth2_token(auth[7:], _GOOGLE_TRANSPORT, GARMIN_TASKS_URL)
-    except Exception:
-        return False
-    return info.get("email") == GARMIN_TASKS_SA and bool(info.get("email_verified"))
+    """OIDC-токен задачи Cloud Tasks очереди Garmin: подпись Google,
+    аудитория — адрес функции, почта — сервисный аккаунт очереди.
+
+    Проверка общая с очередью Telegram (#43, решение 3) и живёт в
+    gcp_rest.verify_task_token; здесь — только значения Garmin."""
+    return gcp_rest.verify_task_token(request, GARMIN_TASKS_SA, GARMIN_TASKS_URL,
+                                      _GOOGLE_TRANSPORT)
 
 
 def handle_garmin_service(request, path):

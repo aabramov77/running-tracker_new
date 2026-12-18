@@ -128,3 +128,84 @@ def test_disabled_version_fails_after_cache_expires():
     clock.now += gcp_rest.SECRET_CACHE_TTL_SEC + 1
     with pytest.raises(gcp_rest.SecretError):
         sm.access(VERSION)
+
+
+# ── Cloud Tasks: общая постановка и проверка токена задачи (#43, решение 3) ──
+
+def _queue(handler_path="/telegram/tasks/turn", **over):
+    params = {"queue": "projects/p/locations/eu/queues/telegram",
+              "service_account": "telegram-tasks@p.iam.gserviceaccount.com",
+              "target": "https://fn.run.app"}
+    params.update(over)
+    http = FakeHttp([FakeResponse(200)])
+    queue = gcp_rest.TaskQueue(params["queue"], params["service_account"],
+                               params["target"], handler_path, http=http,
+                               token=lambda: "GT")
+    return queue, http
+
+
+def test_task_queue_request_shape_with_a_custom_handler_path():
+    """Тело и имя задачи — параметры постановки: путь обработчика задаётся
+    очередью (у Garmin свой, у Telegram свой)."""
+    queue, http = _queue()
+    assert queue.enqueue("tg-987654", {"update_id": 987654, "text": "вопрос"}) is True
+    call = http.calls[0]
+    task = call["json"]["task"]
+    assert call["method"] == "POST"
+    assert call["url"] == ("https://cloudtasks.googleapis.com/v2/"
+                           "projects/p/locations/eu/queues/telegram/tasks")
+    assert task["name"] == "projects/p/locations/eu/queues/telegram/tasks/tg-987654"
+    request = task["httpRequest"]
+    assert request["url"] == "https://fn.run.app/telegram/tasks/turn"
+    import json as json_mod
+    assert json_mod.loads(base64.b64decode(request["body"])) == \
+        {"update_id": 987654, "text": "вопрос"}
+    assert request["oidcToken"] == {
+        "serviceAccountEmail": "telegram-tasks@p.iam.gserviceaccount.com",
+        "audience": "https://fn.run.app"}
+
+
+def test_task_queue_duplicate_task_is_not_an_error():
+    queue, http = _queue()
+    http.responses = [FakeResponse(409)]
+    assert queue.enqueue("tg-1", {"text": "в"}) is False
+
+
+def test_task_queue_without_config_raises_without_a_request():
+    queue, http = _queue(queue=None)
+    with pytest.raises(gcp_rest.TaskQueueError):
+        queue.enqueue("tg-1", {"text": "в"})
+    assert http.calls == []
+
+
+class _TokenRequest:
+    def __init__(self, token="tok"):
+        self.headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def test_task_token_is_checked_for_signature_account_and_audience(monkeypatch):
+    """Подпись всегда действительна — проверяются аккаунт и аудитория; чужой
+    аккаунт или чужая аудитория токен отвергают."""
+    asked = []
+
+    def fake_verify(token, transport, audience):
+        asked.append(audience)
+        if audience != "https://fn.run.app":
+            raise ValueError("audience mismatch")
+        return {"email": "queue@sa", "email_verified": True}
+
+    monkeypatch.setattr(gcp_rest.id_token, "verify_oauth2_token", fake_verify,
+                        raising=False)
+    assert gcp_rest.verify_task_token(_TokenRequest(), "queue@sa",
+                                      "https://fn.run.app", None) is True
+    # чужой сервисный аккаунт — подпись та же, почта не та
+    assert gcp_rest.verify_task_token(_TokenRequest(), "other@sa",
+                                      "https://fn.run.app", None) is False
+    # чужая аудитория — подпись токена её не подтверждает
+    assert gcp_rest.verify_task_token(_TokenRequest(), "queue@sa",
+                                      "https://evil.example", None) is False
+    assert asked == ["https://fn.run.app", "https://fn.run.app", "https://evil.example"]
+    # без заголовка и без настройки очереди проверять нечего
+    assert gcp_rest.verify_task_token(_TokenRequest(""), "queue@sa",
+                                      "https://fn.run.app", None) is False
+    assert gcp_rest.verify_task_token(_TokenRequest(), "", "", None) is False

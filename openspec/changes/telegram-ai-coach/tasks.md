@@ -9,8 +9,8 @@
 
 ## 2. Общая очередь задач
 
-- [ ] 2.1 Перенести `TaskQueue` и `verify_task_token` в `gcp_rest.py` с параметрами (очередь, аккаунт, адрес, путь обработчика, имя и тело задачи; аккаунт и аудитория для проверки), design, решение 3. Garmin вызывает их со своими значениями; в `garmin_client.py` остаётся прежнее имя для импорта. Проверка — `python -m pytest tests/test_garmin.py tests/test_gcp_rest.py` зелёный; новые тесты в `tests/test_gcp_rest.py`: тело и имя задачи с заданным путём, 409 → `False`, токен с чужим аккаунтом или аудиторией отвергается.
-- [ ] 2.2 `config.py`: `TELEGRAM_MODE` (`off` по умолчанию, неизвестное значение → `off` с записью в журнал), `TELEGRAM_GARMIN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_TASKS_QUEUE` / `_SA` / `_URL`, `APP_URL` (design, решение 4); проверка — импорт модулей в тестах проходит, без переменных бот выключен.
+- [x] 2.1 Перенести `TaskQueue` и `verify_task_token` в `gcp_rest.py` с параметрами (очередь, аккаунт, адрес, путь обработчика, имя и тело задачи; аккаунт и аудитория для проверки), design, решение 3. Garmin вызывает их со своими значениями; в `garmin_client.py` остаётся прежнее имя для импорта. Проверка — `python -m pytest tests/test_garmin.py tests/test_gcp_rest.py` зелёный; новые тесты в `tests/test_gcp_rest.py`: тело и имя задачи с заданным путём, 409 → `False`, токен с чужим аккаунтом или аудиторией отвергается.
+- [x] 2.2 `config.py`: `TELEGRAM_MODE` (`off` по умолчанию, неизвестное значение → `off` с записью в журнал), `TELEGRAM_GARMIN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_TASKS_QUEUE` / `_SA` / `_URL`, `APP_URL` (design, решение 4); проверка — импорт модулей в тестах проходит, без переменных бот выключен.
 
 ## 3. Хранилище привязок
 
