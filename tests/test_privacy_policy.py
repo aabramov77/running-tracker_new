@@ -26,6 +26,7 @@ HOSTS = {
     "github.io": ("GitHub Pages", "GitHub Pages"),          # адрес возврата из Garmin
     "garmin.com": ("Garmin", "Garmin"),                     # #107
     "api.telegram.org": ("Telegram", "Telegram"),           # #43
+    "t.me": ("Telegram", "Telegram"),                       # ссылка на бота (#43)
     "cdnjs.cloudflare.com": ("Cloudflare", "Cloudflare"),
     "api.anthropic.com": ("Anthropic", "Anthropic"),
     "api.openai.com": ("OpenAI", "OpenAI"),

@@ -989,3 +989,120 @@ def test_admin_mode_denies_a_regular_user(api, bot_on, sent, queue, llm,
     assert answer.startswith("Доступ приостановлен: зайдите на сайт")
     assert "недоступен" in answer
     assert llm["calls"] == [] and queue.tasks == []
+
+
+# ── маршруты профиля (задача 6.1) ──────────────────────────────────────────────
+
+import datetime as dt
+
+
+def _profile_routes(api, monkeypatch, mode="all", bot="run_helper_bot"):
+    import telegram_bot
+    monkeypatch.setattr(telegram_bot, "TELEGRAM_MODE", mode)
+    monkeypatch.setattr(__import__("api"), "TELEGRAM_BOT_USERNAME", bot)
+    return telegram_bot
+
+
+def test_off_mode_hides_the_profile_routes_and_the_me_flag(api, patched_api):
+    """Сценарий «Режим off»: маршруты профиля — 404, в /me поля telegram нет."""
+    body, code, _ = api(FakeRequest("GET", "/telegram"))
+    assert code == 404
+    assert api(FakeRequest("POST", "/telegram/link"))[1] == 404
+    assert api(FakeRequest("POST", "/telegram/unlink"))[1] == 404
+    assert json.loads(api(FakeRequest("GET", "/me"))[0])["telegram"] is False
+
+
+def test_admin_mode_hides_the_routes_from_a_regular_user(api, patched_api, monkeypatch):
+    """Сценарий «Режим admin»: обычному пользователю — 404 и telegram: false,
+    администратору маршруты открыты."""
+    _profile_routes(api, monkeypatch, mode="admin")
+    assert api(FakeRequest("GET", "/telegram"))[1] == 404
+    assert api(FakeRequest("POST", "/telegram/link"))[1] == 404
+    assert json.loads(api(FakeRequest("GET", "/me"))[0])["telegram"] is False
+
+    admin = {"sub": "admin-sub", "email": "aabramov77@gmail.com"}
+    assert api(FakeRequest("GET", "/telegram"), **admin)[1] == 200
+    assert json.loads(api(FakeRequest("GET", "/me"), **admin)[0])["telegram"] is True
+
+
+def test_without_a_link_the_status_is_empty(api, patched_api, monkeypatch):
+    """Сценарий «Привязки нет»: linked false, имени и времени нет, бот назван."""
+    _profile_routes(api, monkeypatch)
+    body, code, _ = api(FakeRequest("GET", "/telegram"))
+    assert code == 200
+    assert json.loads(body) == {"linked": False, "username": None, "linked_at": None,
+                                "bot": "run_helper_bot"}
+
+
+def test_linked_status_names_the_account_and_the_date(api, patched_api, monkeypatch,
+                                                      telegram_store_module, fake_bucket):
+    """Сценарий «Привязанный пользователь открывает профиль» (данные для
+    «Подключён: @runner с 18.12.2026»)."""
+    _profile_routes(api, monkeypatch)
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+    body, code, _ = api(FakeRequest("GET", "/telegram"))
+    status = json.loads(body)
+    assert status["linked"] is True and status["username"] == "@runner"
+    assert dt.datetime.fromisoformat(status["linked_at"].replace("Z", "+00:00"))
+
+
+def test_link_route_issues_a_one_time_url(api, patched_api, monkeypatch, fake_bucket,
+                                           telegram_store_module):
+    """Сценарий «Получение ссылки»: URL вида https://t.me/<бот>?start=<32
+    символа>, срок — через 10 минут; в бакете только хеш кода."""
+    _profile_routes(api, monkeypatch)
+    body, code, _ = api(FakeRequest("POST", "/telegram/link"))
+    assert code == 201
+    issued = json.loads(body)
+    url, expires_at = issued["url"], issued["expires_at"]
+    prefix = "https://t.me/run_helper_bot?start="
+    assert url.startswith(prefix) and len(url[len(prefix):]) == 32
+    moment = dt.datetime.fromisoformat(expires_at.replace("Z", "+00:00")).replace(tzinfo=None)
+    assert dt.timedelta(seconds=540) < moment - dt.datetime.utcnow() \
+        <= dt.timedelta(seconds=600)
+    # код по ссылке находит своего пользователя, открытого кода в бакете нет
+    code_value = url[len(prefix):]
+    assert telegram_store_module.read_code(fake_bucket, code_value)["sub"] == SUB
+    assert all(code_value not in raw.decode("utf-8") for raw in fake_bucket._store.values())
+
+
+def test_unlink_from_the_profile_writes_versions_and_notifies_the_chat(
+        api, patched_api, monkeypatch, telegram_store_module, fake_bucket, sent):
+    """Отвязка из профиля: новые версии обеих записей, сообщение в чат."""
+    _profile_routes(api, monkeypatch)
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+
+    body, code_, _ = api(FakeRequest("POST", "/telegram/unlink"))
+    assert code_ == 200 and json.loads(body) == {"linked": False}
+    assert telegram_store_module.linked_sub(fake_bucket, 42) is None
+    assert telegram_store_module.read_link(fake_bucket, SUB)["version"] == 2
+    assert telegram_store_module.read_state_record(
+        fake_bucket, telegram_store_module.p_telegram_account_manifest(42))["version"] == 2
+    assert [m["chat_id"] for m in sent["messages"]] == [42]
+    assert sent["messages"][0]["text"] == "Аккаунт отвязан. " \
+                                          "Подключить снова можно в профиле на сайте"
+
+
+def test_unlink_survives_a_chat_delivery_failure(api, patched_api, monkeypatch,
+                                                  telegram_store_module, fake_bucket,
+                                                  monkeypatch_to_fail_send):
+    """Сбой отправки сообщения в чат отвязку не отменяет."""
+    _profile_routes(api, monkeypatch)
+    code, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 42, "runner", code, "telegram:42")
+    monkeypatch_to_fail_send()
+
+    assert api(FakeRequest("POST", "/telegram/unlink"))[1] == 200
+    assert telegram_store_module.linked_sub(fake_bucket, 42) is None
+
+
+@pytest.fixture
+def monkeypatch_to_fail_send(monkeypatch):
+    def fail():
+        def broken(chat_id, text, html=False, http=None, token=None):
+            raise telegram_client.TelegramError(429, "telegram sendMessage failed",
+                                                retry=True)
+        monkeypatch.setattr(telegram_client, "send_message", broken)
+    return fail

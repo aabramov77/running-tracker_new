@@ -33,12 +33,14 @@ from coach_store import (ChatError, CoachLinkError, active_coach_sub, append_cha
 import garmin
 import gcp_rest
 import telegram_bot
+import telegram_client
+import telegram_store
 from config import (ADMIN_DAILY_AI_COACH_LIMIT, BUCKET_NAME, CLIENT_ID,
                     DAILY_AI_COACH_LIMIT, GARMIN_CLIENT_ID, GARMIN_PUSH_KEY,
                     GARMIN_TASKS_SA, GARMIN_TASKS_URL, LLM_DEFAULT_EFFORT, LLM_EFFORT_LEVELS,
                     MAX_FIT_BODY_BYTES, MAX_JSON_BODY_BYTES, PRIVACY_REVISION,
-                    TELEGRAM_TASKS_SA, TELEGRAM_TASKS_URL, TELEGRAM_WEBHOOK_SECRET,
-                    TERMS_REVISION)
+                    TELEGRAM_BOT_USERNAME, TELEGRAM_TASKS_SA, TELEGRAM_TASKS_URL,
+                    TELEGRAM_WEBHOOK_SECRET, TERMS_REVISION)
 from domain import personal_bests
 from fit_parser import _fmt_pace, parse_fit_file
 from garmin_client import GarminError
@@ -1562,6 +1564,61 @@ def handle_garmin_service(request, path):
     return jresp({"ok": True, "accepted": count}, 200)
 
 
+# ── Telegram (#43): привязка в профиле ────────────────────────────────────────
+# Как у Garmin: маршруты отвечают 404 при выключенном боте и недоступном
+# пользователю режиме — перебором существование привязки не узнать.
+
+def _telegram_unavailable(c):
+    """Ответ 404, когда ботом пользоваться нельзя: выключен или режим admin
+    для не-администратора. None — маршруты открыты."""
+    if not telegram_bot.available_to(c.user):
+        return jresp({"error": "Not found"}, 404)
+    return None
+
+
+def h_telegram_get(c):
+    off = _telegram_unavailable(c)
+    if off:
+        return off
+    link = telegram_store.read_link(c.bucket, c.sub) or {}
+    linked = link.get("status") == telegram_store.LINKED
+    return jresp({
+        "linked": linked,
+        "username": f"@{link['username']}" if linked and link.get("username") else None,
+        "linked_at": link.get("linked_at") if linked else None,
+        "bot": TELEGRAM_BOT_USERNAME or None,
+    }, 200)
+
+
+def h_telegram_link_post(c):
+    """Одноразовая ссылка привязки: код — 32 символа, действует 10 минут,
+    срабатывает один раз. В бакете — только хеш кода."""
+    off = _telegram_unavailable(c)
+    if off:
+        return off
+    if not TELEGRAM_BOT_USERNAME:
+        return jresp({"error": "telegram_bot_not_configured"}, 503)
+    code, expires_at = telegram_store.issue_link_code(c.bucket, c.sub, c.email)
+    return jresp({"url": f"https://t.me/{TELEGRAM_BOT_USERNAME}?start={code}",
+                  "expires_at": expires_at}, 201)
+
+
+def h_telegram_unlink_post(c):
+    """Отвязка из профиля: логическая, сообщение в чат — отвязку не отменяет."""
+    off = _telegram_unavailable(c)
+    if off:
+        return off
+    link = telegram_store.unlink_account(c.bucket, c.sub, created_by=c.email)
+    if link and link.get("telegram_user_id"):
+        try:
+            telegram_client.send_message(link["telegram_user_id"],
+                                         telegram_bot.UNLINKED_TEXT)
+        except telegram_client.TelegramError as exc:
+            logging.warning("telegram: сообщение об отвязке в чат %s не ушло: %s",
+                            link["telegram_user_id"], exc)
+    return jresp({"linked": False}, 200)
+
+
 def handle_telegram_service(request, path):
     """POST /telegram/webhook — приём обновлений Telegram (секрет стенда в
     заголовке X-Telegram-Bot-Api-Secret-Token); POST /telegram/tasks/turn —
@@ -1611,6 +1668,10 @@ ROUTES = [
     ("POST",   r"^/garmin/disconnect$",          h_garmin_disconnect,    False),
     ("POST",   r"^/garmin/ai-consent$",          h_garmin_ai_consent,    False),
     ("POST",   r"^/garmin/erase$",               h_garmin_erase,         False),
+
+    ("GET",    r"^/telegram$",                    h_telegram_get,         False),
+    ("POST",   r"^/telegram/link$",               h_telegram_link_post,   False),
+    ("POST",   r"^/telegram/unlink$",             h_telegram_unlink_post, False),
 
     ("GET",    r"^/coaches$",                    h_coaches,              False),
     ("GET",    r"^/my/coach$",                   h_my_coach_get,         False),
@@ -1790,6 +1851,8 @@ def handle_request(request):
                       "is_coach": bool(user.get("is_coach")),
                       "coach": current_coach(bucket, user["sub"]),
                       "garmin": user["status"] == "approved" and garmin_visible(bucket, user),
+                      "telegram": user["status"] == "approved"
+                                  and telegram_bot.available_to(user),
                       "terms": terms_store.terms_status(bucket, user["sub"])},
                      200)
 
