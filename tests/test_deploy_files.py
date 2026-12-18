@@ -115,3 +115,15 @@ def test_telegram_settings_step_follows_the_garmin_pattern():
         assert piece in step, piece
     deploy = text[text.index("- name: Deploy to Cloud Run"):]
     assert "${{ steps.garmin.outputs.env }}${{ steps.telegram.outputs.env }}" in deploy
+
+
+def test_telegram_settings_require_bot_name_and_app_url():
+    """#43 (ревью): при включённом боте деплой падает без имени бота или
+    APP_URL — без них ссылка привязки и ссылки из бота пусты; DEPLOY.md
+    называет обе переменные обязательными."""
+    step = _workflow_text()[_workflow_text().index("- id: telegram"):]
+    step = step[:step.index("- name: Deploy to Cloud Run")]
+    assert "TELEGRAM_BOT_$ENV_NAME (имя бота) не задано" in step
+    assert "APP_URL_$ENV_NAME (адрес фронта) не задано" in step
+    deploy_md = (REPO / "DEPLOY.md").read_text(encoding="utf-8")
+    assert "обе" in deploy_md and "обязательны" in deploy_md

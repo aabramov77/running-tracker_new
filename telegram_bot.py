@@ -22,7 +22,8 @@ from ai_coach_store import (create_ai_thread, current_telegram_thread, read_ai_m
 from ai_turn import TurnError, run_ai_turn
 from config import (ADMIN_DAILY_AI_COACH_LIMIT, APP_URL, DAILY_AI_COACH_LIMIT,
                     TELEGRAM_GARMIN, TELEGRAM_MODE, TELEGRAM_MODES, TELEGRAM_TASKS_QUEUE,
-                    TELEGRAM_TASKS_SA, TELEGRAM_TASKS_URL)
+                    TELEGRAM_TASKS_SA, TELEGRAM_TASKS_URL, TELEGRAM_TASK_MAX_ATTEMPTS)
+from domain import PLAN_DAYS
 from storage import (read_advice_usage, read_llm_config, read_registry, read_runs)
 
 # ── Режим выпуска и доступ (design, решение 7) ───────────────────────────────
@@ -130,8 +131,7 @@ MESSAGE_MAX = 4096                 # предел Telegram на одно соо�
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 _LIST_RE = re.compile(r"(?m)^- ")
 
-DAY_LABELS = {"mon": "пн", "tue": "вт", "wed": "ср", "thu": "чт",
-              "fri": "пт", "sat": "сб", "sun": "вс"}
+_DAY_LABELS = dict(PLAN_DAYS)       # подписи дней недели — из плана, не своя копия
 
 GARMIN_DATA_NOTE = "Ответ учитывает данные с устройств Garmin"
 
@@ -220,7 +220,7 @@ def proposal_text(proposal, thread_id, app_url):
     после ответа (спека «Предложение правок плана в боте»). Применить или
     отклонить из бота нельзя. Пусто — правок нет."""
     changes = (proposal or {}).get("changes") or []
-    lines = [f"Неделя {c['week']}, {DAY_LABELS.get(c['day'], c['day'])}: "
+    lines = [f"Неделя {c['week']}, {_DAY_LABELS.get(c['day'], c['day'])}: "
              f"{c.get('old') or '—'} → {c['text']}"
              for c in changes[:10] if isinstance(c, dict) and c.get("week")]
     if not lines:
@@ -391,15 +391,19 @@ def _error_phrase(exc, limit):
 
 
 def handle_turn_task(bucket, body, closed_reason, ask, build_turn, write_memory,
-                     http=None):
+                     http=None, retries=0):
     """POST /telegram/tasks/turn — ход по вопросу из бота (design, решение 11).
 
     Привязка и доступ проверяются заново: между доставкой и задачей
     пользователь мог отвязаться или потерять доступ. Ответ:
     - 200 — ход сделан и отправлен, или ход не нужен (отказ, сбой модели —
       пользователю ушла фраза об ошибке, попытка возвращена);
-    - 500 — Telegram не принял отправку (сеть, 5xx, 429): Cloud Tasks
-      повторит, а повтор найдёт записанный ход и только отправит его.
+    - 500 — Telegram не принял отправку (сеть, 5xx, 429) или сервис сбойнул
+      (хранилище занято и т. п.): Cloud Tasks повторит, а повтор найдёт
+      записанный ход и только отправит его. На последней попытке очереди
+      (retries = TELEGRAM_TASK_MAX_ATTEMPTS - 1) любой сбой превращается в
+      фразу пользователю и 200: иначе после всех повторов не пришло бы
+      ничего.
     """
     update_id = body.get("update_id")
     tg_id, chat_id = body.get("telegram_user_id"), body.get("chat_id")
@@ -424,30 +428,32 @@ def handle_turn_task(bucket, body, closed_reason, ask, build_turn, write_memory,
         return _deliver_reply(chat_id, thread, recorded, http)
 
     _typing(chat_id, http)
-    run = None
-    if last:
-        run = _last_run(bucket, sub)
-        if run is None:
-            _send(chat_id, NO_RUNS_TEXT, http)
-            return 200
-        if run.get("source") == "garmin":
-            cfg = read_llm_config(bucket) or {}
-            garmin_ok, _ = garmin.ai_permission(bucket, sub, cfg.get("provider"))
-            if not garmin_ok or TELEGRAM_GARMIN != "on":
-                # /last на пробежке из Garmin без разрешения (флаг, согласие,
-                # провайдер) — отказ без хода, попытка не расходуется
-                _send(chat_id, GARMIN_LAST_REFUSED_TEXT + _site_link(), http)
-                return 200
-        text = text or "Разбери эту тренировку"
-        # перед ответом — подпись пробежки (спека «Команда /last»)
-        _send(chat_id, f"Разбираю пробежку: {run_title(run)}", http)
-    if thread is None:
-        thread = create_ai_thread(bucket, sub, _telegram_thread_title(),
-                                  created_by=f"telegram:{tg_id}", channel="telegram")
-
+    final_attempt = retries >= TELEGRAM_TASK_MAX_ATTEMPTS - 1
     limit = ADMIN_DAILY_AI_COACH_LIMIT if user.get("role") == "admin" \
         else DAILY_AI_COACH_LIMIT
     try:
+        run = None
+        if last:
+            run = _last_run(bucket, sub)
+            if run is None:
+                _send(chat_id, NO_RUNS_TEXT, http)
+                return 200
+            if run.get("source") == "garmin":
+                cfg = read_llm_config(bucket) or {}
+                garmin_ok, _ = garmin.ai_permission(bucket, sub, cfg.get("provider"))
+                if not garmin_ok or TELEGRAM_GARMIN != "on":
+                    # /last на пробежке из Garmin без разрешения (флаг, согласие,
+                    # провайдер) — отказ без хода, попытка не расходуется
+                    _send(chat_id, GARMIN_LAST_REFUSED_TEXT + _site_link(), http)
+                    return 200
+            text = text or "Разбери эту тренировку"
+            # перед ответом — подпись пробежки (спека «Команда /last»)
+            _send(chat_id, f"Разбираю пробежку: {run_title(run)}", http)
+        if thread is None:
+            thread = create_ai_thread(bucket, sub, _telegram_thread_title(),
+                                      created_by=f"telegram:{tg_id}",
+                                      channel="telegram")
+
         result = run_ai_turn(
             bucket, {"sub": sub, "email": user.get("email") or sub,
                      "role": user.get("role")},
@@ -456,9 +462,20 @@ def handle_turn_task(bucket, body, closed_reason, ask, build_turn, write_memory,
             extra={"telegram_update_id": update_id},
             ask=ask, build_turn=build_turn, write_memory=write_memory, limit=limit)
     except TurnError as exc:
-        phrase = _error_phrase(exc, limit)
-        _send(chat_id, phrase, http)
+        if exc.code == "usage_busy" and not final_attempt:
+            # хранилище занято — повтор задачи, а не фраза: счётчик может
+            # освободиться к следующей попытке
+            logging.warning("telegram: счётчик занят на tg-%s, повтор", update_id)
+            return 500
+        _send(chat_id, _error_phrase(exc, limit), http)
         return 200
+    except Exception:
+        logging.exception("telegram: ход по tg-%s не удался", update_id)
+        if final_attempt:
+            # последняя попытка — повторов больше нет, говорим пользователю
+            _send(chat_id, LLM_DOWN_TEXT, http)
+            return 200
+        return 500
     return _deliver_reply(chat_id, thread, result["messages"][1], http)
 
 

@@ -355,11 +355,13 @@ Redirect URL в портале — корень фронтенда:
 
 Дополнительно на стенд: `TELEGRAM_BOT_DEV` / `TELEGRAM_BOT_PROD` — имя бота
 (из BotFather, без `@`), `APP_URL_DEV` / `APP_URL_PROD` — адрес фронта стенда
-(ссылки «подключите в профиле» и на разбор), `TELEGRAM_GARMIN_DEV` /
-`TELEGRAM_GARMIN_PROD` — `on`, чтобы в ходы бота входили данные Garmin
-(включать не раньше 30 дней после уведомления Garmin, п. 6.6 соглашения
-программы; до этого бот отвечает без пробежек Garmin и помечает это под
-ответом).
+(ссылки «подключите в профиле» и на разбор). При включённом боте обе
+обязательны: без имени бота не выдать ссылку привязки, без `APP_URL` ссылки
+из бота пустые — шаг настроек деплоя падает с ошибкой. Ещё
+`TELEGRAM_GARMIN_DEV` / `TELEGRAM_GARMIN_PROD` — `on`, чтобы в ходы бота
+входили данные Garmin (включать не раньше 30 дней после уведомления Garmin,
+п. 6.6 соглашения программы; до этого бот отвечает без пробежек Garmin и
+помечает это под ответом).
 
 ### Боты в BotFather
 
@@ -378,7 +380,8 @@ Redirect URL в портале — корень фронтенда:
 gcloud services enable cloudtasks.googleapis.com --project=<project>
 
 # Очередь вопросов бота, на стенд; максимум 5 попыток — дальше сообщение
-# теряется: у бота свой предел, короче гарминовского
+# теряется: у бота свой предел, короче гарминовского. 5 — это
+# TELEGRAM_TASK_MAX_ATTEMPTS в config.py; меняйте оба места вместе.
 gcloud tasks queues create telegram-<env> --location=europe-west1 \
   --max-attempts=5 --project=<project>
 gcloud tasks queues add-iam-policy-binding telegram-<env> --location=europe-west1 \

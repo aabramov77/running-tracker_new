@@ -7430,17 +7430,22 @@ function renderTelegram() {
   const check = `<button class="btn-sm" onclick="loadTelegram()" ${busy}>Проверить</button>`;
   if (t.linked) {
     const since = t.linked_at ? ` с ${new Date(t.linked_at).toLocaleDateString('ru-RU')}` : '';
+    const who = t.username ? escapeHtml(t.username) : 'без имени пользователя';
     document.getElementById('telegram-view').innerHTML =
-      `<div class="garmin-status"><b>Подключён: ${escapeHtml(t.username || '')}${escapeHtml(since)}</b></div>
+      `<div class="garmin-status"><b>Подключён: ${who}${escapeHtml(since)}</b></div>
        <div class="pf-view-actions">
          <button class="btn-sm" style="color:var(--c-danger)" onclick="telegramUnlink()" ${busy}>Отключить</button>
          ${check}
        </div>`;
     return;
   }
+  // строка про Garmin — по полю garmin из GET /telegram: о флаге стенда сайт
+  // знает только от сервера (спека «Блок Telegram в профиле»)
+  const garminNote = t.garmin === false
+    ? ' Пробежки из Garmin в ответах бота не учитываются.' : '';
   document.getElementById('telegram-view').innerHTML =
     `<div class="garmin-status"><b>Не подключён</b></div>
-     <p class="hint">Вопросы ИИ-тренеру можно задавать в Telegram, лимит общий с сайтом. Пробежки из Garmin в ответах бота пока не учитываются.</p>
+     <p class="hint">Вопросы ИИ-тренеру можно задавать в Telegram, лимит общий с сайтом.${garminNote}</p>
      <div class="pf-view-actions">
        <button class="btn-primary" id="telegram-link-btn" onclick="telegramLink()" ${busy}>Подключить Telegram</button>
        ${check}

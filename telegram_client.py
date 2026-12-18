@@ -28,8 +28,16 @@ class TelegramError(Exception):
         self.retry = retry
 
 
+# Один клиент на модуль (как в gcp_rest), а не новый на каждое сообщение:
+# иначе на инстансе копятся незакрытые соединения.
+_HTTP = None
+
+
 def _default_http():
-    return httpx.Client(timeout=TIMEOUT_SEC)
+    global _HTTP
+    if _HTTP is None:
+        _HTTP = httpx.Client(timeout=TIMEOUT_SEC)
+    return _HTTP
 
 
 def _post(http, token, method, payload, op):

@@ -107,6 +107,10 @@ TELEGRAM_TASKS_QUEUE = os.environ.get("TELEGRAM_TASKS_QUEUE", "")
 TELEGRAM_TASKS_SA = os.environ.get("TELEGRAM_TASKS_SA", "")
 TELEGRAM_TASKS_URL = os.environ.get("TELEGRAM_TASKS_URL", "")
 APP_URL = os.environ.get("APP_URL", "")
+# Предел попыток очереди telegram-<env>: должен совпадать с --max-attempts
+# при её создании (DEPLOY.md). На последней попытке обработчик отвечает
+# пользователю фразой и 200 — иначе после всех повторов не пришло бы ничего.
+TELEGRAM_TASK_MAX_ATTEMPTS = 5
 
 # Редакция политики конфиденциальности — та, что в <time id="revision">
 # privacy.html (сверяет tests/test_privacy_policy.py). Пишется в запись

@@ -203,6 +203,10 @@ def current_telegram_thread(bucket, sub):
     Список разборов (_visible_ai_threads) пустые разборы не видит: разбор
     без реплик был бы там мусором. Здесь пустой «Telegram» нужен — его
     заводит /new, и первый вопрос должен попасть именно в него.
+
+    Поиск идёт по каждому вопросу, поэтому карточки читаются по одной, от
+    самого нового, до первой с каналом telegram: у активного пользователя
+    карточек десятки, а нужна обычно первая или вторая.
     """
     root = p_ai_root(sub)
     cards, archived = set(), set()
@@ -216,11 +220,11 @@ def current_telegram_thread(bucket, sub):
             archived.add(thread_id)
     # идентификатор разбора начинается с времени создания — порядок имён
     # и есть порядок «самый поздний по created_at»
-    ordered = sorted(cards - archived, reverse=True)
-    loaded = _load_json_objects(bucket, [p_ai_thread(sub, tid) for tid in ordered],
-                                skip_broken=True)
-    return next((card for card in loaded
-                 if isinstance(card, dict) and card.get("channel") == "telegram"), None)
+    for tid in sorted(cards - archived, reverse=True):
+        card = _read_json(bucket, p_ai_thread(sub, tid))
+        if isinstance(card, dict) and card.get("channel") == "telegram":
+            return card
+    return None
 
 
 def past_ai_threads(bucket, sub, exclude_id=None, limit=AI_PAST_THREADS, garmin_ok=True):

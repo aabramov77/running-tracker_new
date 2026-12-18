@@ -2531,3 +2531,14 @@ def test_telegram_help_section_is_gated_by_the_bot_flag():
     for phrase in ("действует 10 минут", "общий с сайтом", "только на сайте",
                    "Telegram · дата", "/unlink"):
         assert phrase in text, phrase
+
+
+def test_telegram_garmin_note_follows_the_flag_and_usernameless_status():
+    """#43 (ревью): строка про Garmin в блоке Telegram — по полю garmin из
+    GET /telegram, не вслепую; без имени пользователя — «без имени»."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "renderTelegram")
+    assert "t.garmin === false" in body
+    assert body.index("t.garmin === false") < body.index("Пробежки из Garmin в ответах бота")
+    assert "без имени пользователя" in body
+    assert "Подключён: ${who}" in body

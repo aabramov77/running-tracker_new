@@ -39,8 +39,8 @@ from config import (ADMIN_DAILY_AI_COACH_LIMIT, BUCKET_NAME, CLIENT_ID,
                     DAILY_AI_COACH_LIMIT, GARMIN_CLIENT_ID, GARMIN_PUSH_KEY,
                     GARMIN_TASKS_SA, GARMIN_TASKS_URL, LLM_DEFAULT_EFFORT, LLM_EFFORT_LEVELS,
                     MAX_FIT_BODY_BYTES, MAX_JSON_BODY_BYTES, PRIVACY_REVISION,
-                    TELEGRAM_BOT_USERNAME, TELEGRAM_TASKS_SA, TELEGRAM_TASKS_URL,
-                    TELEGRAM_WEBHOOK_SECRET, TERMS_REVISION)
+                    TELEGRAM_BOT_USERNAME, TELEGRAM_GARMIN, TELEGRAM_TASKS_SA,
+                    TELEGRAM_TASKS_URL, TELEGRAM_WEBHOOK_SECRET, TERMS_REVISION)
 from domain import personal_bests
 from fit_parser import _fmt_pace, parse_fit_file
 from garmin_client import GarminError
@@ -1587,6 +1587,9 @@ def h_telegram_get(c):
         "username": f"@{link['username']}" if linked and link.get("username") else None,
         "linked_at": link.get("linked_at") if linked else None,
         "bot": TELEGRAM_BOT_USERNAME or None,
+        # включены ли данные Garmin в ходах бота (спека «Состояние привязки»):
+        # о флаге стенда сайт знает только отсюда
+        "garmin": TELEGRAM_GARMIN == "on",
     }, 200)
 
 
@@ -1642,9 +1645,14 @@ def handle_telegram_service(request, path):
     if not gcp_rest.verify_task_token(request, TELEGRAM_TASKS_SA, TELEGRAM_TASKS_URL,
                                       _GOOGLE_TRANSPORT):
         return _not_found()
+    try:
+        retries = int(request.headers.get("X-CloudTasks-TaskRetryCount") or 0)
+    except ValueError:
+        retries = 0
     status = telegram_bot.handle_turn_task(
         bucket, request.get_json(silent=True) or {}, closed_reason=api_closed_reason,
-        ask=_ask_llm, build_turn=build_ai_turn, write_memory=write_ai_memory)
+        ask=_ask_llm, build_turn=build_ai_turn, write_memory=write_ai_memory,
+        retries=retries)
     return jresp({"ok": status == 200}, status)
 
 

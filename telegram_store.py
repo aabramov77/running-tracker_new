@@ -108,12 +108,17 @@ def linked_sub(bucket, telegram_user_id):
     return sub
 
 
-def _not_linked_to_another(sub):
-    """guard записи индекса аккаунта: прежняя версия не должна быть привязкой
-    к другому пользователю (решение 6). При гонке захват повторяется на
-    свежей версии, и guard видит победителя."""
+def _not_linked_to_another(bucket, telegram_user_id, sub):
+    """guard записи индекса аккаунта (решение 6): отказ, только если аккаунт
+    занят по правилу привязки — обе записи linked и указывают друг на друга.
+    «Хвост» в индексе прежнего аккаунта после прерванной перепривязки (его
+    владелец уже на другом аккаунте) занятым не считается и перезаписывается.
+    При гонке захват повторяется на свежей версии, и guard видит победителя."""
     def guard(prev):
-        return prev is None or prev.get("status") != LINKED or prev.get("sub") == sub
+        if prev is None or prev.get("status") != LINKED or prev.get("sub") == sub:
+            return True
+        owner = linked_sub(bucket, telegram_user_id)
+        return owner in (None, sub)
     return guard
 
 
@@ -178,7 +183,7 @@ def _write_index(bucket, sub, telegram_user_id, created_by, reason):
             bucket, p_telegram_account_manifest(telegram_user_id),
             lambda v: p_telegram_account_ver(telegram_user_id, v),
             {"status": LINKED, "sub": sub}, created_by, reason,
-            guard=_not_linked_to_another(sub))
+            guard=_not_linked_to_another(bucket, telegram_user_id, sub))
     except GuardRefused:
         raise TelegramAccountInUse() from None
 

@@ -140,6 +140,9 @@ jobs:
             exit 0
           fi
           case "$MODE" in admin|all) ;; *) echo "TELEGRAM_MODE: неизвестный режим '$MODE'"; exit 1;; esac
+          # без имени бота не выдать ссылку привязки, без APP_URL пусты ссылки из бота
+          [ -n "$BOT" ] || { echo "TELEGRAM_BOT_$ENV_NAME (имя бота) не задано — без него не выдать ссылку привязки"; exit 1; }
+          [ -n "$APP" ] || { echo "APP_URL_$ENV_NAME (адрес фронта) не задано — ссылки из бота будут пустыми"; exit 1; }
           URL=$(gcloud run services describe "$SERVICE" --region=europe-west1 \
                   --project="$PROJECT" --format='value(status.url)')
           [ -n "$URL" ] || { echo "Не найден адрес $SERVICE"; exit 1; }

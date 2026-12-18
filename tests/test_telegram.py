@@ -221,6 +221,9 @@ def test_account_busy_for_another_user_is_refused_without_burning_the_code(
     assert _tg_path(telegram_store_module, "code_used", digest) not in fake_bucket._store
     assert telegram_store_module.read_link(fake_bucket, "u2") is None
     assert telegram_store_module.linked_sub(fake_bucket, 42) == SUB
+    # и код Y остаётся рабочим — на свободном аккаунте
+    assert telegram_store_module.link_account(fake_bucket, 44, "stranger", other,
+                                              "telegram:44") == "u2"
 
 
 def test_relink_to_another_account_closes_the_old_one(telegram_store_module, fake_bucket):
@@ -1026,12 +1029,24 @@ def test_admin_mode_hides_the_routes_from_a_regular_user(api, patched_api, monke
 
 
 def test_without_a_link_the_status_is_empty(api, patched_api, monkeypatch):
-    """Сценарий «Привязки нет»: linked false, имени и времени нет, бот назван."""
+    """Сценарий «Привязки нет» + «Данные Garmin в боте выключены»: linked
+    false, имени и времени нет, бот назван, garmin false."""
     _profile_routes(api, monkeypatch)
     body, code, _ = api(FakeRequest("GET", "/telegram"))
     assert code == 200
     assert json.loads(body) == {"linked": False, "username": None, "linked_at": None,
-                                "bot": "run_helper_bot"}
+                                "bot": "run_helper_bot", "garmin": False}
+
+
+def test_telegram_status_reports_the_garmin_flag(api, patched_api, monkeypatch):
+    """Поле garmin из GET /telegram — флаг стенда TELEGRAM_GARMIN: по нему
+    профиль решает, показывать ли строку про пробежки Garmin."""
+    _profile_routes(api, monkeypatch)
+    body, _, _ = api(FakeRequest("GET", "/telegram"))
+    assert json.loads(body)["garmin"] is False
+    monkeypatch.setattr(patched_api, "TELEGRAM_GARMIN", "on")
+    body, _, _ = api(FakeRequest("GET", "/telegram"))
+    assert json.loads(body)["garmin"] is True
 
 
 def test_linked_status_names_the_account_and_the_date(api, patched_api, monkeypatch,
@@ -1106,3 +1121,126 @@ def monkeypatch_to_fail_send(monkeypatch):
                                                 retry=True)
         monkeypatch.setattr(telegram_client, "send_message", broken)
     return fail
+
+
+# ── исправления по ревью кода (группа 10) ──────────────────────────────────────
+
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def test_account_after_interrupted_relink_is_free_for_a_new_owner(
+        telegram_store_module, fake_bucket, monkeypatch):
+    """Сценарий «Аккаунт после прерванной перепривязки»: сбой закрытия индекса
+    прежнего аккаунта оставил «хвост», но правило привязки (обе записи) его
+    не считает — аккаунт свободен, а прежний владелец остаётся на втором."""
+    first, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    telegram_store_module.link_account(fake_bucket, 42, "runner", first, "telegram:42")
+    second, _ = telegram_store_module.issue_link_code(fake_bucket, SUB, "a@x")
+    real = telegram_store_module.write_state_record
+
+    def failing(bucket, manifest_path, ver_path, state, author, reason, guard=None):
+        if manifest_path == telegram_store_module.p_telegram_account_manifest(42) \
+                and state.get("status") == "unlinked":
+            raise RuntimeError("сбой при закрытии прежнего индекса")
+        return real(bucket, manifest_path, ver_path, state, author, reason, guard=guard)
+
+    monkeypatch.setattr(telegram_store_module, "write_state_record", failing)
+    with pytest.raises(RuntimeError):
+        telegram_store_module.link_account(fake_bucket, 43, "runner", second,
+                                           "telegram:43")
+    monkeypatch.setattr(telegram_store_module, "write_state_record", real)
+
+    # X уже на втором аккаунте; «хвост» в индексе первого привязкой не считается
+    assert telegram_store_module.linked_sub(fake_bucket, 43) == SUB
+    assert telegram_store_module.linked_sub(fake_bucket, 42) is None
+
+    # аккаунт 42 свободен: Y привязывает его своим кодом
+    code_y, _ = telegram_store_module.issue_link_code(fake_bucket, "u2", "b@x")
+    assert telegram_store_module.link_account(fake_bucket, 42, "stranger", code_y,
+                                              "telegram:42") == "u2"
+    assert telegram_store_module.linked_sub(fake_bucket, 42) == "u2"
+    assert telegram_store_module.linked_sub(fake_bucket, 43) == SUB
+
+
+def test_current_telegram_thread_reads_cards_lazily(ai_coach_store_module, fake_bucket,
+                                                     monkeypatch):
+    """Карточки читаются по одной, от новой к старой, до первого telegram:
+    у активного пользователя карточек десятки, а нужна обычно первая."""
+    real, reads = ai_coach_store_module._read_json, []
+
+    def counting(bucket, path):
+        reads.append(path)
+        return real(bucket, path)
+
+    monkeypatch.setattr(ai_coach_store_module, "_read_json", counting)
+    for i in range(10):                     # разборы с сайта — новее
+        tid = f"20261218T1100000000{i:02d}-{i:08x}"
+        put_json(fake_bucket, ai_coach_store_module.p_ai_thread(SUB, tid),
+                 {"id": tid, "kind": "general", "channel": "web", "title": "сайт",
+                  "status": "active", "created_at": "2026-12-18T11:00:00Z",
+                  "created_by": "a@x"})
+    tg = "20261218T090000000000-0000000a"
+    put_json(fake_bucket, ai_coach_store_module.p_ai_thread(SUB, tg),
+             {"id": tg, "kind": "general", "channel": "telegram",
+              "title": "Telegram · 18.12.2026", "status": "active",
+              "created_at": "2026-12-18T09:00:00Z", "created_by": "telegram:42"})
+
+    card = ai_coach_store_module.current_telegram_thread(fake_bucket, SUB)
+    assert card["id"] == tg
+    assert len(reads) == 11                 # десять «сайтовых» и один telegram
+
+
+def test_storage_failure_repeats_and_farewells_on_the_last_attempt(
+        api, patched_api, bot_on, queue, task_token, llm, sent,
+        telegram_store_module, fake_bucket, monkeypatch):
+    """Сценарий «Сбой сервиса на всех попытках»: сбой сборки — 500 без
+    сообщения пользователю; на последней попытке очереди — фраза и 200,
+    иначе после всех повторов не пришло бы ничего."""
+    _link(telegram_store_module, fake_bucket)
+    _webhook(api, _update(text="вопрос", update_id=700))
+    body = queue.tasks[-1][1]
+
+    def broken(*args, **kwargs):
+        raise patched_api.StorageBusy()
+
+    monkeypatch.setattr(patched_api, "build_ai_turn", broken)
+
+    response = api(FakeRequest("POST", "/telegram/tasks/turn", json_body=body))
+    assert response[1] == 500 and _texts(sent) == []
+
+    response = api(FakeRequest("POST", "/telegram/tasks/turn", json_body=body,
+                               headers={"X-CloudTasks-TaskRetryCount": "4"}))
+    assert response[1] == 200
+    assert _texts(sent) == ["Тренер сейчас не может ответить, попробуйте позже"]
+
+
+def test_send_message_shares_one_http_client(monkeypatch):
+    """Клиент Bot API — один на модуль (design, решение 4): новый на каждое
+    сообщение копил бы незакрытые соединения."""
+    import telegram_client
+    made = []
+
+    class FakeClient:
+        def __init__(self, timeout=None):
+            made.append(self)
+
+        def post(self, url, **kwargs):
+            return TgResponse(200, {"ok": True, "result": {}})
+
+    monkeypatch.setattr(telegram_client.httpx, "Client", FakeClient, raising=False)
+    monkeypatch.setattr(telegram_client, "_HTTP", None)
+    telegram_client.send_message(1, "первое", token="t")
+    telegram_client.send_message(2, "второе", token="t")
+    assert len(made) == 1
+
+
+def test_task_attempts_limit_is_shared_by_config_and_deploy():
+    """Предел попыток из config равен --max-attempts очереди в DEPLOY.md:
+    на последней попытке обработчик прощается с пользователем."""
+    import config
+    assert config.TELEGRAM_TASK_MAX_ATTEMPTS == 5
+    deploy_md = (REPO / "DEPLOY.md").read_text(encoding="utf-8")
+    assert f"--max-attempts={config.TELEGRAM_TASK_MAX_ATTEMPTS}" in deploy_md
+    assert "TELEGRAM_TASK_MAX_ATTEMPTS" in deploy_md
