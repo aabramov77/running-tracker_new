@@ -447,6 +447,11 @@ unset TBOT OK
 переменных оболочки и в чат не попадают. `<suffix>`: `dev` → `runs-api-dev`,
 `prod` → `runs-api`.
 
+Ключ `--ssl-revoke-best-effort` нужен `curl` в Git Bash на Windows: если
+сервер отзыва сертификатов недоступен, без ключа соединение обрывается с
+кодом 35, а из-за `-s` — молча, с пустым ответом. Сам сертификат по-прежнему
+проверяется.
+
 ```bash
 URL=$(gcloud run services describe runs-api-<suffix> --region=europe-west1 \
   --project=<project> --format='value(status.url)')
@@ -455,13 +460,13 @@ WHSEC=$(gcloud secrets versions access latest --secret=telegram-webhook-secret-<
 
 # вебхук: секрет сверяется по заголовку X-Telegram-Bot-Api-Secret-Token,
 # доставляются только сообщения
-curl -s "https://api.telegram.org/bot$TOKEN/setWebhook" \
+curl -s --ssl-revoke-best-effort "https://api.telegram.org/bot$TOKEN/setWebhook" \
   --data-urlencode "url=$URL/telegram/webhook" \
   --data-urlencode "secret_token=$WHSEC" \
   --data-urlencode 'allowed_updates=["message"]'
 
 # команды для подсказки в поле ввода
-curl -s "https://api.telegram.org/bot$TOKEN/setMyCommands" \
+curl -s --ssl-revoke-best-effort "https://api.telegram.org/bot$TOKEN/setMyCommands" \
   -H 'Content-Type: application/json' \
   --data '{"commands":[
     {"command":"new","description":"начать новый разбор"},
@@ -471,7 +476,7 @@ curl -s "https://api.telegram.org/bot$TOKEN/setMyCommands" \
     {"command":"help","description":"справка"}]}'
 
 # проверка: адрес наш, ошибок доставки нет, апдейты — только message
-curl -s "https://api.telegram.org/bot$TOKEN/getWebhookInfo"
+curl -s --ssl-revoke-best-effort "https://api.telegram.org/bot$TOKEN/getWebhookInfo"
 unset TOKEN WHSEC
 ```
 
@@ -497,7 +502,7 @@ BotFather → `/mybots` → бот → API Token → Revoke. Новый токе
 
 ```bash
 TOKEN=$(gcloud secrets versions access latest --secret=telegram-bot-token-<env> --project=<project>)
-curl -s "https://api.telegram.org/bot$TOKEN/deleteWebhook"
+curl -s --ssl-revoke-best-effort "https://api.telegram.org/bot$TOKEN/deleteWebhook"
 unset TOKEN
 ```
 
