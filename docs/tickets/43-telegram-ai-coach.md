@@ -1,10 +1,11 @@
 # #43 — ИИ-тренер в Telegram
 
 - Issue: https://github.com/aabramov77/running-tracker_new/issues/43
-- OpenSpec change: [`openspec/changes/telegram-ai-coach/`](../../openspec/changes/telegram-ai-coach/)
-  — `proposal.md`, `design.md`, `specs/` (`telegram-bot`, `user-access`,
+- OpenSpec change (в архиве с 2026-12-20): [`openspec/changes/archive/2026-12-20-telegram-ai-coach/`](../../openspec/changes/archive/2026-12-20-telegram-ai-coach/);
+  спека бота — [`openspec/specs/telegram-bot/`](../../openspec/specs/telegram-bot/).
+  В change — `proposal.md`, `design.md`, `specs/` (`telegram-bot`, `user-access`,
   `ai-coach-dialog`, `privacy-policy`, `user-help`), `tasks.md`
-- PR: —
+- PR: #118 (`Dev → main`, смержен 2026-12-20)
 - Ветка: `Dev`
 - Связано: #107 (Garmin — данные Garmin в боте за флагом `TELEGRAM_GARMIN`),
   #108 (политика конфиденциальности — новая редакция в этом change)
@@ -23,6 +24,13 @@
   агента-разработчика; затем повторное ревью. Исправления группы 10 сделаны
   агентом-разработчиком 2026-12-18 (8/8, полный прогон 2256 passed).
   Повторное ревью 2026-12-18 (коммит `43757d8`): замечаний, блокирующих
-  выпуск, нет. Дальше — инфраструктура бота и проверка на dev-стенде в режиме
-  `admin`, включая проверки фронтенда в браузере (7.1–7.3, 10.2); затем
-  архив и PR.
+  выпуск, нет. На dev 2026-12-20 (`runs-api-dev-00064`, режим `admin`, бот
+  `dev_runningtracker_bot`): вебхук и команды меню зарегистрированы, привязка
+  и ответы бота работают; владелец подтвердил проверку стенда. Все задачи
+  выполнены (32/32), change в архиве с 2026-12-20. PR #118 смержен
+  2026-12-20, тикет закрыт; прод — `runs-api-00048`, бот там выключен.
+- Выпуск на проде (владелец, по [`DEPLOY.md`](../../DEPLOY.md), раздел
+  «Telegram»): отдельный бот, секреты `telegram-bot-token-prod` и
+  `telegram-webhook-secret-prod`, очередь `telegram-prod`, переменные
+  `TELEGRAM_BOT_PROD`, `APP_URL_PROD`, `TELEGRAM_MODE_PROD=admin`, деплой,
+  затем вебхук и команды. Без `TELEGRAM_MODE_PROD` бота на проде нет.

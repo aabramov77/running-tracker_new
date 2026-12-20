@@ -1,7 +1,7 @@
 # Proposal
 
 Тикет: [#43](https://github.com/aabramov77/running-tracker_new/issues/43),
-карточка — [`docs/tickets/43-telegram-ai-coach.md`](../../../docs/tickets/43-telegram-ai-coach.md).
+карточка — [`docs/tickets/43-telegram-ai-coach.md`](../../../../docs/tickets/43-telegram-ai-coach.md).
 
 ## Why
 
