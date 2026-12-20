@@ -343,7 +343,7 @@ Redirect URL в портале — корень фронтенда:
 
 ## Telegram
 
-Бот ИИ-тренера (#43, спека `openspec/changes/telegram-ai-coach/specs/telegram-bot/`).
+Бот ИИ-тренера (#43, спека `openspec/specs/telegram-bot/`).
 Режим задаёт переменная репозитория (GitHub → Settings → Variables):
 `TELEGRAM_MODE_DEV` и `TELEGRAM_MODE_PROD`.
 
