@@ -8,14 +8,17 @@
 подставляют заглушку.
 """
 import base64
+import json
 import re
 import threading
 import time
 
 import httpx
+from google.oauth2 import id_token
 
 GCP_TIMEOUT_SEC = 10
 SECRET_MANAGER_API = "https://secretmanager.googleapis.com/v1"
+CLOUD_TASKS_API = "https://cloudtasks.googleapis.com/v2"
 # Ключ версии неизменяем, но владелец может отключить версию (утечка, смена
 # ключа) — поэтому кэш живёт минуты, а не до перезапуска инстанса.
 SECRET_CACHE_TTL_SEC = 10 * 60
@@ -117,3 +120,73 @@ class SecretManager:
         with self._lock:
             self._cache[version_name] = (value, now + self.ttl)
         return value
+
+
+# ── Cloud Tasks: постановка задачи и проверка её токена (#43, решение 3) ─────
+# Общее для очередей Garmin и Telegram: очередь, аккаунт, адрес функции и
+# путь обработчика задаются параметрами; раньше оба были жёстко привязаны к
+# GARMIN_TASKS_* и /garmin/tasks/process.
+
+class TaskQueueError(Exception):
+    """Cloud Tasks ответил ошибкой или не ответил. В сообщении — только
+    операция и HTTP-статус: тело ответа не выводим."""
+
+    def __init__(self, status=None, op=""):
+        super().__init__("cloud tasks " + op + " failed"
+                         + (f": HTTP {status}" if status else ""))
+        self.status = status
+
+
+class TaskQueue:
+    """Задача вызывает POST <target><handler_path> с OIDC-токеном сервисного
+    аккаунта очереди.
+
+    Имя задачи — по её содержимому (элемент очереди, идентификатор
+    обновления), поэтому повторная постановка того же не создаёт вторую:
+    Cloud Tasks отвечает 409 — «уже стоит» (как у Garmin, решение 13.7).
+    """
+
+    def __init__(self, queue=None, service_account=None, target=None, handler_path=None,
+                 http=None, token=google_access_token):
+        self.queue = queue
+        self.service_account = service_account
+        self.target = target
+        self.handler_path = handler_path
+        self.http = http or httpx.Client(timeout=GCP_TIMEOUT_SEC)
+        self.token = token
+
+    def enqueue(self, task_name, body):
+        """→ True — поставлена сейчас, False — такая уже стоит (409)."""
+        if not (self.queue and self.service_account and self.target and self.handler_path):
+            raise TaskQueueError(None, "enqueue (queue not configured)")
+        encoded = base64.b64encode(json.dumps(body).encode()).decode()
+        response = self.http.post(
+            f"{CLOUD_TASKS_API}/{self.queue}/tasks",
+            headers={"Authorization": f"Bearer {self.token()}"},
+            json={"task": {"name": f"{self.queue}/tasks/{task_name}", "httpRequest": {
+                "url": self.target.rstrip("/") + self.handler_path,
+                "httpMethod": "POST",
+                "headers": {"Content-Type": "application/json"},
+                "body": encoded,
+                "oidcToken": {"serviceAccountEmail": self.service_account,
+                               "audience": self.target},
+            }}})
+        if response.status_code == 409:
+            return False
+        if response.status_code >= 300:
+            raise TaskQueueError(response.status_code, "enqueue")
+        return True
+
+
+def verify_task_token(request, service_account, audience, transport):
+    """OIDC-токен задачи Cloud Tasks: подпись Google, аудитория — адрес
+    функции, почта — сервисный аккаунт очереди. False — токена нет, он
+    чужой или недействительный."""
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer ") or not (service_account and audience):
+        return False
+    try:
+        info = id_token.verify_oauth2_token(auth[7:], transport, audience)
+    except Exception:
+        return False
+    return info.get("email") == service_account and bool(info.get("email_verified"))

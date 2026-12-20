@@ -500,6 +500,9 @@ body[data-tab="today"] .metrics-garmin { display: none; }
 .garmin-tile { width: 88px; height: 88px; flex: none; }
 .garmin-dup { color: var(--c-warn); }
 .garmin-note { margin-top: 6px; }
+/* ИИ-тренер в Telegram (#43): ссылка привязки с QR-кодом */
+.tg-link-box { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.tg-link-box canvas { border: 1px solid var(--line); border-radius: 8px; max-width: 100%; height: auto; }
 .pf-edit { display: none; margin-top: 12px; }
 .pf-block.editing .pf-edit { display: block; }
 .pf-block.editing .pf-view,

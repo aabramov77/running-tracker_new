@@ -103,7 +103,8 @@ def run_title(run):
 AI_PLAN_THREAD_TITLE = "Новый план"
 
 
-def create_ai_thread(bucket, sub, title, run=None, created_by="api", kind=None):
+def create_ai_thread(bucket, sub, title, run=None, created_by="api", kind=None,
+                     channel="web"):
     """Заводит разбор и возвращает его карточку. LLM здесь не вызывается.
 
     run — пробежка, которой разбор посвящён: она остаётся в фокусе на всём
@@ -112,6 +113,9 @@ def create_ai_thread(bucket, sub, title, run=None, created_by="api", kind=None):
     kind="plan" — разбор нового плана (#69): пробежки разбора у него нет,
     run игнорируется. Другой kind здесь не принимается — его отсекает
     маршрут кодом invalid_kind.
+
+    channel — откуда разбор: "web" (сайт) или "telegram" (бот #43); реплики
+    без канала считаются пришедшими с сайта.
     """
     title = " ".join(str(title or "").split())[:AI_TITLE_MAX]
     if kind == "plan":
@@ -122,6 +126,7 @@ def create_ai_thread(bucket, sub, title, run=None, created_by="api", kind=None):
         thread = {
             "id": f"{now.strftime(_AI_ID_TIME)}-{secrets_mod.token_hex(4)}",
             "kind": "plan" if kind == "plan" else ("run" if run else "general"),
+            "channel": channel,
             "run_id": run["id"] if run else None,
             "title": title or (AI_PLAN_THREAD_TITLE if kind == "plan"
                                else run_title(run) if run else "Разбор"),
@@ -135,13 +140,17 @@ def create_ai_thread(bucket, sub, title, run=None, created_by="api", kind=None):
 
 
 def read_ai_thread(bucket, sub, thread_id):
-    """Карточка разбора; None — такого нет или он скрыт."""
+    """Карточка разбора; None — такого нет или он скрыт.
+
+    Разборы до #43 канала не хранят — они считаются разборами с сайта."""
     if not _AI_THREAD_ID_RE.match(str(thread_id)):
         return None
     blob = bucket.blob(p_ai_thread(sub, thread_id))
     if not blob.exists() or bucket.blob(p_ai_archived(sub, thread_id)).exists():
         return None
-    return json.loads(blob.download_as_text())
+    data = json.loads(blob.download_as_text())
+    data.setdefault("channel", "web")
+    return data
 
 
 def _visible_ai_threads(bucket, sub):
@@ -180,9 +189,42 @@ def list_ai_threads(bucket, sub):
     visible = _visible_ai_threads(bucket, sub)
     threads = _load_json_objects(bucket, [p_ai_thread(sub, tid) for tid, _ in visible])
     for thread, (_, ids) in zip(threads, visible):
+        if thread:
+            thread.setdefault("channel", "web")     # разборы до #43 — с сайта
         thread["messages"] = len(ids)
         thread["last_ts"] = _message_ts(ids[-1])
     return threads
+
+
+def current_telegram_thread(bucket, sub):
+    """Текущий разбор Telegram: самый поздний по времени создания нескрытый
+    разбор с каналом telegram (#43, решение 10) → его карточка или None.
+
+    Список разборов (_visible_ai_threads) пустые разборы не видит: разбор
+    без реплик был бы там мусором. Здесь пустой «Telegram» нужен — его
+    заводит /new, и первый вопрос должен попасть именно в него.
+
+    Поиск идёт по каждому вопросу, поэтому карточки читаются по одной, от
+    самого нового, до первой с каналом telegram: у активного пользователя
+    карточек десятки, а нужна обычно первая или вторая.
+    """
+    root = p_ai_root(sub)
+    cards, archived = set(), set()
+    for blob in bucket.list_blobs(prefix=root):
+        thread_id, _, rest = blob.name[len(root):].partition("/")
+        if not _AI_THREAD_ID_RE.match(thread_id):
+            continue
+        if rest == "thread.json":
+            cards.add(thread_id)
+        elif rest == "archived.json":
+            archived.add(thread_id)
+    # идентификатор разбора начинается с времени создания — порядок имён
+    # и есть порядок «самый поздний по created_at»
+    for tid in sorted(cards - archived, reverse=True):
+        card = _read_json(bucket, p_ai_thread(sub, tid))
+        if isinstance(card, dict) and card.get("channel") == "telegram":
+            return card
+    return None
 
 
 def past_ai_threads(bucket, sub, exclude_id=None, limit=AI_PAST_THREADS, garmin_ok=True):
@@ -241,7 +283,12 @@ def append_ai_message(bucket, sub, thread_id, role, text, extra=None):
 
 def read_ai_messages(bucket, sub, thread_id):
     ids = _message_ids(bucket, p_ai_msg_prefix(sub, thread_id), _AI_MSG_ID_RE)
-    return _load_json_objects(bucket, [p_ai_msg(sub, thread_id, i) for i in ids])
+    messages = _load_json_objects(bucket, [p_ai_msg(sub, thread_id, i) for i in ids])
+    # Реплики до #43 канала не хранят — они считаются пришедшими с сайта.
+    for message in messages:
+        if message:
+            message.setdefault("channel", "web")
+    return messages
 
 
 def ai_history_start(messages, budget=AI_HISTORY_CHARS):

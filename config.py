@@ -91,10 +91,31 @@ GARMIN_DUPLICATE_START_SEC = 120   # дубль FIT: разница времен
 GARMIN_DUPLICATE_DIST_SHARE = 0.03 # подсказка «возможно, дубль»: разница дистанции
 GARMIN_PUSH_MAX_BYTES = 1024 * 1024
 
+# ИИ-тренер в Telegram (#43). Режим выпуска как у Garmin: off — бота нет,
+# admin — только администратору, all — всем одобренным пользователям.
+# Токен бота и секрет вебхука — из Secret Manager через переменные
+# окружения (deploy-cloudrun.yml), в репозитории их нет. Очередь задач,
+# аккаунт очереди и адрес функции вычисляются в деплое; APP_URL — корень
+# фронтенда стенда для ссылок из бота («подключите в профиле», разбор).
+TELEGRAM_MODES = ("off", "admin", "all")
+TELEGRAM_MODE = os.environ.get("TELEGRAM_MODE", "off")
+TELEGRAM_GARMIN = os.environ.get("TELEGRAM_GARMIN", "")   # "on" — данные Garmin в ходах бота
+TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "")
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
+TELEGRAM_TASKS_QUEUE = os.environ.get("TELEGRAM_TASKS_QUEUE", "")
+TELEGRAM_TASKS_SA = os.environ.get("TELEGRAM_TASKS_SA", "")
+TELEGRAM_TASKS_URL = os.environ.get("TELEGRAM_TASKS_URL", "")
+APP_URL = os.environ.get("APP_URL", "")
+# Предел попыток очереди telegram-<env>: должен совпадать с --max-attempts
+# при её создании (DEPLOY.md). На последней попытке обработчик отвечает
+# пользователю фразой и 200 — иначе после всех повторов не пришло бы ничего.
+TELEGRAM_TASK_MAX_ATTEMPTS = 5
+
 # Редакция политики конфиденциальности — та, что в <time id="revision">
 # privacy.html (сверяет tests/test_privacy_policy.py). Пишется в запись
 # согласия на обработку данных Garmin ИИ.
-PRIVACY_REVISION = "2026-12-15"
+PRIVACY_REVISION = "2026-12-18"
 # Пользовательское соглашение (#111): текущая редакция = дата на terms.html
 # и terms-en.html (проверяет tests/test_terms_of_use.py). Новая редакция —
 # каждый пользователь принимает её заново при следующем запросе.

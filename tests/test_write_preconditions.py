@@ -450,3 +450,63 @@ def test_read_marker_never_moves_back(coach_store_module, fake_bucket, monkeypat
 
     assert chat.mark_chat_read(fake_bucket, "athlete", "coach", "athlete", ids[0]) == ids[2]
     assert chat.chat_unread(fake_bucket, "athlete", "coach", "athlete") == 0
+
+
+# ── Записи состояния: guard «не занято другим» (#43, решение 6) ───────────────
+
+TG_MANIFEST = "telegram/accounts/42/manifest.json"
+TG_VER = "telegram/accounts/42/v{v}/account.json"
+
+
+def _tg_ver(v):
+    return TG_VER.format(v=v)
+
+
+def test_guard_refuses_a_write_that_lost_the_race(gcs_store_module, fake_bucket, monkeypatch):
+    """Две параллельные записи с проверкой «не занято другим»: проходит одна,
+    вторая — GuardRefused, в историю она не попадает. При гонке захват
+    повторяется на свежей версии, и guard видит победителя."""
+    write = gcs_store_module.write_state_record
+
+    def not_another_user(prev):
+        return prev is None or prev.get("status") != "linked" or prev.get("sub") == "u1"
+
+    rival = []
+    interleave(fake_bucket, monkeypatch,
+               lambda: rival.append(write(fake_bucket, TG_MANIFEST, _tg_ver,
+                                           {"status": "linked", "sub": "u2"}, "u2", "rival")))
+
+    with pytest.raises(gcs_store_module.GuardRefused):
+        write(fake_bucket, TG_MANIFEST, _tg_ver, {"status": "linked", "sub": "u1"},
+              "u1", "mine", guard=not_another_user)
+
+    current = gcs_store_module.read_state_record(fake_bucket, TG_MANIFEST)
+    assert current["sub"] == "u2"
+    history = gcs_store_module.state_record_history(fake_bucket, TG_MANIFEST, _tg_ver)
+    assert [h["sub"] for h in history] == ["u2"]      # моя запись в историю не попала
+
+
+def test_state_record_without_guard_keeps_the_old_behavior(gcs_store_module, fake_bucket):
+    write = gcs_store_module.write_state_record
+    first = write(fake_bucket, TG_MANIFEST, _tg_ver, {"status": "linked", "sub": "u1"},
+                 "u1", "link")
+    assert first["version"] == 1
+    # одинаковая запись — новой версии нет
+    assert write(fake_bucket, TG_MANIFEST, _tg_ver, {"status": "linked", "sub": "u1"},
+                 "u1", "снова")["version"] == 1
+    assert write(fake_bucket, TG_MANIFEST, _tg_ver, {"status": "unlinked", "sub": "u1"},
+                 "u1", "unlink")["version"] == 2
+    # guard не задан — запись идёт как раньше, кем бы ни был прежний владелец
+    assert write(fake_bucket, TG_MANIFEST, _tg_ver, {"status": "linked", "sub": "u2"},
+                 "u2", "relink")["version"] == 3
+    history = gcs_store_module.state_record_history(fake_bucket, TG_MANIFEST, _tg_ver)
+    assert [h["version"] for h in history] == [1, 2, 3]
+
+
+def test_telegram_store_writes_with_preconditions_and_deletes_nothing():
+    """Привязки и коды Telegram (#43) пишутся только через хелперы gcs_store с
+    предусловием; физического удаления в коде Telegram нет — сторож удалений
+    не получает нового исключения."""
+    assert _calls("telegram_store.py", "upload_from_string") == []
+    assert _calls("telegram_store.py", "copy_blob") == []
+    assert _calls("telegram_store.py", "delete") == []

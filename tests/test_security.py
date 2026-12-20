@@ -1093,3 +1093,52 @@ def test_profile_from_a_client_before_66_keeps_the_threshold(api):
         _post(api, "/profile", {"profile": {"threshold_pace_sec": "4:35"}})
         reset = _json(_post(api, "/profile", {"profile": {"threshold_pace_sec": cleared}}))
         assert reset["profile"]["threshold_pace_sec"] is None
+
+
+# ── 11. Служебные маршруты Telegram (#43): чужим — 404 ────────────────────────
+
+def _tg_update(text="/start", update_id=100, chat_type="private", tg_id=42):
+    message = {"message_id": 7, "chat": {"id": tg_id, "type": chat_type},
+               "from": {"id": tg_id, "username": "runner"}}
+    if text is not None:
+        message["text"] = text
+    return {"update_id": update_id, "message": message}
+
+
+def test_forged_telegram_message_gets_404_and_silence(api, patched_api, monkeypatch):
+    """Сценарий «Подделанное сообщение Telegram»: без секрета стенда или с
+    чужим секретом — 404, бот ничего не отправляет и модель не вызывается;
+    маршрут не раскрывает, что существует."""
+    import telegram_bot
+    import telegram_client
+    monkeypatch.setattr(telegram_bot, "TELEGRAM_MODE", "all")
+    monkeypatch.setattr(patched_api, "TELEGRAM_WEBHOOK_SECRET", "whs")
+    sent = []
+    monkeypatch.setattr(telegram_client, "send_message",
+                        lambda *a, **k: sent.append(a) or {})
+
+    no_header = FakeRequest("POST", "/telegram/webhook", json_body=_tg_update())
+    foreign = FakeRequest("POST", "/telegram/webhook", json_body=_tg_update(),
+                          headers={"X-Telegram-Bot-Api-Secret-Token": "evil"})
+    assert api(no_header)[1] == 404 and api(foreign)[1] == 404
+    assert sent == []
+
+
+def test_foreign_call_of_the_telegram_turn_task_gets_404(api, patched_api, fake_bucket,
+                                                        monkeypatch):
+    """Сценарий «Чужой вызов обработки вопроса из Telegram»: без OIDC-токена
+    сервисного аккаунта очереди — 404, ход не выполняется."""
+    import telegram_bot
+    monkeypatch.setattr(telegram_bot, "TELEGRAM_MODE", "all")
+    body = {"update_id": 1, "telegram_user_id": 42, "chat_id": 42, "text": "вопрос"}
+    response = api(FakeRequest("POST", "/telegram/tasks/turn", json_body=body))
+    assert response[1] == 404
+    assert patched_api.read_advice_usage(fake_bucket, "u1").get("count", 0) == 0
+    assert not [n for n in fake_bucket._store if n.startswith("users/u1/ai_coach/")]
+
+
+def test_telegram_service_routes_are_404_when_the_bot_is_off(api, patched_api):
+    """Сценарий «Режим off»: оба служебных маршрута Telegram не существуют."""
+    assert api(FakeRequest("POST", "/telegram/webhook", json_body=_tg_update()))[1] == 404
+    assert api(FakeRequest("POST", "/telegram/tasks/turn",
+                           json_body={"update_id": 1}))[1] == 404

@@ -154,13 +154,16 @@ async function checkAccessAndInit() {
       currentIsCoach = !!me.is_coach;
       myCoach = me.coach || null;
       garminAvailable = !!me.garmin;     // #107: блок Garmin в профиле
+      telegramAvailable = !!me.telegram;   // #43: блок Telegram и раздел справки
       applyGarminVisibility();
+      applyTelegramVisibility();
       hideAccessScreens();
       document.getElementById('signout-btn').style.display = 'inline-flex';
       applyRole(me.role);
       refreshCoachBadge();
       initApp();
       finishGarminReturn();              // #107: вернулись со страницы согласия Garmin
+      finishThreadLink();                // #43: пришли по ссылке на разбор из бота
     } else if (me.status === 'pending') {
       showAccessScreen('pending-screen');
     } else {
@@ -263,6 +266,8 @@ function signOut() {
   profileReset();               // #87: и открытый блок профиля с введённым
   garminAvailable = false; GARMIN = null;   // #107: и его подключение Garmin
   applyGarminVisibility();
+  telegramAvailable = false; TELEGRAM = null;   // #43: и привязка Telegram
+  applyTelegramVisibility();
   localStorage.removeItem('g_id_token');
   localStorage.removeItem(SIGNED_IN_BEFORE_KEY);   // #65: вышел сам — One Tap не навязываем
   if (window.google) google.accounts.id.disableAutoSelect();
@@ -4994,12 +4999,16 @@ function aiMessageHtml(m) {
 }
 
 // Пробежки из Garmin не вошли в ход (#107): нет согласия — со ссылкой на блок
-// Garmin в профиле; модель их не получает — без ссылки.
+// Garmin в профиле; модель их не получает — без ссылки. Ход из Telegram при
+// выключенном TELEGRAM_GARMIN — «в Telegram они пока не передаются», без
+// ссылки (#43).
 function aiGarminNoteHtml(reason) {
-  return reason === 'consent'
-    ? '<div class="ai-prop-state garmin-note">Пробежки из Garmin не учтены: нет согласия на их обработку ИИ. '
-      + '<a href="#" onclick="event.preventDefault();showTab(\'profile\')">Включить в профиле, блок Garmin Connect</a></div>'
-    : '<div class="ai-prop-state garmin-note">Пробежки из Garmin не учтены: текущая модель ИИ их не получает.</div>';
+  if (reason === 'consent')
+    return '<div class="ai-prop-state garmin-note">Пробежки из Garmin не учтены: нет согласия на их обработку ИИ. '
+      + '<a href="#" onclick="event.preventDefault();showTab(\'profile\')">Включить в профиле, блок Garmin Connect</a></div>';
+  if (reason === 'telegram')
+    return '<div class="ai-prop-state garmin-note">Пробежки из Garmin не учтены: в Telegram они пока не передаются.</div>';
+  return '<div class="ai-prop-state garmin-note">Пробежки из Garmin не учтены: текущая модель ИИ их не получает.</div>';
 }
 
 function aiRenderRunChoices() {
@@ -5023,7 +5032,7 @@ function aiRenderThreads() {
     `<div class="run-item ai-thread${t.id === current ? ' active' : ''}" onclick="aiOpenThread('${escapeHtml(t.id)}')">
       <div class="run-date">${chatTime(t.last_ts)}</div>
       <div class="run-info">
-        <div class="run-title">${t.kind === 'plan' ? '🗓 ' : ''}${escapeHtml(t.title)}</div>
+        <div class="run-title">${t.kind === 'plan' ? '🗓 ' : ''}${t.channel === 'telegram' ? '✈ ' : ''}${escapeHtml(t.title)}</div>
         <div class="run-meta">сообщений: ${Number(t.messages)}</div>
       </div>
       <button class="btn-sm" title="Скрыть разбор" onclick="event.stopPropagation();aiArchiveThread('${escapeHtml(t.id)}')" style="flex-shrink:0;color:var(--c-danger)">✕</button>
@@ -5574,7 +5583,7 @@ function showTab(name){
   if(name==='aicoach')openAiCoachTab();   // #46
   if(name==='races'){renderRaces(); loadStarts();}   // #30: «Впереди» — свежие старты из планов
   if(name==='news')loadNews();
-  if(name==='profile'){loadProfile(); loadLlmSettings(); loadMyCoach(); loadGarmin();}   // #32; loadLlmSettings сам пропустит не-админа; #107
+  if(name==='profile'){loadProfile(); loadLlmSettings(); loadMyCoach(); loadGarmin(); loadTelegram();}   // #32; loadLlmSettings сам пропустит не-админа; #107, #43
   if(name==='users')loadUsers();
   // #44: открытого спортсмена перерисовываем (график в скрытой вкладке не имел размера)
   if(name==='coach')openCoachTab();
@@ -7347,6 +7356,158 @@ async function garminSetConsent(granted) {
   await garminAction('/ai-consent', { granted },
     g => g.ai_consent ? '✓ ИИ-тренер может использовать тренировки из Garmin'
                       : '✓ Согласие снято: ИИ-тренер не видит тренировки из Garmin');
+}
+
+// ── ИИ-тренер в Telegram (#43) ──────────────────────────────────────────────
+// Привязка бота — в блоке профиля рядом с Garmin Connect: одноразовая ссылка
+// с QR-кодом (рисуется на клиенте, чтобы ссылка с кодом не уходила стороннему
+// сервису), отвязка с подтверждением, статус — по кнопке «Проверить».
+
+let telegramAvailable = false;
+let TELEGRAM = null;
+let telegramBusy = false;
+
+const THREAD_RETURN_KEY = 'rt_thread_return';
+
+// Ссылка на разбор из бота: ?thread=<id> (design, решение 13). Значение — в
+// sessionStorage, параметр сразу уходит из адреса: ссылку пересылают, и в
+// истории браузера ей не место. Открываем после входа — как возврат из Garmin.
+(function captureThreadLink() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('thread')) return;
+  const id = params.get('thread') || '';
+  if (!/^[\w-]{1,128}$/.test(id)) return;
+  sessionStorage.setItem(THREAD_RETURN_KEY, id);
+  history.replaceState(null, '', location.pathname + location.hash);
+})();
+
+async function finishThreadLink() {
+  const raw = sessionStorage.getItem(THREAD_RETURN_KEY);
+  if (!raw) return;
+  sessionStorage.removeItem(THREAD_RETURN_KEY);
+  showTab('aicoach');
+  // Разбор скрыт или чужой — вкладка откроется списком разборов и сообщением
+  // «Разбор не найден» (путь 404 в aiOpenThread).
+  await aiOpenThread(raw);
+}
+
+// Блок в профиле и раздел справки — по флагу telegram из /me.
+function applyTelegramVisibility() {
+  document.querySelectorAll('#telegram-card, [data-telegram-only], .telegram-only')
+    .forEach(el => { el.style.display = telegramAvailable ? '' : 'none'; });
+}
+
+function flashTelegram(text, ok) {
+  flashMsg(document.getElementById('telegram-msg'), text, ok, ok ? 4000 : 0);
+}
+
+async function telegramFetch(path, body = null) {
+  const res = await fetch(API_URL + 'telegram' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: authHeaders(body ? { 'Content-Type': 'application/json' } : {}),
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) { handleAuthError(); throw Object.assign(new Error('Unauthorized'), { handled: true }); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { code: data.error, status: res.status });
+  return data;
+}
+
+async function loadTelegram() {
+  applyTelegramVisibility();
+  if (!telegramAvailable) return;
+  try {
+    TELEGRAM = await telegramFetch('');
+    renderTelegram();
+  } catch (e) {
+    if (!e.handled) flashTelegram('⚠ Не удалось загрузить состояние Telegram', false);
+  }
+}
+
+function renderTelegram() {
+  const t = TELEGRAM || {};
+  const busy = telegramBusy ? 'disabled' : '';
+  const check = `<button class="btn-sm" onclick="loadTelegram()" ${busy}>Проверить</button>`;
+  if (t.linked) {
+    const since = t.linked_at ? ` с ${new Date(t.linked_at).toLocaleDateString('ru-RU')}` : '';
+    const who = t.username ? escapeHtml(t.username) : 'без имени пользователя';
+    document.getElementById('telegram-view').innerHTML =
+      `<div class="garmin-status"><b>Подключён: ${who}${escapeHtml(since)}</b></div>
+       <div class="pf-view-actions">
+         <button class="btn-sm" style="color:var(--c-danger)" onclick="telegramUnlink()" ${busy}>Отключить</button>
+         ${check}
+       </div>`;
+    return;
+  }
+  // строка про Garmin — по полю garmin из GET /telegram: о флаге стенда сайт
+  // знает только от сервера (спека «Блок Telegram в профиле»)
+  const garminNote = t.garmin === false
+    ? ' Пробежки из Garmin в ответах бота не учитываются.' : '';
+  document.getElementById('telegram-view').innerHTML =
+    `<div class="garmin-status"><b>Не подключён</b></div>
+     <p class="hint">Вопросы ИИ-тренеру можно задавать в Telegram, лимит общий с сайтом.${garminNote}</p>
+     <div class="pf-view-actions">
+       <button class="btn-primary" id="telegram-link-btn" onclick="telegramLink()" ${busy}>Подключить Telegram</button>
+       ${check}
+     </div>
+     <div id="telegram-link-view"></div>`;
+}
+
+async function telegramLink() {
+  const btn = document.getElementById('telegram-link-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const data = await telegramFetch('/link', {});
+    document.getElementById('telegram-link-view').innerHTML =
+      `<div class="tg-link-box">
+         <a class="btn-primary" href="${escapeHtml(data.url)}" target="_blank" rel="noopener">Открыть Telegram</a>
+         <canvas id="telegram-qr" width="120" height="120" aria-label="QR-код со ссылкой на бота"></canvas>
+         <div class="hint">Ссылка действует 10 минут. Никому не пересылайте её: по ней ваш аккаунт сможет привязать кто угодно.</div>
+       </div>`;
+    telegramDrawQr(data.url);
+  } catch (e) {
+    if (!e.handled) flashTelegram('⚠ Не удалось получить ссылку. Попробуйте ещё раз.', false);
+    if (btn) btn.disabled = false;
+  }
+}
+
+// QR-код ссылки — на клиенте библиотекой из репозитория (MIT, без зависимостей):
+// ссылка с одноразовым кодом не должна уходить сервису вида «QR по URL».
+function telegramDrawQr(url) {
+  const canvas = document.getElementById('telegram-qr');
+  if (!canvas || typeof qrcode !== 'function') return;
+  try {
+    const qr = qrcode(0, 'M');       // 0 — подобрать размер автоматически
+    qr.addData(url);
+    qr.make();
+    const count = qr.getModuleCount();
+    const cell = 4, quiet = 2;       // модуль 4 px и поля по 2 модуля
+    const size = (count + quiet * 2) * cell;
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#000';
+    for (let r = 0; r < count; r += 1)
+      for (let c = 0; c < count; c += 1)
+        if (qr.isDark(r, c)) ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+  } catch (e) {
+    // не вырисовался — остаётся кнопка «Открыть Telegram»
+  }
+}
+
+async function telegramUnlink() {
+  if (!confirm('Отключить Telegram? Бот перестанет отвечать, переписка останется на сайте.')) return;
+  telegramBusy = true;
+  try {
+    await telegramFetch('/unlink', {});
+    flashTelegram('✓ Аккаунт Telegram отвязан', true);
+  } catch (e) {
+    if (!e.handled) flashTelegram('⚠ Не удалось отвязать: ' + e.message, false);
+  } finally {
+    telegramBusy = false;
+    await loadTelegram();
+  }
 }
 
 // ── Запуск с авторизацией ──

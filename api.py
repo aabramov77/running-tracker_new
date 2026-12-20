@@ -18,24 +18,29 @@ from google.oauth2 import id_token
 from ai_coach_store import (AICoachError, MemoryStale, PlanAlreadyCreated, PlanDraftIncomplete,
                             PlanDraftInvalid, append_ai_message, apply_ai_proposal,
                             archive_ai_thread, build_ai_turn, clean_ai_text, clean_memory_edit,
-                            clean_memory_ops, clean_plan_reply, clean_proposal,
-                            clean_thread_summary, create_ai_thread, create_plan_from_draft,
+                            create_ai_thread, create_plan_from_draft,
                             find_own_run, generate_plan_draft, list_ai_threads, plan_draft_garmin,
-                            mark_draft_states, mark_proposal_states, memory_facts, memory_view,
-                            parse_coach_reply, plan_draft_brief, read_ai_memory,
-                            read_ai_memory_history, read_ai_message, read_ai_messages,
-                            read_ai_thread, run_title, write_ai_memory)
+                            mark_draft_states, mark_proposal_states, memory_view,
+                            plan_draft_brief,
+                            read_ai_memory, read_ai_memory_history, read_ai_message,
+                            read_ai_messages, read_ai_thread, write_ai_memory)
+import ai_turn
 from coach_store import (ChatError, CoachLinkError, active_coach_sub, append_chat_message,
                          chat_unread, coach_access, coach_plan_edit_allowed, current_coach,
                          list_athletes_of, list_coaches, mark_chat_read, my_coach,
                          notify_plan_change, read_chat, set_coach_flag, set_coach_plan_edit,
                          set_user_coach)
 import garmin
+import gcp_rest
+import telegram_bot
+import telegram_client
+import telegram_store
 from config import (ADMIN_DAILY_AI_COACH_LIMIT, BUCKET_NAME, CLIENT_ID,
                     DAILY_AI_COACH_LIMIT, GARMIN_CLIENT_ID, GARMIN_PUSH_KEY,
                     GARMIN_TASKS_SA, GARMIN_TASKS_URL, LLM_DEFAULT_EFFORT, LLM_EFFORT_LEVELS,
                     MAX_FIT_BODY_BYTES, MAX_JSON_BODY_BYTES, PRIVACY_REVISION,
-                    TERMS_REVISION)
+                    TELEGRAM_BOT_USERNAME, TELEGRAM_GARMIN, TELEGRAM_TASKS_SA,
+                    TELEGRAM_TASKS_URL, TELEGRAM_WEBHOOK_SECRET, TERMS_REVISION)
 from domain import personal_bests
 from fit_parser import _fmt_pace, parse_fit_file
 from garmin_client import GarminError
@@ -658,7 +663,7 @@ def h_llm_config_test(c):
 
 
 def _llm_failure(reason, status, cfg, detail, error=False):
-    """Ответ на сбой модели: клиенту — код причины, подробности — в лог (#53).
+    """Сбой модели → TurnError с кодом причины; подробности — в лог (#53).
 
     Провайдер описывает отказ своими словами, и в них бывают id организации,
     лимиты и фрагмент ключа. Фразу по коду подбирает фронтенд (aiErrorText);
@@ -666,29 +671,36 @@ def _llm_failure(reason, status, cfg, detail, error=False):
     """
     log = logging.exception if error else logging.warning
     log("LLM %s (%s/%s): %s", reason, cfg.get("provider"), cfg.get("model"), detail)
-    return jresp({"error": reason}, status)
+    raise ai_turn.TurnError(reason, status)
 
 
 def _ask_llm(cfg, system_prompt, user_prompt, history=None):
-    """(ответ LLM, None) либо (None, готовый ответ с ошибкой).
+    """Ответ LLM. Сбой — TurnError с кодом причины и статусом; раскладка по
+    кодам одна на всех, кто зовёт модель.
 
-    Сбои провайдера приходят в разном виде — исключением, отказом внутри
-    HTTP 200, обрывом по бюджету. Раскладка по кодам одна на всех, кто зовёт
-    модель.
+    Эту же функцию сайт передаёт в ai_turn.run_ai_turn как ask: тесты
+    продолжают подменять вызов модели на уровне api.call_llm.
     """
     try:
         return call_llm(cfg["provider"], cfg["model"], llm_api_key(cfg),
                         system_prompt, user_prompt, effort=cfg.get("effort"),
-                        history=history), None
+                        history=history)
     except LLMRefused as e:
-        return None, _llm_failure("llm_refused", 422, cfg, e)
+        _llm_failure("llm_refused", 422, cfg, e)
     except LLMTruncated as e:
-        return None, _llm_failure("llm_truncated", 502, cfg, e)
+        _llm_failure("llm_truncated", 502, cfg, e)
     except httpx.HTTPStatusError as e:
         detail = f"HTTP {e.response.status_code}: {e.response.text[:1000]}"
-        return None, _llm_failure("llm_provider_error", 502, cfg, detail, error=True)
+        _llm_failure("llm_provider_error", 502, cfg, detail, error=True)
     except Exception as e:
-        return None, _llm_failure("llm_failed", 502, cfg, e, error=True)
+        _llm_failure("llm_failed", 502, cfg, e, error=True)
+
+
+def turn_error_response(err):
+    """Ошибка хода → ответ сайта с прежними кодами и телами (#43)."""
+    if err.code == "llm_not_configured":
+        return jresp({"error": "LLM config not set. Обратитесь к администратору."}, 400)
+    return jresp({"error": err.code, **err.data}, err.status)
 
 
 def h_advise_preview(c):
@@ -770,133 +782,29 @@ def h_ai_thread_archive(c):
     return jresp({"ok": True}, 200)
 
 
-def _thread_on_garmin_run(c, thread):
-    """Разбор открыт у пробежки из Garmin (13.3): вопрос в нём без
-    разрешения — тот же 409, что и прикрепление такой пробежки."""
-    run_id = thread.get("run_id")
-    if run_id is None:
-        return False
-    run = find_own_run(c.bucket, c.sub, run_id)
-    return bool(run and run.get("source") == "garmin")
-
-
 def h_ai_message_post(c):
     thread = read_ai_thread(c.bucket, c.sub, c.args[0])
     if not thread:
         return jresp({"error": "thread not found"}, 404)
     try:
-        text = clean_ai_text(c.body().get("text"))
+        clean_ai_text(c.body().get("text"))
     except AICoachError as e:
         return jresp({"error": str(e)}, 400)
     run = _attached_run(c)
-    cfg = read_llm_config(c.bucket)
-    if not llm_configured(cfg):
-        return jresp({"error": "LLM config not set. Обратитесь к администратору."}, 400)
-    # Данные Garmin модели (#107) — только с согласием и к допущенному
-    # провайдеру. Пробежку из Garmin без этого прикрепить нельзя; попытка
-    # из лимита при этом не тратится.
-    garmin_ok, garmin_reason = garmin.ai_permission(c.bucket, c.sub, cfg.get("provider"))
-    if not garmin_ok and ((run and run.get("source") == "garmin")
-                          or _thread_on_garmin_run(c, thread)):
-        return jresp({"error": "garmin_ai_not_allowed", "reason": garmin_reason}, 409)
-    # Попытка занимается до обращения к модели (#53). «Лимит не исчерпан» и
-    # прибавление — одна атомарная запись: при проверке до вызова и прибавлении
-    # после одновременные запросы проходили проверку все разом.
-    limit = _ai_limit(c)
+    # Ход — общая функция для сайта и бота (#43): правила лимита, Garmin,
+    # памяти и записи реплик не расходятся. Сайт переводит её результат в
+    # jresp с прежними телами ответов и передаёт свои вызовы модели, сборки
+    # контекста и записи памяти, чтобы их подменяли на уровне api.
     try:
-        reserved = reserve_advice_usage(c.bucket, c.sub, limit)
-    except UsageBusy:
-        return jresp({"error": "usage_busy"}, 429)
-    if reserved is None:
-        return jresp({"error": "daily_limit_reached", "limit": limit}, 429)
-    usage = {"count": reserved["count"], "limit": limit}
-
-    # Ответа нет — попытка возвращается: сбой модели пользователю не в счёт.
-    try:
-        turn = build_ai_turn(c.bucket, c.sub, thread,
-                             read_ai_messages(c.bucket, c.sub, thread["id"]), run=run,
-                             garmin_ok=garmin_ok)
-        llm_res, failure = _ask_llm(cfg, turn["system"], text, history=turn["history"])
-        if not failure:
-            try:
-                reply, envelope = parse_coach_reply(llm_res["text"])
-            except ValueError as e:
-                failure = _llm_failure("llm_empty_reply", 502, cfg, e)
-    except Exception:
-        release_advice_usage(c.bucket, c.sub)
-        raise
-    if failure:
-        release_advice_usage(c.bucket, c.sub)
-        return failure
-    memory = _remember(c, thread, turn, envelope.get("memory"))
-    # Краткое содержание разбора (#82): модель не дала нового — переносим
-    # прежнее, чтобы последняя реплика тренера всегда несла свежее.
-    new_summary = clean_thread_summary(envelope.get("summary"))
-    summary = new_summary or turn["thread_summary"]
-    garmin_data = turn["garmin_data"] or (not new_summary and turn["thread_summary_garmin"])
-
-    # Вопрос пишется только вместе с ответом: сбой модели не оставляет в
-    # разборе реплику, на которую никто не ответил.
-    ctx = turn["ctx"]
-    # Разбор нового плана (#69): вместо правок текущего плана — бриф и
-    # каркас; proposal там не предлагается, и пришедший отбрасывается.
-    draft = clean_plan_reply(envelope, turn["plan_builder"]) if turn["plan_builder"] else {}
-    proposal = None if turn["plan_builder"] else \
-        clean_proposal(envelope.get("proposal"), turn["plan_window"])
-    if proposal:
-        # К какой версии плана относится «было» — по ней apply решает,
-        # применимо ли ещё предложение.
-        proposal.update(plan_id=ctx["plan_id"], plan_version=ctx["plan_version"])
-    asked = {"created_by": c.email}
-    if run:
-        # Подпись хранится снимком: позже пробежку могут скрыть или поправить,
-        # а в разборе должно остаться, о чём шла речь.
-        asked.update(run_id=run["id"], run_title=run_title(run))
-    question = append_ai_message(c.bucket, c.sub, thread["id"], "athlete", text, asked)
-    answer = append_ai_message(c.bucket, c.sub, thread["id"], "ai", reply, {
-        "run_ids": turn["focus_run_ids"],
-        "provider": cfg["provider"], "model": cfg["model"],
-        "input_tokens": llm_res["input_tokens"],
-        "output_tokens": llm_res["output_tokens"],
-        "based_on_llm_config_version": cfg["version"],
-        "based_on_plan_id": ctx.get("plan_id"),
-        "based_on_plan_version": ctx.get("plan_version"),
-        "based_on_profile_version": ctx.get("profile_version", 0),
-        "based_on_runs": [r.get("id") for r in ctx["last_runs"]],
-        "based_on_memory_version": turn["memory_version"],
-        **({"thread_summary": summary} if summary else {}),
-        **({"proposal": proposal} if proposal else {}),
-        **draft,
-        **({"memory_changes": memory["changes"], "memory_version": memory["version"]}
-           if memory else {}),
-        "garmin_data": bool(garmin_data),
-        # Пробежки Garmin не вошли в ход — причина остаётся в реплике, и
-        # пометка под ответом видна и после перезагрузки.
-        **({"garmin_excluded": garmin_reason} if turn["garmin_excluded"] else {}),
-    })
-    if proposal:
-        answer = {**answer, "proposal_state": "open"}
-    result = {"messages": [question, answer], "usage": usage}
-    if turn["garmin_excluded"]:
-        result["garmin_excluded"] = {"reason": garmin_reason}
+        result = ai_turn.run_ai_turn(
+            c.bucket, {"sub": c.sub, "email": c.email,
+                       "role": "admin" if c.is_admin else "user"},
+            thread, c.body().get("text"), run=run, channel="web",
+            ask=_ask_llm, build_turn=build_ai_turn, write_memory=write_ai_memory,
+            limit=_ai_limit(c))
+    except ai_turn.TurnError as e:
+        return turn_error_response(e)
     return jresp(result, 201)
-
-
-def _remember(c, thread, turn, raw):
-    """Изменения памяти из ответа модели → новая версия памяти или None (#80).
-
-    К этому моменту ответ получен и попытка списана, поэтому сбой записи
-    памяти ход не роняет: ответ уходит спортсмену без изменений памяти.
-    """
-    ops = clean_memory_ops(raw, memory_facts(turn["memory"]))
-    if not ops:
-        return None
-    try:
-        return write_ai_memory(c.bucket, c.sub, ops, "ai", created_by=c.email,
-                               thread_id=thread["id"], garmin=turn.get("garmin_data", False))
-    except Exception:
-        logging.exception("ai memory: изменения из ответа модели не записаны")
-        return None
 
 
 def h_ai_proposal_apply(c):
@@ -964,10 +872,10 @@ def h_ai_plan_weeks(c):
     usage = {"count": reserved["count"], "limit": limit}
 
     def ask(system, user):
-        res, failure = _ask_llm(cfg, system, user)
-        if failure:
-            raise _DraftAskFailed(failure)
-        return res
+        try:
+            return _ask_llm(cfg, system, user)
+        except ai_turn.TurnError as e:
+            raise _DraftAskFailed(e) from None
 
     try:
         profile, profile_version, _ = read_athlete_profile(c.bucket, c.sub)
@@ -977,10 +885,10 @@ def h_ai_plan_weeks(c):
         draft = generate_plan_draft(brief, message["outline"], ask, profile_lines)
     except _DraftAskFailed as e:
         release_advice_usage(c.bucket, c.sub)
-        return e.failure
+        return turn_error_response(e.failure)
     except PlanDraftIncomplete as e:
         release_advice_usage(c.bucket, c.sub)
-        return _llm_failure("llm_bad_draft", 502, cfg, e)
+        _llm_failure("llm_bad_draft", 502, cfg, e)
     except Exception:
         release_advice_usage(c.bucket, c.sub)
         raise
@@ -1598,10 +1506,19 @@ def h_terms_accept(c):
 GARMIN_PUSH_RE = re.compile(r"^/garmin/push/([A-Za-z0-9_-]{16,256})$")
 GARMIN_TASK_PATH = "/garmin/tasks/process"
 
+TELEGRAM_WEBHOOK_PATH = "/telegram/webhook"
+TELEGRAM_TASK_PATH = "/telegram/tasks/turn"
+
 
 def is_garmin_service_path(path):
     """Служебные маршруты Garmin: без Google-токена пользователя."""
     return path == GARMIN_TASK_PATH or path.startswith("/garmin/push/")
+
+
+def is_telegram_service_path(path):
+    """Служебные маршруты Telegram (#43): без Google-токена пользователя —
+    их зовут Telegram (секрет в заголовке) и Cloud Tasks (OIDC-токен)."""
+    return path in (TELEGRAM_WEBHOOK_PATH, TELEGRAM_TASK_PATH)
 
 
 def _not_found():
@@ -1609,16 +1526,13 @@ def _not_found():
 
 
 def verify_task_token(request):
-    """OIDC-токен задачи Cloud Tasks: подпись Google, аудитория — адрес
-    функции, почта — сервисный аккаунт очереди."""
-    auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer ") or not (GARMIN_TASKS_URL and GARMIN_TASKS_SA):
-        return False
-    try:
-        info = id_token.verify_oauth2_token(auth[7:], _GOOGLE_TRANSPORT, GARMIN_TASKS_URL)
-    except Exception:
-        return False
-    return info.get("email") == GARMIN_TASKS_SA and bool(info.get("email_verified"))
+    """OIDC-токен задачи Cloud Tasks очереди Garmin: подпись Google,
+    аудитория — адрес функции, почта — сервисный аккаунт очереди.
+
+    Проверка общая с очередью Telegram (#43, решение 3) и живёт в
+    gcp_rest.verify_task_token; здесь — только значения Garmin."""
+    return gcp_rest.verify_task_token(request, GARMIN_TASKS_SA, GARMIN_TASKS_URL,
+                                      _GOOGLE_TRANSPORT)
 
 
 def handle_garmin_service(request, path):
@@ -1650,6 +1564,98 @@ def handle_garmin_service(request, path):
     return jresp({"ok": True, "accepted": count}, 200)
 
 
+# ── Telegram (#43): привязка в профиле ────────────────────────────────────────
+# Как у Garmin: маршруты отвечают 404 при выключенном боте и недоступном
+# пользователю режиме — перебором существование привязки не узнать.
+
+def _telegram_unavailable(c):
+    """Ответ 404, когда ботом пользоваться нельзя: выключен или режим admin
+    для не-администратора. None — маршруты открыты."""
+    if not telegram_bot.available_to(c.user):
+        return jresp({"error": "Not found"}, 404)
+    return None
+
+
+def h_telegram_get(c):
+    off = _telegram_unavailable(c)
+    if off:
+        return off
+    link = telegram_store.read_link(c.bucket, c.sub) or {}
+    linked = link.get("status") == telegram_store.LINKED
+    return jresp({
+        "linked": linked,
+        "username": f"@{link['username']}" if linked and link.get("username") else None,
+        "linked_at": link.get("linked_at") if linked else None,
+        "bot": TELEGRAM_BOT_USERNAME or None,
+        # включены ли данные Garmin в ходах бота (спека «Состояние привязки»):
+        # о флаге стенда сайт знает только отсюда
+        "garmin": TELEGRAM_GARMIN == "on",
+    }, 200)
+
+
+def h_telegram_link_post(c):
+    """Одноразовая ссылка привязки: код — 32 символа, действует 10 минут,
+    срабатывает один раз. В бакете — только хеш кода."""
+    off = _telegram_unavailable(c)
+    if off:
+        return off
+    if not TELEGRAM_BOT_USERNAME:
+        return jresp({"error": "telegram_bot_not_configured"}, 503)
+    code, expires_at = telegram_store.issue_link_code(c.bucket, c.sub, c.email)
+    return jresp({"url": f"https://t.me/{TELEGRAM_BOT_USERNAME}?start={code}",
+                  "expires_at": expires_at}, 201)
+
+
+def h_telegram_unlink_post(c):
+    """Отвязка из профиля: логическая, сообщение в чат — отвязку не отменяет."""
+    off = _telegram_unavailable(c)
+    if off:
+        return off
+    link = telegram_store.unlink_account(c.bucket, c.sub, created_by=c.email)
+    if link and link.get("telegram_user_id"):
+        try:
+            telegram_client.send_message(link["telegram_user_id"],
+                                         telegram_bot.UNLINKED_TEXT)
+        except telegram_client.TelegramError as exc:
+            logging.warning("telegram: сообщение об отвязке в чат %s не ушло: %s",
+                            link["telegram_user_id"], exc)
+    return jresp({"linked": False}, 200)
+
+
+def handle_telegram_service(request, path):
+    """POST /telegram/webhook — приём обновлений Telegram (секрет стенда в
+    заголовке X-Telegram-Bot-Api-Secret-Token); POST /telegram/tasks/turn —
+    ход по вопросу из бота (токен сервисного аккаунта очереди Telegram).
+    Чужие запросы и любой запрос при выключенном боте — 404, как
+    несуществующий путь (design, решения 1–2).
+
+    Ход, сборку контекста, запись памяти и проверку «почему закрыт API»
+    модуль бота получает от api: тесты подменяют их на этом уровне."""
+    if telegram_bot.mode() == "off" or request.method != "POST":
+        return _not_found()
+    bucket = get_storage_client().bucket(BUCKET_NAME)
+    if path == TELEGRAM_WEBHOOK_PATH:
+        secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") or ""
+        if not (TELEGRAM_WEBHOOK_SECRET
+                and hmac.compare_digest(secret, TELEGRAM_WEBHOOK_SECRET)):
+            return _not_found()
+        status = telegram_bot.handle_update(
+            bucket, request.get_json(silent=True) or {}, closed_reason=api_closed_reason)
+        return jresp({"ok": True}, status)
+    if not gcp_rest.verify_task_token(request, TELEGRAM_TASKS_SA, TELEGRAM_TASKS_URL,
+                                      _GOOGLE_TRANSPORT):
+        return _not_found()
+    try:
+        retries = int(request.headers.get("X-CloudTasks-TaskRetryCount") or 0)
+    except ValueError:
+        retries = 0
+    status = telegram_bot.handle_turn_task(
+        bucket, request.get_json(silent=True) or {}, closed_reason=api_closed_reason,
+        ask=_ask_llm, build_turn=build_ai_turn, write_memory=write_ai_memory,
+        retries=retries)
+    return jresp({"ok": status == 200}, status)
+
+
 # ── Таблица маршрутов (#36) ───────────────────────────────────────────────────
 #
 # (метод, шаблон пути, хендлер, только для админа). Раньше это была цепочка
@@ -1670,6 +1676,10 @@ ROUTES = [
     ("POST",   r"^/garmin/disconnect$",          h_garmin_disconnect,    False),
     ("POST",   r"^/garmin/ai-consent$",          h_garmin_ai_consent,    False),
     ("POST",   r"^/garmin/erase$",               h_garmin_erase,         False),
+
+    ("GET",    r"^/telegram$",                    h_telegram_get,         False),
+    ("POST",   r"^/telegram/link$",               h_telegram_link_post,   False),
+    ("POST",   r"^/telegram/unlink$",             h_telegram_unlink_post, False),
 
     ("GET",    r"^/coaches$",                    h_coaches,              False),
     ("GET",    r"^/my/coach$",                   h_my_coach_get,         False),
@@ -1783,6 +1793,20 @@ def _too_large(limit):
     return jresp({"error": "payload_too_large", "limit_bytes": limit}, 413)
 
 
+def api_closed_reason(bucket, user):
+    """Почему пользователю закрыто API: terms_not_accepted | pending_approval
+    | rejected | None (#43, решение 7).
+
+    Одна проверка для сайта и бота: сайт переводит причину в коды ответа,
+    бот — в фразу «Доступ приостановлен». None — API открыт.
+    """
+    if not terms_store.has_accepted_current(bucket, user["sub"]):
+        return "terms_not_accepted"
+    if user["status"] != "approved":
+        return "pending_approval" if user["status"] == "pending" else "rejected"
+    return None
+
+
 def handle_request(request):
     if request.method == "OPTIONS":
         return ("", 204, CORS_HEADERS)
@@ -1808,6 +1832,11 @@ def handle_request(request):
     if is_garmin_service_path(path):
         return handle_garmin_service(request, path)
 
+    # Служебные маршруты Telegram (#43) — по той же причине: вебхук зовёт
+    # Telegram (секрет в заголовке), задачу — Cloud Tasks.
+    if is_telegram_service_path(path):
+        return handle_telegram_service(request, path)
+
     token_info = verify_token(request)
     if not token_info:
         return jresp({"error": "Unauthorized"}, 401)
@@ -1830,6 +1859,8 @@ def handle_request(request):
                       "is_coach": bool(user.get("is_coach")),
                       "coach": current_coach(bucket, user["sub"]),
                       "garmin": user["status"] == "approved" and garmin_visible(bucket, user),
+                      "telegram": user["status"] == "approved"
+                                  and telegram_bot.available_to(user),
                       "terms": terms_store.terms_status(bucket, user["sub"])},
                      200)
 
@@ -1844,17 +1875,15 @@ def handle_request(request):
             return jresp({"error": "storage_busy"}, 503)
 
     # Без принятия текущей редакции соглашения закрыто всё остальное — при любом
-    # статусе и роли, до проверки одобрения и до разбора пути (#111).
-    if not terms_store.has_accepted_current(bucket, user["sub"]):
+    # статусе и роли, до проверки одобрения и до разбора пути (#111). Не одобрен
+    # → 403 на всё остальное, ещё до разбора маршрута: иначе по коду ответа
+    # можно было бы перебирать существующие пути. Причину проверяет одна
+    # функция для сайта и бота (#43, решение 7).
+    closed = api_closed_reason(bucket, user)
+    if closed == "terms_not_accepted":
         return jresp({"error": "terms_not_accepted", "terms_revision": TERMS_REVISION}, 403)
-
-    # Не одобрен → 403 на всё остальное, ещё до разбора маршрута: иначе по коду
-    # ответа можно было бы перебирать существующие пути.
-    if user["status"] != "approved":
-        return jresp({
-            "error": "pending_approval" if user["status"] == "pending" else "rejected",
-            "status": user["status"],
-        }, 403)
+    if closed:
+        return jresp({"error": closed, "status": user["status"]}, 403)
 
     route, match, allow = match_route(path, request.method)
     if allow:
@@ -1868,6 +1897,10 @@ def handle_request(request):
 
     try:
         return handler(Ctx(request, bucket, user, match.groups()))
+    except ai_turn.TurnError as e:
+        # Ход (или генерация недель) не состоялся: код причины и статус —
+        # из TurnError, тела ответов — как до выноса хода (#43).
+        return turn_error_response(e)
     except Forbidden:
         return jresp({"error": "forbidden"}, 403)
     except EditNotAllowed:

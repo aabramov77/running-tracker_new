@@ -8,7 +8,6 @@ garmin_store, сценарии — garmin.
 httpx.Client — тесты подставляют заглушку.
 """
 import base64
-import json
 import time
 
 import httpx
@@ -16,7 +15,7 @@ import httpx
 from config import (GARMIN_CLIENT_ID, GARMIN_CLIENT_SECRET, GARMIN_KMS_KEY,
                     GARMIN_TASKS_QUEUE, GARMIN_TASKS_SA, GARMIN_TASKS_URL,
                     GARMIN_TIMEOUT_SEC)
-from gcp_rest import google_access_token
+from gcp_rest import TaskQueue as _CloudTaskQueue, TaskQueueError, google_access_token
 
 AUTHORIZE_URL = "https://connect.garmin.com/oauth2Confirm"
 TOKEN_URL = "https://diauth.garmin.com/di-oauth2-service/oauth/token"
@@ -176,38 +175,27 @@ class KmsCipher:
         return self._call("decrypt", "ciphertext", data)
 
 
-class TaskQueue:
-    """Постановка задачи «разобрать уведомление» в Cloud Tasks: задача
-    вызывает POST /garmin/tasks/process с OIDC-токеном аккаунта очереди."""
+class TaskQueue(_CloudTaskQueue):
+    """Постановка задачи «разобрать уведомление» (#107): имя и тело — по
+    элементу очереди, путь обработчика — прежний /garmin/tasks/process.
+
+    Постановка задачи и проверка её токена — общие с очередью Telegram
+    (#43, решение 3) и живут в gcp_rest; здесь — только значения Garmin."""
 
     def __init__(self, queue=None, service_account=None, target=None, http=None,
                  token=_google_access_token):
-        self.queue = queue or GARMIN_TASKS_QUEUE
-        self.service_account = service_account or GARMIN_TASKS_SA
-        self.target = target or GARMIN_TASKS_URL
-        self.http = http or _default_http()
-        self.token = token
+        super().__init__(queue or GARMIN_TASKS_QUEUE, service_account or GARMIN_TASKS_SA,
+                         target or GARMIN_TASKS_URL,
+                         handler_path="/garmin/tasks/process", http=http, token=token)
+        self.http = self.http or _default_http()
 
     def enqueue(self, inbox_name):
         """Задача с именем по элементу очереди: повторная постановка того же
         элемента не создаёт вторую задачу (Cloud Tasks отвечает 409 — это
         «уже стоит», решение 13.7). → True — поставлена сейчас."""
-        if not (self.queue and self.service_account and self.target):
-            raise GarminError(None, "task queue not configured")
-        body = base64.b64encode(json.dumps({"inbox": inbox_name}).encode()).decode()
-        response = self.http.post(
-            f"https://cloudtasks.googleapis.com/v2/{self.queue}/tasks",
-            headers={"Authorization": f"Bearer {self.token()}"},
-            json={"task": {"name": f"{self.queue}/tasks/{inbox_name}", "httpRequest": {
-                "url": self.target.rstrip("/") + "/garmin/tasks/process",
-                "httpMethod": "POST",
-                "headers": {"Content-Type": "application/json"},
-                "body": body,
-                "oidcToken": {"serviceAccountEmail": self.service_account,
-                              "audience": self.target},
-            }}})
-        if response.status_code == 409:
-            return False
-        if response.status_code >= 300:
-            raise GarminError(response.status_code, "task enqueue failed")
-        return True
+        try:
+            return super().enqueue(inbox_name, {"inbox": inbox_name})
+        except TaskQueueError as exc:
+            raise GarminError(exc.status,
+                              "task enqueue failed" if exc.status
+                              else "task queue not configured") from None
