@@ -5,7 +5,7 @@
   спека бота — [`openspec/specs/telegram-bot/`](../../openspec/specs/telegram-bot/).
   В change — `proposal.md`, `design.md`, `specs/` (`telegram-bot`, `user-access`,
   `ai-coach-dialog`, `privacy-policy`, `user-help`), `tasks.md`
-- PR: —
+- PR: #118 (`Dev → main`, смержен 2026-12-20)
 - Ветка: `Dev`
 - Связано: #107 (Garmin — данные Garmin в боте за флагом `TELEGRAM_GARMIN`),
   #108 (политика конфиденциальности — новая редакция в этом change)
@@ -27,7 +27,8 @@
   выпуск, нет. На dev 2026-12-20 (`runs-api-dev-00064`, режим `admin`, бот
   `dev_runningtracker_bot`): вебхук и команды меню зарегистрированы, привязка
   и ответы бота работают; владелец подтвердил проверку стенда. Все задачи
-  выполнены (32/32), change в архиве с 2026-12-20. Дальше — PR `Dev → main`.
+  выполнены (32/32), change в архиве с 2026-12-20. PR #118 смержен
+  2026-12-20, тикет закрыт; прод — `runs-api-00048`, бот там выключен.
 - Выпуск на проде (владелец, по [`DEPLOY.md`](../../DEPLOY.md), раздел
   «Telegram»): отдельный бот, секреты `telegram-bot-token-prod` и
   `telegram-webhook-secret-prod`, очередь `telegram-prod`, переменные
