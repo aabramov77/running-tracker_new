@@ -447,8 +447,11 @@ def handle_turn_task(bucket, body, closed_reason, ask, build_turn, write_memory,
                     _send(chat_id, GARMIN_LAST_REFUSED_TEXT + _site_link(), http)
                     return 200
             text = text or "Разбери эту тренировку"
-            # перед ответом — подпись пробежки (спека «Команда /last»)
-            _send(chat_id, f"Разбираю пробежку: {run_title(run)}", http)
+            # перед ответом — подпись пробежки (спека «Команда /last»); у
+            # пробежки из Garmin в конце атрибуция «Garmin [модель]»
+            label = garmin.source_label(run)
+            attribution = f" · {label}" if label else ""
+            _send(chat_id, f"Разбираю пробежку: {run_title(run)}{attribution}", http)
         if thread is None:
             thread = create_ai_thread(bucket, sub, _telegram_thread_title(),
                                       created_by=f"telegram:{tg_id}",

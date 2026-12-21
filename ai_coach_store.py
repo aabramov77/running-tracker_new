@@ -120,6 +120,8 @@ def create_ai_thread(bucket, sub, title, run=None, created_by="api", kind=None,
     title = " ".join(str(title or "").split())[:AI_TITLE_MAX]
     if kind == "plan":
         run = None
+    # Локально: garmin импортирует этот модуль (erase_garmin_ai).
+    import garmin
 
     def make():
         now = datetime.utcnow()
@@ -134,6 +136,12 @@ def create_ai_thread(bucket, sub, title, run=None, created_by="api", kind=None,
             "created_at": now.isoformat() + "Z",
             "created_by": created_by,
         }
+        # Подпись «Garmin [модель]» — снимок рядом с названием (решения 2 и 3
+        # garmin-attribution-coach-runs): остаётся, когда пробежку скрыли.
+        if run:
+            attribution = garmin.source_label(run)
+            if attribution:
+                thread["run_attribution"] = attribution
         return p_ai_thread(sub, thread["id"]), thread
 
     return create_unique_json(bucket, make)
@@ -1352,6 +1360,7 @@ def _neutralize_garmin_threads(bucket, sub, run_ids):
         card = json.loads(blob.download_as_text()) if blob else None
         if isinstance(card, dict) and card.get("run_id") in run_ids:
             card.update(title="Разбор", run_id=None, kind="general")
+            card.pop("run_attribution", None)   # модель устройства — данные Garmin
             # Карточка после создания не меняется; предусловие — на случай
             # параллельного удаления того же пользователя (повтор безопасен)
             blob.upload_from_string(_dumps(card), content_type="application/json",
@@ -1377,6 +1386,7 @@ def _unlink_garmin_run_questions(bucket, sub, run_ids):
         message = json.loads(blob.download_as_text()) if blob else None
         if isinstance(message, dict) and message.get("run_id") in run_ids:
             message.pop("run_title", None)
+            message.pop("run_attribution", None)  # модель устройства — данные Garmin
             message["run_id"] = None
             blob.upload_from_string(_dumps(message), content_type="application/json",
                                     if_generation_match=blob.generation)

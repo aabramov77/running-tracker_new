@@ -867,6 +867,28 @@ def test_last_on_a_garmin_run_is_refused_without_spending(api, bot_on, queue, ta
     assert llm["calls"] == [] and patched_usage_count(fake_bucket) == 0
 
 
+def test_last_on_a_garmin_run_carries_the_attribution(api, bot_on, queue, task_token, llm,
+                                                      sent, storage_module, fake_bucket,
+                                                      monkeypatch, telegram_store_module,
+                                                      garmin_store_module):
+    """Сценарий «Разбор последней пробежки из Garmin» (спека telegram-bot):
+    флаг включён, согласие есть — в конце строки атрибуция «Garmin [модель]»."""
+    import garmin_store
+    _link(telegram_store_module, fake_bucket)
+    garmin_store.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    storage_module.save_run(fake_bucket, SUB,
+                            {"id": 9, "date": "2026-12-14", "dist": 14.2, "type": "long",
+                             "time": "1:20:00", "pace": "5:38", "feel": "good"},
+                            origin={"source": "garmin", "garmin_activity_id": "1",
+                                    "device": "Forerunner 965"})
+    monkeypatch.setattr(bot_on, "TELEGRAM_GARMIN", "on")
+    _webhook(api, _update(text="/last", update_id=613))
+    assert _task(api, queue.tasks[-1][1])[1] == 200
+    assert "Разбираю пробежку: Длительный 14.2 км · 2026-12-14 · Garmin Forerunner 965" \
+        in _texts(sent)
+    assert llm["calls"][0]["user"] == "Разбери эту тренировку"
+
+
 def test_flag_off_notes_that_garmin_runs_are_excluded(api, bot_on, queue, task_token,
                                                        llm, sent, storage_module,
                                                        fake_bucket, monkeypatch,

@@ -7,6 +7,7 @@ Google Cloud — garmin_client. Решения — OpenSpec change
 garmin-connect-integration (design.md).
 """
 import logging
+import re
 import time
 from datetime import datetime
 
@@ -418,6 +419,23 @@ def _new_run_id(svc):
 
 
 DEVICE_MAX_LEN = 80
+
+
+def source_label(run):
+    """Подпись «Garmin [модель]» для пробежки из Garmin (garmin-attribution-
+    coach-runs, решение 1): None — не из Garmin; модель неизвестна — «Garmin»;
+    модель уже начинается со слова «Garmin» (без учёта регистра) — как есть;
+    иначе «Garmin <модель>». Правило то же, что у garminSourceLabel в app.js —
+    общий тест ловит расхождение."""
+    if not isinstance(run, dict) or run.get("source") != SOURCE_GARMIN:
+        return None
+    device = run.get("device")
+    device = device.strip() if isinstance(device, str) else ""
+    if not device:
+        return "Garmin"
+    if re.match(r"^garmin(\s|$)", device, re.IGNORECASE):
+        return device
+    return "Garmin " + device
 
 
 def device_name(item):

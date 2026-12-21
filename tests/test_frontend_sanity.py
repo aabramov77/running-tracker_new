@@ -515,7 +515,8 @@ _SAFE_CALLS = ("escapeHtml", "Number", "km1", "chatTime", "mdLite", "ddmm", "sec
                "runItemHtml", "kmCell", "dayCell", "inp", "typeSel", "hero",
                "wxDeg", "wxVenueHtml", "wxCellShortHtml", "wxShortHtml", "wxDetailHtml",
                "workoutKindHtml",
-               "aiWarningsHtml", "aiDraftWeeksHtml", "garminDerivedNoteHtml")
+               "aiWarningsHtml", "aiDraftWeeksHtml", "garminDerivedNoteHtml",
+               "aiGarminBadgeHtml")
 # Словари подписей в коде: значение берётся из них, а не из данных.
 _SAFE_MAPS = r"(?:[A-Z][A-Z_0-9]*|label|feelEmoji|typeLabels|statusLabel)"
 _MARKUP = re.compile(r"</?[a-zA-Z]")
@@ -2339,6 +2340,40 @@ def test_garmin_source_label_rules_in_source():
     body = _fn(APP_JS.read_text(encoding="utf-8"), "garminSourceLabel")
     assert "if (!device) return 'Garmin';" in body
     assert "/^garmin(\\s|$)/i.test(device) ? device : 'Garmin ' + device" in body
+
+
+def test_garmin_source_label_matches_the_server_rule():
+    """garmin-attribution-coach-runs, решение 1: garminSourceLabel в app.js и
+    garmin.source_label на сервере дают одинаковые ответы на одних примерах
+    (source JS-функция не проверяет — его подставляет тест)."""
+    devices = ["Forerunner 965", "Garmin Fenix 8", "garmin edge 540", "  ", "", None]
+    import garmin
+    import json
+    server = [garmin.source_label({"source": "garmin", "device": d}) for d in devices]
+    stubs = "const escapeHtml = s => String(s);\n"
+    got = _run_js(stubs + _fn(APP_JS.read_text(encoding="utf-8"), "garminSourceLabel")
+                  + "\n}\n"
+                  + "const devices = " + json.dumps(devices) + ";\n"
+                  + "console.log(JSON.stringify(devices.map(d =>\n"
+                  "  garminSourceLabel({device: d}))));")
+    assert got == server
+
+
+def test_ai_coach_shows_the_garmin_attribution():
+    """Решение 4 (garmin-attribution-coach-runs): подпись у названия на плашке
+    прикреплённой пробежки, в списке разборов и в заголовке разбора — из
+    снимка run_attribution, у старых записей без поля — из журнала по run_id;
+    название — textContent, подпись — через escapeHtml."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "m.run_attribution" in _fn(js, "aiMessageHtml")
+    assert "t.run_attribution" in _fn(js, "aiRenderThreads")
+    assert "thread.run_attribution" in _fn(js, "aiRender")
+    badge = _fn(js, "aiGarminBadgeHtml")
+    assert "escapeHtml(attribution)" in badge
+    assert "runs.find(" in badge and "isGarminRun(run)" in badge and "garminBadgeHtml(run)" in badge
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'id="ai-title-badge"' in html
+    assert "ai-title-badge" in _fn(js, "aiRender")
 
 
 # Места, где выводы из пробежек должны нести подпись о Garmin (решение 3)
