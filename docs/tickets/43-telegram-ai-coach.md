@@ -16,8 +16,11 @@
 - Garmin: до включения `TELEGRAM_GARMIN` — уведомление Garmin за 30 дней
   (п. 6.6 соглашения программы) с макетами; отправляет владелец. Текст —
   [`docs/garmin-mockups/telegram-email.md`](../garmin-mockups/telegram-email.md);
-  до отправки — подпись Garmin в `/last` (change `garmin-attribution-coach-runs`)
-  и скриншоты с dev.
+  до отправки — подпись Garmin в `/last` и скриншоты с dev.
+- Доработка после закрытия: change
+  [`garmin-attribution-coach-runs`](../../openspec/changes/garmin-attribution-coach-runs/)
+  — подпись «Garmin [модель]» в `/last`, на плашке пробежки и в названии
+  разбора. Согласован владельцем 2026-12-21, готов к реализации.
 - Статус: change подготовлен и согласован владельцем 2026-12-18 (в том числе
   жирный и списки в ответах бота, `/unlink` без подтверждения, QR-код
   библиотекой из репозитория). Реализация 2026-12-18: группы 1–9 (23 задачи)
