@@ -6,8 +6,8 @@
   data line, `/last` on a Garmin run, the «Telegram» block in the profile
 
 Before sending:
-- the `/last` run title must carry the Garmin device attribution
-  (`… · Garmin Forerunner 965`) — change `garmin-attribution-coach-runs`;
+- release the Garmin device attribution in `/last` to production (done on dev
+  2026-12-21, change `garmin-attribution-coach-runs`);
 - screenshots: from dev with `TELEGRAM_GARMIN_DEV=on` (the bot there is
   operator-only); if they show a different watch model, change the example
   in the text;
@@ -56,9 +56,11 @@ Garmin data goes to no third party other than the AI model provider. With
 this feature, Telegram also receives AI replies that may include Garmin-derived
 information, and only for athletes who link the bot themselves.
 
-Until the notice period ends, the bot is live only for the operator's account,
-and Garmin data is switched off in it. We plan to enable Garmin data in the
-bot no earlier than 30 days from this notice. Screenshots are attached.
+Until the notice period ends, the bot is live only for the operator's account.
+Garmin data is switched off in the production bot; it is enabled only on our
+test instance, for the operator's own data. We plan to enable Garmin data in
+the production bot no earlier than 30 days from this notice. Screenshots from
+the test instance are attached.
 Please let us know if anything should be changed.
 
 Best regards,

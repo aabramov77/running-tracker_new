@@ -17,10 +17,12 @@
   (п. 6.6 соглашения программы) с макетами; отправляет владелец. Текст —
   [`docs/garmin-mockups/telegram-email.md`](../garmin-mockups/telegram-email.md);
   до отправки — подпись Garmin в `/last` и скриншоты с dev.
-- Доработка после закрытия: change
-  [`garmin-attribution-coach-runs`](../../openspec/changes/garmin-attribution-coach-runs/)
+- Доработка после закрытия: change (в архиве с 2026-12-21)
+  [`garmin-attribution-coach-runs`](../../openspec/changes/archive/2026-12-21-garmin-attribution-coach-runs/)
   — подпись «Garmin [модель]» в `/last`, на плашке пробежки и в названии
-  разбора. Согласован владельцем 2026-12-21, готов к реализации.
+  разбора. Код `d37fea3`, исправления по ревью `29348e5`; 12/12 задач;
+  проверено владельцем на dev 2026-12-21 (`runs-api-dev-00065`,
+  `TELEGRAM_GARMIN=on`). Дальше — PR `Dev → main`, затем письмо в Garmin.
 - Статус: change подготовлен и согласован владельцем 2026-12-18 (в том числе
   жирный и списки в ответах бота, `/unlink` без подтверждения, QR-код
   библиотекой из репозитория). Реализация 2026-12-18: группы 1–9 (23 задачи)
