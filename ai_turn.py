@@ -189,6 +189,11 @@ def run_ai_turn(bucket, user, thread, text, run=None, channel="web",
         # Подпись хранится снимком: позже пробежку могут скрыть или поправить,
         # а в разборе должно остаться, о чём шла речь.
         asked.update(run_id=run["id"], run_title=run_title(run))
+        # «Garmin [модель]» (garmin-attribution-coach-runs, решение 2) — только
+        # у пробежки из Garmin; в контекст модели подпись не входит.
+        attribution = garmin.source_label(run)
+        if attribution:
+            asked["run_attribution"] = attribution
     question = append_ai_message(bucket, sub, thread["id"], "athlete", text, asked)
     answer = append_ai_message(bucket, sub, thread["id"], "ai", reply, {
         "channel": channel,

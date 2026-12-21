@@ -605,7 +605,12 @@
     </div>
     <div class="card" style="margin-top:12px">
       <div class="week-header" style="gap:8px">
-        <div class="card-title" id="ai-title" style="margin:0">Новый разбор</div>
+        <!-- название и подпись Garmin — один блок слева: .week-header разводит
+             своих детей по ширине, отдельная подпись встала бы посередине -->
+        <div style="display:flex;align-items:center;gap:6px;min-width:0">
+          <div class="card-title" id="ai-title" style="margin:0">Новый разбор</div>
+          <span id="ai-title-badge"></span>
+        </div>
         <span class="hint" id="ai-usage" style="margin:0;white-space:nowrap"></span>
       </div>
       <div id="ai-focus"></div>
@@ -1688,6 +1693,6 @@
 </nav>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <script src="vendor/qrcode-generator.js?v=1"></script>
-<script src="app.js?v=70"></script>
+<script src="app.js?v=71"></script>
 </body>
 </html>

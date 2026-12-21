@@ -515,7 +515,8 @@ _SAFE_CALLS = ("escapeHtml", "Number", "km1", "chatTime", "mdLite", "ddmm", "sec
                "runItemHtml", "kmCell", "dayCell", "inp", "typeSel", "hero",
                "wxDeg", "wxVenueHtml", "wxCellShortHtml", "wxShortHtml", "wxDetailHtml",
                "workoutKindHtml",
-               "aiWarningsHtml", "aiDraftWeeksHtml", "garminDerivedNoteHtml")
+               "aiWarningsHtml", "aiDraftWeeksHtml", "garminDerivedNoteHtml",
+               "aiGarminBadgeHtml")
 # Словари подписей в коде: значение берётся из них, а не из данных.
 _SAFE_MAPS = r"(?:[A-Z][A-Z_0-9]*|label|feelEmoji|typeLabels|statusLabel)"
 _MARKUP = re.compile(r"</?[a-zA-Z]")
@@ -2339,6 +2340,88 @@ def test_garmin_source_label_rules_in_source():
     body = _fn(APP_JS.read_text(encoding="utf-8"), "garminSourceLabel")
     assert "if (!device) return 'Garmin';" in body
     assert "/^garmin(\\s|$)/i.test(device) ? device : 'Garmin ' + device" in body
+
+
+def test_garmin_source_label_matches_the_server_rule():
+    """garmin-attribution-coach-runs, решение 1: garminSourceLabel в app.js и
+    garmin.source_label на сервере дают одинаковые ответы на одних примерах
+    (source JS-функция не проверяет — его подставляет тест)."""
+    devices = ["Forerunner 965", "Garmin Fenix 8", "garmin edge 540", "  ", "", None]
+    import garmin
+    import json
+    server = [garmin.source_label({"source": "garmin", "device": d}) for d in devices]
+    stubs = "const escapeHtml = s => String(s);\n"
+    got = _run_js(stubs + _fn(APP_JS.read_text(encoding="utf-8"), "garminSourceLabel")
+                  + "\n}\n"
+                  + "const devices = " + json.dumps(devices) + ";\n"
+                  + "console.log(JSON.stringify(devices.map(d =>\n"
+                  "  garminSourceLabel({device: d}))));")
+    assert got == server
+
+
+def test_ai_coach_shows_the_garmin_attribution():
+    """Решение 4 (garmin-attribution-coach-runs): подпись у названия на плашке
+    прикреплённой пробежки, в списке разборов и в заголовке разбора — из
+    снимка run_attribution, у старых записей без поля — из журнала по run_id;
+    название — textContent, подпись — через escapeHtml."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "m.run_attribution" in _fn(js, "aiMessageHtml")
+    assert "t.run_attribution" in _fn(js, "aiRenderThreads")
+    assert "thread.run_attribution" in _fn(js, "aiRender")
+    badge = _fn(js, "aiGarminBadgeHtml")
+    assert "escapeHtml(attribution)" in badge
+    assert "runs.find(" in badge and "isGarminRun(run)" in badge and "garminBadgeHtml(run)" in badge
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'id="ai-title-badge"' in html
+    assert "ai-title-badge" in _fn(js, "aiRender")
+    # 6.4: правка app.js уходит с новой версией кэша (правило README.md)
+    assert 'src="app.js?v=71"' in html
+
+
+def test_ai_garmin_badge_leaves_a_space_and_can_be_suppressed():
+    """Задачи 6.1 и 6.3 (группа 6): перед подписью есть пробел — название не
+    сливается с подписью; без подписи лишнего пробела нет; '' — подпись нет и
+    запасной путь не нужен (плашка «открыть тренировку» не дублирует заголовок),
+    undefined — старая запись: подпись из журнала по run_id."""
+    js = APP_JS.read_text(encoding="utf-8")
+    stubs = ("const escapeHtml = s => String(s);\n"
+             "const runs = [{id: 7, source: 'garmin', device: 'Forerunner 965'}];\n")
+    source = (stubs + _garmin_attr_js(js) + _fn(js, "aiGarminBadgeHtml") + "\n}\n"
+              "console.log(JSON.stringify([\n"
+              "  aiGarminBadgeHtml('Garmin Forerunner 965', null),\n"
+              "  aiGarminBadgeHtml(undefined, 7),\n"
+              "  aiGarminBadgeHtml(undefined, 8),\n"
+              "  aiGarminBadgeHtml('', 7),\n"
+              "  aiGarminBadgeHtml('  ', 7)]));")
+    got = _run_js(source)
+    assert got[0] == ' <span class="garmin-badge" title="Данные получены из Garmin Connect">Garmin Forerunner 965</span>'
+    assert got[1] == ' <span class="garmin-badge" title="Данные получены из Garmin Connect">Garmin Forerunner 965</span>'
+    assert got[2] == "" and got[3] == "" and got[4] == ""
+    # названия не сливаются: в списке разборов подпись идёт сразу после названия
+    threads = _fn(js, "aiRenderThreads")
+    assert "${escapeHtml(t.title)}${aiGarminBadgeHtml(t.run_attribution, t.run_id)}" in threads
+    chip = _fn(js, "aiRunChipHtml")
+    assert "${escapeHtml(title)}${aiGarminBadgeHtml(attribution, runId)}</span>" in chip
+    # плашка «открыть тренировку» подписи не несёт (6.3)
+    assert "aiRunChipHtml(thread.run_id, 'открыть тренировку', '')" in _fn(js, "aiRender")
+
+
+def test_ai_title_and_badge_share_one_block():
+    """Задача 6.2 (группа 6): название и подпись — одна обёртка слева в
+    .week-header, иначе подпись встаёт посередине строки между названием и
+    счётчиком лимита."""
+    html = INDEX.read_text(encoding="utf-8")
+    wrapper = re.search(
+        r'<div style="display:flex;align-items:center;gap:6px;min-width:0">\s*'
+        r'<div class="card-title" id="ai-title"[^>]*>[^<]*</div>\s*'
+        r'<span id="ai-title-badge"></span>\s*</div>', html)
+    assert wrapper, "название и подпись разбора — не одна обёртка"
+    assert 'id="ai-usage"' not in wrapper.group(0)   # счётчик лимита — вне блока
+    title_at = html.index('id="ai-title"')
+    # обёртка находится внутри .week-header: week-header открывается последним
+    # до названия, а закрывающих тегов между ними нет
+    between = html[html.rfind('<div class="week-header"', 0, title_at):title_at]
+    assert "</div>" not in between
 
 
 # Места, где выводы из пробежек должны нести подпись о Garmin (решение 3)

@@ -680,6 +680,79 @@ def test_run_can_be_attached_to_a_question_in_any_thread(api, llm, patched_api, 
     assert [FOCUS_MARKER in call["system"] for call in llm["calls"]] == [False, True, True]
 
 
+def _seed_garmin_run(storage_module, fake_bucket, run_id=601):
+    """Пробежка из Garmin с моделью устройства; возвращает её id."""
+    storage_module.save_run(fake_bucket, SUB,
+                            {"id": run_id, "date": "2026-12-14", "dist": 14.2,
+                             "type": "long", "time": "1:20:00", "pace": "5:38",
+                             "hr": 148, "feel": "good", "notes": ""},
+                            created_by="garmin", author="garmin",
+                            origin={"source": "garmin", "garmin_activity_id": "7001",
+                                    "device": "Forerunner 965"})
+    return run_id
+
+
+GARMIN_ATTRIBUTION = "Garmin Forerunner 965"
+
+
+def test_question_keeps_the_garmin_attribution(api, llm, storage_module, fake_bucket):
+    """Сценарий «Пробежка из Garmin прикреплена к вопросу ИИ-тренеру»
+    (garmin-attribution-coach-runs, решение 2): у вопроса снимок подписи рядом
+    с названием, у ручной пробежки поля нет; в контекст модели подпись не
+    входит."""
+    import garmin_store
+    garmin_store.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    run_id = _seed_garmin_run(storage_module, fake_bucket)
+    api(FakeRequest("POST", "/", json_body={"id": 501, "date": "2026-12-13", "dist": 6.0,
+                                            "type": "easy"}))
+    thread = _new_thread(api)
+    body, code, _ = api(FakeRequest("POST", f"/ai-coach/threads/{thread['id']}/messages",
+                                    {"text": "Как темп?", "run_id": run_id}))
+    assert code == 201
+    question, answer = json.loads(body)["messages"]
+    assert (question["run_id"], question["run_title"]) == (run_id, "Длительный 14.2 км · 2026-12-14")
+    assert question["run_attribution"] == GARMIN_ATTRIBUTION
+
+    body, code, _ = api(FakeRequest("POST", f"/ai-coach/threads/{thread['id']}/messages",
+                                    {"text": "Сравни с моей", "run_id": 501}))
+    manual_question = json.loads(body)["messages"][0]
+    assert manual_question["run_id"] == 501 and "run_attribution" not in manual_question
+    # подпись остаётся снимком вопроса и не попадает в контекст модели
+    for call in llm["calls"]:
+        assert "Forerunner 965" not in call["system"]
+        assert FOCUS_MARKER in call["system"]
+
+
+def test_run_thread_card_keeps_the_garmin_attribution(api, llm, storage_module, fake_bucket):
+    """Решения 2 и 3 (garmin-attribution-coach-runs): карточка разбора,
+    открытого у пробежки из Garmin, хранит подпись; список разборов и карточка
+    её отдают, и подпись остаётся после скрытия пробежки. У разбора ручной
+    пробежки и общего разбора поля нет."""
+    import garmin_store
+    garmin_store.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    run_id = _seed_garmin_run(storage_module, fake_bucket)
+    api(FakeRequest("POST", "/", json_body={"id": 501, "date": "2026-12-13", "dist": 6.0,
+                                            "type": "easy"}))
+
+    thread = _run_thread(api, run_id)
+    assert thread["run_attribution"] == GARMIN_ATTRIBUTION
+    _say(api, thread["id"])                          # пустой разбор в список не попадает
+    listed = {t["id"]: t for t in _json(api(FakeRequest("GET", "/ai-coach/threads")))["threads"]}
+    assert listed[thread["id"]]["run_attribution"] == GARMIN_ATTRIBUTION
+    view = _json(api(FakeRequest("GET", f"/ai-coach/threads/{thread['id']}")))
+    assert view["thread"]["run_attribution"] == GARMIN_ATTRIBUTION
+
+    manual_thread = _run_thread(api, 501)
+    assert "run_attribution" not in manual_thread
+    general = _new_thread(api)
+    assert "run_attribution" not in general
+
+    # скрытие пробежки — логическое удаление, снимок в списке остаётся
+    assert api(FakeRequest("DELETE", "/", args={"id": str(run_id)}))[1] == 200
+    listed = {t["id"]: t for t in _json(api(FakeRequest("GET", "/ai-coach/threads")))["threads"]}
+    assert listed[thread["id"]]["run_attribution"] == GARMIN_ATTRIBUTION
+
+
 def test_general_question_carries_no_run_block(api, llm, patched_api, fake_bucket):
     _seed_reviewable_run(api, patched_api, fake_bucket)
     thread = _new_thread(api)

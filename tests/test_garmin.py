@@ -753,6 +753,24 @@ def test_device_model_survives_an_edit(api, storage_module, fake_bucket, gm):
     assert _runs(storage_module, fake_bucket)[0]["device"] == "Forerunner 965"
 
 
+@pytest.mark.parametrize("run, expected", [
+    ({"source": "garmin", "device": "Forerunner 965"}, "Garmin Forerunner 965"),
+    ({"source": "garmin", "device": "Garmin Fenix 8"}, "Garmin Fenix 8"),
+    ({"source": "garmin", "device": "garmin edge 540"}, "garmin edge 540"),
+    ({"source": "garmin", "device": "  "}, "Garmin"),
+    ({"source": "garmin", "device": None}, "Garmin"),
+    ({"source": "garmin"}, "Garmin"),
+    ({"source": "manual", "device": "Forerunner 965"}, None),
+    ({}, None),
+    (None, None),
+])
+def test_source_label_follows_the_brand_rule(run, expected):
+    """garmin-attribution-coach-runs, решение 1: подпись «Garmin [модель]»
+    на сервере; те же примеры проверяет app.js в test_frontend_sanity."""
+    import garmin
+    assert garmin.source_label(run) == expected
+
+
 @pytest.mark.parametrize("notice", [_file_notice(kind="CYCLING"),
                                     _file_notice(file_type="GPX"),
                                     _file_notice(user="g-unknown")])
@@ -1598,11 +1616,12 @@ def test_erase_rewrites_garmin_run_thread_and_keeps_athlete_words(
     """Сценарий «Разбор пробежки из Garmin»."""
     ai = ai_coach_store_module
     _connect(api)
-    _push(api, _file_notice())
+    _push(api, _with_device("Forerunner 965"))
     assert _process_all(fake_bucket) == ["created"]
     run = next(r for r in _runs(storage_module, fake_bucket) if r.get("source") == "garmin")
     thread = ai.create_ai_thread(fake_bucket, SUB, None, run=run)
     assert thread["kind"] == "run" and thread["run_id"] == run["id"]
+    assert thread["run_attribution"] == "Garmin Forerunner 965"
     ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "Болело колено")
     ai.append_ai_message(fake_bucket, SUB, thread["id"], "ai", "Пульс 150.",
                          {"garmin_data": True})
@@ -1613,9 +1632,13 @@ def test_erase_rewrites_garmin_run_thread_and_keeps_athlete_words(
     assert _body(response)["erased"]["ai_threads"] == 1
     card = ai.read_ai_thread(fake_bucket, SUB, thread["id"])
     assert (card["title"], card["run_id"], card["kind"]) == ("Разбор", None, "general")
+    assert "run_attribution" not in card
     texts = [m["text"] for m in ai.read_ai_messages(fake_bucket, SUB, thread["id"])]
     assert texts == ["Болело колено"]
     assert ai.read_ai_thread(fake_bucket, SUB, other["id"])["title"] == "Отпуск"
+    # модель устройства — данные Garmin: после стирания её нигде не остаётся
+    for blob in fake_bucket.list_blobs():
+        assert b"Forerunner 965" not in blob.download_as_bytes(), blob.name
 
 
 
@@ -1690,14 +1713,16 @@ def test_erase_unlinks_garmin_run_from_questions(api, storage_module, ai_coach_s
     run = next(r for r in _runs(storage_module, fake_bucket) if r.get("source") == "garmin")
     thread = ai.create_ai_thread(fake_bucket, SUB, "Неделя")
     ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "Как эта пробежка?",
-                         {"run_id": run["id"], "run_title": "Лёгкий 1.28 км · 2026-12-13"})
+                         {"run_id": run["id"], "run_title": "Лёгкий 1.28 км · 2026-12-13",
+                          "run_attribution": "Garmin Forerunner 965"})
     ai.append_ai_message(fake_bucket, SUB, thread["id"], "athlete", "А вообще?")
 
     response = api(FakeRequest("POST", "/garmin/erase", {"confirm": "erase"}))
     assert response[1] == 200 and _body(response)["erased"]["ai_questions"] == 1
     questions = ai.read_ai_messages(fake_bucket, SUB, thread["id"])
     assert [q["text"] for q in questions] == ["Как эта пробежка?", "А вообще?"]
-    assert questions[0]["run_id"] is None and "run_title" not in questions[0]
+    assert questions[0]["run_id"] is None
+    assert "run_title" not in questions[0] and "run_attribution" not in questions[0]
 
 
 def test_garmin_memory_fact_does_not_flag_the_turn(ai_coach_store_module, fake_bucket):

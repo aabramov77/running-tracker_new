@@ -4862,8 +4862,25 @@ function aiRunLabel(r) {
 
 // Метка прикреплённой пробежки. Подпись приходит с сервера снимком, поэтому
 // видна и после того, как пробежку скрыли; тогда клик просто ничего не откроет.
-function aiRunChipHtml(runId, title) {
-  return `<span class="ai-chip" onclick="showRunDetail(${Number(runId)})">📎 ${escapeHtml(title)}</span>`;
+function aiRunChipHtml(runId, title, attribution) {
+  return `<span class="ai-chip" onclick="showRunDetail(${Number(runId)})">📎 ${escapeHtml(title)}${aiGarminBadgeHtml(attribution, runId)}</span>`;
+}
+
+// Подпись «Garmin [модель]» у пробежки у ИИ-тренера (garmin-attribution-
+// coach-runs, решение 4): снимок run_attribution с сервера, а у старых записей
+// без него — пробежка из журнала по run_id, пока она не скрыта. Пробел перед
+// подписью — часть бейджа: название никогда не сливается с подписью.
+// attribution='' — подписи нет и запасной путь не нужен (плашка «открыть
+// тренировку» дублирует подпись из заголовка); undefined — старая запись без
+// снимка, подпись берём из журнала.
+function aiGarminBadgeHtml(attribution, runId) {
+  if (attribution !== undefined) {
+    return typeof attribution === 'string' && attribution.trim()
+      ? ` <span class="garmin-badge" title="Данные получены из Garmin Connect">${escapeHtml(attribution)}</span>`
+      : '';
+  }
+  const run = runId != null ? runs.find(r => r.id === Number(runId)) : null;
+  return isGarminRun(run) ? ` ${garminBadgeHtml(run)}` : '';
 }
 
 // Карточка правок плана под ответом тренера. Сам план она не меняет: это
@@ -4986,7 +5003,7 @@ function aiDraftHtml(m) {
 
 function aiMessageHtml(m) {
   const mine = m.role === 'athlete';
-  const chip = m.run_id ? aiRunChipHtml(m.run_id, m.run_title || 'тренировка') : '';
+  const chip = m.run_id ? aiRunChipHtml(m.run_id, m.run_title || 'тренировка', m.run_attribution) : '';
   const proposal = m.proposal ? aiProposalHtml(m) : '';
   const memory = m.memory_changes && m.memory_changes.length ? aiMemoryChangesHtml(m.memory_changes) : '';
   const plan = (m.brief ? aiBriefHtml(m) : '') + (m.outline ? aiOutlineHtml(m) : '')
@@ -5032,7 +5049,7 @@ function aiRenderThreads() {
     `<div class="run-item ai-thread${t.id === current ? ' active' : ''}" onclick="aiOpenThread('${escapeHtml(t.id)}')">
       <div class="run-date">${chatTime(t.last_ts)}</div>
       <div class="run-info">
-        <div class="run-title">${t.kind === 'plan' ? '🗓 ' : ''}${t.channel === 'telegram' ? '✈ ' : ''}${escapeHtml(t.title)}</div>
+        <div class="run-title">${t.kind === 'plan' ? '🗓 ' : ''}${t.channel === 'telegram' ? '✈ ' : ''}${escapeHtml(t.title)}${aiGarminBadgeHtml(t.run_attribution, t.run_id)}</div>
         <div class="run-meta">сообщений: ${Number(t.messages)}</div>
       </div>
       <button class="btn-sm" title="Скрыть разбор" onclick="event.stopPropagation();aiArchiveThread('${escapeHtml(t.id)}')" style="flex-shrink:0;color:var(--c-danger)">✕</button>
@@ -5042,10 +5059,13 @@ function aiRenderThreads() {
 function aiRender(scrollToEnd = true) {
   const { thread, messages, pending, loading, usage } = AICOACH;
   document.getElementById('ai-title').textContent = thread && thread.title ? thread.title : 'Новый разбор';
+  // подпись Garmin у названия разбора, открытого у пробежки (решение 4)
+  document.getElementById('ai-title-badge').innerHTML =
+    thread ? aiGarminBadgeHtml(thread.run_attribution, thread.run_id) : '';
   document.getElementById('ai-usage').textContent =
     usage ? `сегодня ${usage.count} из ${usage.limit}` : '';
   document.getElementById('ai-focus').innerHTML = thread && thread.run_id
-    ? aiRunChipHtml(thread.run_id, 'открыть тренировку') : '';
+    ? aiRunChipHtml(thread.run_id, 'открыть тренировку', '') : '';
   // #82: краткое содержание разбора, которое модель ведёт в каждом ответе
   const remembered = [...messages].reverse().find(m => m.role === 'ai' && m.thread_summary);
   document.getElementById('ai-summary').style.display = remembered ? '' : 'none';
