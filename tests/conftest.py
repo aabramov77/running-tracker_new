@@ -7,7 +7,9 @@ fitparse and httpx ARE installed and used for real.
 """
 import json
 import sys
+import threading
 import types
+from datetime import datetime as _real_datetime
 from pathlib import Path
 
 import pytest
@@ -327,6 +329,54 @@ def _offline_weather(monkeypatch):
     monkeypatch.setattr(weather, "_http_get", offline)
     weather._forecast_cache.clear()
     weather._geocode_cache.clear()
+    yield
+
+
+# ── Строго растущие часы в тестах (change stable-test-clock) ──────────────────
+# Порядок разборов и реплик ИИ-тренера определяется временем в начале их
+# идентификаторов, а часы Windows дают одно и то же значение тысячам вызовов
+# подряд. Отсюда случайные падения трёх тестов (proposal.md): разборы, созданные
+# один за другим, получают одно время, и порядок решает случайный хвост id.
+
+_CLOCK_LOCK = threading.Lock()
+_CLOCK_STATE = None
+
+
+def clock_source():
+    """Исходное время тестовых часов — настоящее. Тест, которому нужны
+    остановленные часы, подменяет эту функцию (design, решение 2)."""
+    return _real_datetime.utcnow()
+
+
+class GrowingDatetime(_real_datetime):
+    """datetime с utcnow(), который не стоит и не идёт назад: значение не
+    меньше прошлого + 1 микросекунда (design, решение 1). Дата и время
+    остаются настоящими. Прошлое значение защищено блокировкой: недели
+    черновика плана строятся в нескольких потоках."""
+
+    @classmethod
+    def utcnow(cls):
+        global _CLOCK_STATE
+        with _CLOCK_LOCK:
+            now = clock_source()
+            if _CLOCK_STATE is not None and now <= _CLOCK_STATE:
+                now = _CLOCK_STATE + _real_datetime.resolution
+            _CLOCK_STATE = now
+        return cls(now.year, now.month, now.day, now.hour, now.minute,
+                   now.second, now.microsecond)
+
+
+@pytest.fixture(autouse=True)
+def growing_test_clock(monkeypatch):
+    """Подмена часов только в модулях, дающих идентификаторы разборов и реплик
+    ИИ-тренера (design, решение 3): с часами, идущими шагом в секунду во всех
+    остальных, падали только три теста из proposal.md. Поверх фикстуры тест
+    может поставить свои остановленные часы, как
+    test_ids_keep_growing_even_when_the_clock_does_not."""
+    import ai_coach_store
+    import gcs_store
+    monkeypatch.setattr(ai_coach_store, "datetime", GrowingDatetime)
+    monkeypatch.setattr(gcs_store, "datetime", GrowingDatetime)
     yield
 
 
