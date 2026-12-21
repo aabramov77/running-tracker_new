@@ -4863,18 +4863,24 @@ function aiRunLabel(r) {
 // Метка прикреплённой пробежки. Подпись приходит с сервера снимком, поэтому
 // видна и после того, как пробежку скрыли; тогда клик просто ничего не откроет.
 function aiRunChipHtml(runId, title, attribution) {
-  const badge = aiGarminBadgeHtml(attribution, runId);
-  return `<span class="ai-chip" onclick="showRunDetail(${Number(runId)})">📎 ${escapeHtml(title)}${badge ? ' ' + badge : ''}</span>`;
+  return `<span class="ai-chip" onclick="showRunDetail(${Number(runId)})">📎 ${escapeHtml(title)}${aiGarminBadgeHtml(attribution, runId)}</span>`;
 }
 
 // Подпись «Garmin [модель]» у пробежки у ИИ-тренера (garmin-attribution-
 // coach-runs, решение 4): снимок run_attribution с сервера, а у старых записей
-// без него — пробежка из журнала по run_id, пока она не скрыта.
+// без него — пробежка из журнала по run_id, пока она не скрыта. Пробел перед
+// подписью — часть бейджа: название никогда не сливается с подписью.
+// attribution='' — подписи нет и запасной путь не нужен (плашка «открыть
+// тренировку» дублирует подпись из заголовка); undefined — старая запись без
+// снимка, подпись берём из журнала.
 function aiGarminBadgeHtml(attribution, runId) {
-  if (typeof attribution === 'string' && attribution.trim())
-    return `<span class="garmin-badge" title="Данные получены из Garmin Connect">${escapeHtml(attribution)}</span>`;
+  if (attribution !== undefined) {
+    return typeof attribution === 'string' && attribution.trim()
+      ? ` <span class="garmin-badge" title="Данные получены из Garmin Connect">${escapeHtml(attribution)}</span>`
+      : '';
+  }
   const run = runId != null ? runs.find(r => r.id === Number(runId)) : null;
-  return isGarminRun(run) ? garminBadgeHtml(run) : '';
+  return isGarminRun(run) ? ` ${garminBadgeHtml(run)}` : '';
 }
 
 // Карточка правок плана под ответом тренера. Сам план она не меняет: это
@@ -5059,7 +5065,7 @@ function aiRender(scrollToEnd = true) {
   document.getElementById('ai-usage').textContent =
     usage ? `сегодня ${usage.count} из ${usage.limit}` : '';
   document.getElementById('ai-focus').innerHTML = thread && thread.run_id
-    ? aiRunChipHtml(thread.run_id, 'открыть тренировку') : '';
+    ? aiRunChipHtml(thread.run_id, 'открыть тренировку', '') : '';
   // #82: краткое содержание разбора, которое модель ведёт в каждом ответе
   const remembered = [...messages].reverse().find(m => m.role === 'ai' && m.thread_summary);
   document.getElementById('ai-summary').style.display = remembered ? '' : 'none';
