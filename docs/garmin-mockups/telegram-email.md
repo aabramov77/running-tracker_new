@@ -5,17 +5,12 @@
 - **Attachments:** Telegram screenshots (3 PNG): a reply with the Garmin
   data line, `/last` on a Garmin run, the «Telegram» block in the profile
 
-Before sending:
-- release the Garmin device attribution in `/last` to production (done on dev
-  2026-12-21, change `garmin-attribution-coach-runs`);
-- screenshots: from dev with `TELEGRAM_GARMIN_DEV=on` (the bot there is
-  operator-only); if they show a different watch model, change the example
-  in the text;
-- fill in the Client ID when sending: the same as in the previous notice; it
-  is not kept in the public repository.
+**Sent by the owner on 2026-12-21.** The Client ID was filled in when sending;
+it is not kept in the public repository. Screenshots were taken on dev and are
+not stored here.
 
-`TELEGRAM_GARMIN_PROD=on` — no earlier than 30 days after sending
-(agreement §6.6). Previous notice (web app, 2026-12-15): [`email.md`](email.md).
+`TELEGRAM_GARMIN_PROD=on` — no earlier than 2027-01-20 (30 days after sending,
+agreement §6.6). Previous notice (web app, 2026-12-15): [`email.md`](email.md).
 
 ---
 
