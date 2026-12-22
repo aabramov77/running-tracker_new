@@ -23,13 +23,14 @@ openspec/
 tests/
 pytest.ini
 
-# Служебное: git, хуки, CI, настройки и worktree'и Claude Code
+# Служебное: git, хуки, CI, настройки и worktree'и Claude Code, скиллы OpenSpec
 .git/
 .gitignore
 .gcloudignore
 .githooks/
 .github/
 .claude/
+.agents/
 
 # Личные файлы, которые могут лежать в рабочей копии (в CI их нет,
 # но при ручном деплое из локальной папки они ушли бы в образ)

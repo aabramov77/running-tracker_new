@@ -6,6 +6,12 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "8787"],
       "port": 8787
+    },
+    {
+      "name": "ux-demo",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["tests/demo/ux_demo_server.py", "--port", "8788"],
+      "port": 8788
     }
   ]
 }
