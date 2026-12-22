@@ -72,5 +72,5 @@
 ## Workflow follow-up
 
 - Обновить карточку `docs/tickets/105-analytics-platform.md`: ссылки на PR, статус.
-- `/opsx:archive analytics-platform` после проверки отчётов; требования переедут в `openspec/specs/analytics-*`.
+- `/openspec-archive-change analytics-platform` после проверки отчётов; требования переедут в `openspec/specs/analytics-*`.
 - Финальный PR `Dev → main` с архивом change и `Closes #105`.

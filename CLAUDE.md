@@ -36,15 +36,15 @@
 С 2026-12-18 зоны ответственности разделены между моделями.
 
 **Claude Code — спецификации, ревью, архивация.** Его задачи:
-- готовить OpenSpec changes (`/opsx:propose`, `/opsx:update`), а для фич ещё
+- готовить OpenSpec changes (`/openspec-propose`, `/openspec-update-change`), а для фич ещё
   issue и карточку тикета;
 - проводить ревью кода, который написал агент-разработчик: сверять с
   change (`tasks.md`, `design.md`, дельты `specs/`), GCS Data Storage
   Policy, тестами. Результат ревью — замечания; сам он их не исправляет;
-- архивировать change (`/opsx:archive`) после проверки на dev-стенде.
+- архивировать change (`/openspec-archive-change`) после проверки на dev-стенде.
 
 Работа Claude Code заканчивается на согласовании change с пользователем:
-он не предлагает реализацию и не запускает `/opsx:apply`. Код пишет только
+он не предлагает реализацию и не запускает `/openspec-apply-change`. Код пишет только
 по явной команде пользователя на этот раз («реализуй сам», «сделай ты»);
 такое разрешение не распространяется на следующие changes.
 
@@ -58,23 +58,27 @@
 правки — реализуется только через Spec-Driven Development в OpenSpec.**
 Код без активного OpenSpec change не пишется.
 
-1. **Propose** (`/opsx:propose`): создать change в `openspec/changes/<имя>/` —
+Скиллы OpenSpec (с 2.x) ставятся глобально, не в репозиторий: на новой
+машине — `npm install -g @fission-ai/openspec` и в корне проекта
+`openspec init --scope global --tools claude`.
+
+1. **Propose** (`/openspec-propose`): создать change в `openspec/changes/<имя>/` —
    `proposal.md`, `design.md` (если нужны технические решения), дельты
    спецификаций в `specs/`, `tasks.md`. Правила оформления — в
    `openspec/config.yaml` (артефакты на русском, заголовки OpenSpec и
    SHALL/MUST — на английском). Если есть тикет — ссылка на `#N` в
    `proposal.md`.
 2. **Ревью**: пользователь читает change; замечания — правка артефактов
-   (`/opsx:update`), не код.
-3. **Apply** (`/opsx:apply`): выполняет агент-разработчик (`AGENTS.md`),
+   (`/openspec-update-change`), не код.
+3. **Apply** (`/openspec-apply-change`): выполняет агент-разработчик (`AGENTS.md`),
    только после явной команды пользователя («реализуй», «приступай»).
    Задачи из `tasks.md` отмечаются по мере выполнения; отступление от
    плана — сначала правка артефактов, потом код.
 4. **Ревью кода**: Claude Code проверяет реализацию по change и выдаёт
    замечания; агент-разработчик их исправляет, затем — повторное ревью.
    Если замечание требует изменить план — сначала правка артефактов
-   (`/opsx:update`, Claude Code), потом код.
-5. **Archive** (`/opsx:archive`): Claude Code, после проверки пользователем
+   (`/openspec-update-change`, Claude Code), потом код.
+5. **Archive** (`/openspec-archive-change`): Claude Code, после проверки пользователем
    на dev-стенде — требования переезжают в `openspec/specs/`, change — в
    `openspec/changes/archive/`. Затем PR `Dev → main`.
 
