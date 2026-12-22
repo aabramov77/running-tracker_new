@@ -13,6 +13,7 @@ context: |
   каждая правка — новая версия, удаление — логическое (подробно в CLAUDE.md).
   Фичи ведутся GitHub Issues в aabramov77/running-tracker_new; изменения
   идут через ветку Dev, в main — только merge из Dev.
+skillsScope: project
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.

@@ -58,9 +58,10 @@
 правки — реализуется только через Spec-Driven Development в OpenSpec.**
 Код без активного OpenSpec change не пишется.
 
-Скиллы OpenSpec (с 2.x) ставятся глобально, не в репозиторий: на новой
-машине — `npm install -g @fission-ai/openspec` и в корне проекта
-`openspec init --scope global --tools claude`.
+Скиллы OpenSpec 2.x лежат в репозитории (`skillsScope: project` в
+`openspec/config.yaml`): `.agents/skills/` и копии в `.claude/skills/`.
+Руками их не править — после обновления CLI (`npm install -g
+@fission-ai/openspec`) их пересоздаёт `openspec update`.
 
 1. **Propose** (`/openspec-propose`): создать change в `openspec/changes/<имя>/` —
    `proposal.md`, `design.md` (если нужны технические решения), дельты
