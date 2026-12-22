@@ -5,8 +5,8 @@
 [#107](https://github.com/aabramov77/running-tracker_new/issues/107)
 (интеграция с Garmin), без отдельного тикета: оба закрыты, правка доводит
 их до правил бренда Garmin. Статус — в карточке
-[`docs/tickets/43-telegram-ai-coach.md`](../../../docs/tickets/43-telegram-ai-coach.md):
-согласован владельцем 2026-12-21, готов к реализации.
+[`docs/tickets/43-telegram-ai-coach.md`](../../../../docs/tickets/43-telegram-ai-coach.md):
+согласован владельцем 2026-12-21.
 
 ## Why
 

@@ -5,7 +5,8 @@
   спека бота — [`openspec/specs/telegram-bot/`](../../openspec/specs/telegram-bot/).
   В change — `proposal.md`, `design.md`, `specs/` (`telegram-bot`, `user-access`,
   `ai-coach-dialog`, `privacy-policy`, `user-help`), `tasks.md`
-- PR: #118 (`Dev → main`, смержен 2026-12-20)
+- PR: #118 (`Dev → main`, смержен 2026-12-20), #119 (документация,
+  2026-12-20), #120 (подпись Garmin, 2026-12-21)
 - Ветка: `Dev`
 - Связано: #107 (Garmin — данные Garmin в боте за флагом `TELEGRAM_GARMIN`),
   #108 (политика конфиденциальности — новая редакция в этом change)
@@ -13,14 +14,20 @@
   (`/new` — следующий); в боте только вопросы, предложения правок
   показываются, применяются на сайте; данные Garmin — за флагом, по
   умолчанию выключен; политика обновляется в этом же change.
-- Garmin: до включения `TELEGRAM_GARMIN` — уведомление Garmin за 30 дней
-  (п. 6.6 соглашения программы) с макетами; отправляет владелец. Текст —
-  [`docs/garmin-mockups/telegram-email.md`](../garmin-mockups/telegram-email.md);
-  до отправки — подпись Garmin в `/last` и скриншоты с dev.
-- Доработка после закрытия: change
-  [`garmin-attribution-coach-runs`](../../openspec/changes/garmin-attribution-coach-runs/)
+- Garmin: уведомление о данных Garmin в боте (п. 6.6 соглашения программы, за
+  30 дней) отправлено владельцем 2026-12-21, текст —
+  [`docs/garmin-mockups/telegram-email.md`](../garmin-mockups/telegram-email.md).
+  До конца срока бот на проде только у владельца (`TELEGRAM_MODE_PROD=admin`)
+  и без данных Garmin — так сказано в письме.
+- [ ] `TELEGRAM_GARMIN_PROD=on` и деплой `main` — не раньше 2027-01-20
+  (30 дней после письма), с учётом ответа Garmin, если он придёт.
+- Доработка после закрытия: change (в архиве с 2026-12-21)
+  [`garmin-attribution-coach-runs`](../../openspec/changes/archive/2026-12-21-garmin-attribution-coach-runs/)
   — подпись «Garmin [модель]» в `/last`, на плашке пробежки и в названии
-  разбора. Согласован владельцем 2026-12-21, готов к реализации.
+  разбора. Код `d37fea3`, исправления по ревью `29348e5`; 12/12 задач;
+  проверено владельцем на dev 2026-12-21 (`runs-api-dev-00065`,
+  `TELEGRAM_GARMIN=on`). PR #120 смержен 2026-12-21, прод —
+  `runs-api-00051`.
 - Статус: change подготовлен и согласован владельцем 2026-12-18 (в том числе
   жирный и списки в ответах бота, `/unlink` без подтверждения, QR-код
   библиотекой из репозитория). Реализация 2026-12-18: группы 1–9 (23 задачи)
@@ -34,9 +41,8 @@
   `dev_runningtracker_bot`): вебхук и команды меню зарегистрированы, привязка
   и ответы бота работают; владелец подтвердил проверку стенда. Все задачи
   выполнены (32/32), change в архиве с 2026-12-20. PR #118 смержен
-  2026-12-20, тикет закрыт; прод — `runs-api-00048`, бот там выключен.
-- Выпуск на проде (владелец, по [`DEPLOY.md`](../../DEPLOY.md), раздел
-  «Telegram»): отдельный бот, секреты `telegram-bot-token-prod` и
-  `telegram-webhook-secret-prod`, очередь `telegram-prod`, переменные
-  `TELEGRAM_BOT_PROD`, `APP_URL_PROD`, `TELEGRAM_MODE_PROD=admin`, деплой,
-  затем вебхук и команды. Без `TELEGRAM_MODE_PROD` бота на проде нет.
+  2026-12-20, тикет закрыт.
+- Прод: бот `runningtracker_bot` включён в режиме `admin` (2026-12-20,
+  по [`DEPLOY.md`](../../DEPLOY.md), раздел «Telegram»): секреты, очередь
+  `telegram-prod`, вебхук и команды меню настроены; владелец подтвердил, что
+  бот отвечает (2026-12-21).
