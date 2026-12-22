@@ -62,6 +62,14 @@ def test_brand_assets_stay_out_of_the_image():
     assert "brand/" in _patterns(".gcloudignore")
 
 
+def test_demo_stand_stays_out_of_the_image():
+    """Демо-стенд UX (change ux-expert-agent): обход входа через Google не
+    должен уехать в образ Cloud Run. tests/ исключает и tests/demo/, поэтому
+    каталог проверяется шаблоном, как brand/ выше."""
+    assert "tests/" in _patterns(".gcloudignore")
+    assert fnmatch("tests/demo/ux_demo_server.py", "tests/*")
+
+
 # ── Деплой: настройки Garmin и Telegram в одной команде (#43, задача 9.1) ─────
 
 WORKFLOW = REPO / ".github" / "workflows" / "deploy-cloudrun.yml"
