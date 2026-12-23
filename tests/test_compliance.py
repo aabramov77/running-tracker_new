@@ -292,7 +292,6 @@ def test_rest_days(text):
     "1 ч кросс",
     "фартлек",               # вообще без чисел
     "разминка 2 км + 6x800 + заминка 2 км",
-    "10 км (5 км в темпе)",  # два числа: 10, а не 15 — не угадываем
 ])
 def test_unparseable_days_are_not_guessed(text):
     """Правдоподобная, но неверная цифра хуже честного «не знаю»."""
@@ -311,9 +310,44 @@ def test_range_takes_the_lower_bound_and_is_marked_inexact(text, low):
     assert c.parse_planned_day(text) == {"kind": c.KM, "km": low, "exact": False}
 
 
-def test_range_with_intervals_stays_unparsed():
-    """«6–8 км + 4×80» — интервалы съедают любую попытку посчитать объём."""
-    assert c.parse_planned_day("6–8 км очень легко + 4×80")["kind"] == c.UNPARSED
+@pytest.mark.parametrize("text,km,exact", [
+    ("10 км (5 км в темпе)", 10, True),
+    ("(10 км легко)", 10, True),
+    ("6–8 км очень легко + 4×80", 6, False),
+    ("13 км: 3 км разм., 4×2 км по 4:38–4:42 (пульс 162–168), пауза 2:00, заминка + сила", 13, True),
+    ("17 км легко, последние 3 км по 5:50–6:05", 17, True),
+    ("7 км легко + 4×20 с", 7, False),
+    ("3 км разминка + 3×1 км по 4:30 + 2 км заминка", 3, False),
+    ("10 км фартлек: 6×30 с + сила", 10, True),
+    ("10 км легко 6:05–6:20 + сила", 10, True),
+    ("10 км, из них 3–4 км по 4:44", 10, True),
+    ("18 км: 8 км легко + 3×3 км", 18, True),
+    ("10 км легко + 5 км в темпе", 10, False),
+    ("Длительная 11 км (70–75 мин)", 11, True),
+    ("отдых или 3 км трусцой", 3, True),
+])
+def test_day_volume(text, km, exact):
+    assert c.parse_planned_day(text) == dict(kind=c.KM, km=km, exact=exact)
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("ОФП 35 мин + плиометрика", c.CROSS), ("Прогулка 60 мин", c.CROSS),
+    ("ОФП + 40 мин легко", c.UNPARSED), ("Отдых / перелёт", c.REST),
+    ("интервалы 6×800 м", c.UNPARSED),
+])
+def test_no_distance(text, kind):
+    assert c.parse_planned_day(text)["kind"] == kind
+
+
+def test_cross_week():
+    monday = date(2026, 12, 14)
+    week = dict(mon="ОФП 40 мин", tue="10 км", wed="12 км")
+    runs = {date(2026, 12, 15): [{"dist": 10}], date(2026, 12, 16): [{"dist": 12}]}
+    w = c.week_compliance(week, monday, runs)
+    assert w["days"][0]["status"] == c.EMPTY and w["planned_sessions"] == 2
+    assert w["unparsed"] == w["missed"] == 0 and w["pct"] == 100
+    runs[monday] = [{"dist": 2}]
+    assert c.week_compliance(week, monday, runs)["days"][0]["status"] == c.EXTRA
 
 
 def test_reversed_range_is_not_trusted():
@@ -326,9 +360,9 @@ def test_inexact_week_reports_a_lower_bound_without_percentage():
             "wed": "6–8 км очень легко + 4×80", "thu": "СТАРТ 10 км",
             "sat": "14–16 км легко, пульс до 150"}
     result = c.week_compliance(week, date(2026, 5, 25), {})
-    assert result["planned_km"] == 32.0      # 8 + 10 + 14 (нижняя граница)
-    assert result["unparsed"] == 2
-    assert result["approx"] == 1
+    assert result["planned_km"] == 38.0
+    assert result["unparsed"] == 1
+    assert result["approx"] == 2
     assert result["complete"] is False
     assert result["pct"] is None and result["delta_km"] is None
 

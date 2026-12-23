@@ -274,6 +274,8 @@ def current_week_idx(plan_start=None, weeks_count=0, today=None, weeks=None):
 # ── Разбор планового дня ─────────────────────────────────────────────────────
 
 REST = "rest"
+CROSS = "cross"
+_CROSS_RE = re.compile(r"^(?:офп\b|сфп\b|силов|сила\b|растяж|йог|мобильн|плиометр|вело|плаван|прогул)", re.I)
 KM = "km"
 UNPARSED = "unparsed"
 
@@ -303,7 +305,7 @@ def _to_km(text):
 
 
 def parse_planned_day(text):
-    """Ячейка дня плана → {"kind": rest|km|unparsed, "km", "exact"}.
+    """Ячейка дня плана → {"kind": rest|cross|km|unparsed, "km", "exact"}.
 
     `km` — это всегда **нижняя граница** планового объёма ячейки, а `exact`
     говорит, точна ли она. Отсюда единый и честный смысл у суммы за неделю:
@@ -314,12 +316,32 @@ def parse_planned_day(text):
     им. Догадываться об объёме интервалов — тоже: «3×1 км» без разминки и
     заминки не километраж тренировки.
 
-    Несколько отдельных чисел с «км» дают unparsed: «10 км (5 км в темпе)» —
-    это 10, а не 15, и отличить такое от «2 км + 2 км» разбором текста нельзя.
+    В начале ячейки может стоять общий объём с разбивкой на отрезки.
     """
-    raw = (text or "").strip()
-    if not raw or raw.lower() in _REST_WORDS:
+    text = (text or "").lower()
+    outside = re.sub(r"\([^()]*\)", " ", text).strip()
+    raw = " ".join((outside or re.sub(r"[()]", " ", text)).split())
+    no_km = not re.search(r"(?:км|km)\b", raw)
+    if not raw or raw in _REST_WORDS or (no_km and re.match(r"(?:отдых|полный отдых|выходной)\b", raw)):
         return {"kind": REST, "km": None, "exact": True}
+    if no_km and all(_CROSS_RE.match(p.strip()) for p in raw.split("+")):
+        return {"kind": CROSS, "km": None, "exact": True}
+
+    span = _RANGE_RE.match(raw)
+    if span:
+        low, high = map(_to_km, span.groups())
+        if low <= high:
+            return {"kind": KM, "km": low, "exact": False}
+        return {"kind": UNPARSED, "km": None, "exact": False}
+    start = _KM_RE.match(raw)
+    if start:
+        tail = raw[start.end():].strip()
+        first, _, extra = tail.partition("+")
+        breakdown = re.match(r"[^,+]*:(?!\d)", tail)
+        part = re.search(r"последн|из них|перв|в середине|в конце", first)
+        added = re.search(r"\d", extra) or re.match(r"разм|замин", first) or (
+            not part and (_KM_RE.search(first) or _INTERVAL_RE.search(first)))
+        return {"kind": KM, "km": _to_km(start[1]), "exact": bool(breakdown or not added)}
 
     # Интервалы и длительности идут до разбора чисел: в такой ячейке любое
     # найденное число описывает отрезок, а не объём тренировки.
@@ -374,14 +396,18 @@ def workout_kind(text):
     последние 3 в темпе» остаётся длительной — её не уводят в манеж.
     """
     parsed = parse_planned_day(text)
-    if parsed["kind"] == REST:
+    if parsed["kind"] in (REST, CROSS):
         return WORKOUT_REST
     raw = text.strip()
     if _RACE_RE.search(raw):
         return WORKOUT_RACE
-    if _LONG_RE.search(raw) or (parsed["km"] or 0) >= LONG_RUN_KM:
+    if _LONG_RE.search(raw):
         return WORKOUT_LONG
-    if _INTERVAL_RE.search(raw) or _QUALITY_RE.search(raw):
+    if _INTERVAL_RE.search(re.sub(r"\([^()]*\)", "", raw)):
+        return WORKOUT_QUALITY
+    if (parsed["km"] or 0) >= LONG_RUN_KM:
+        return WORKOUT_LONG
+    if _QUALITY_RE.search(raw):
         return WORKOUT_QUALITY
     return WORKOUT_EASY
 

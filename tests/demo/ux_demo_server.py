@@ -28,7 +28,7 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, unquote, urlsplit
 
 DEMO_DIR = Path(__file__).resolve().parent
@@ -64,6 +64,45 @@ STATIC_FILES = {
 GOOGLE_SCRIPT = '<script src="https://accounts.google.com/gsi/client" async defer></script>'
 
 FAVICON = b"\x00\x00\x01\x00\x01\x00\x01\x01\x00\x00\x01\x00\x18\x00"
+
+# ── Макеты UI (change ui-expert-agent, design, решение 5) ────────────────────
+
+MOCKUPS_PREFIX = "/docs/ui/mockups"
+# Каталог макетов рабочей копии; --mockups стенда его переопределяет.
+MOCKUPS_DIR = REPO / "docs" / "ui" / "mockups"
+
+MOCKUP_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+}
+
+NO_MOCKUP = (404, "нет такого файла в макетах", "text/plain; charset=utf-8")
+
+
+def serve_mockups(request_path, root=None):
+    """Файл макета: (код, байты, content_type) для GET /docs/ui/mockups/….
+
+    Файл читается с диска при каждом запросе: правка видна после обновления
+    страницы без перезапуска стенда (спека ux-demo-stand, «Макеты на
+    стенде»). Разрешены только файлы .html, .css, .svg и .png внутри
+    каталога макетов; каталоги, список файлов и выход наружу — 404.
+    Адрес совпадает с путём в репозитории, поэтому ссылка макета на
+    ../../../../style.css работает и на стенде, и на GitHub Pages.
+    """
+    rel = request_path[len(MOCKUPS_PREFIX):]
+    parts = [p for p in PurePosixPath(rel.lstrip("/")).parts if p != "."]
+    if not parts or "\\" in rel or ".." in parts:
+        return NO_MOCKUP
+    base = Path(root or MOCKUPS_DIR).resolve()
+    resolved = base.joinpath(*parts).resolve()
+    if resolved == base or base not in resolved.parents or not resolved.is_file():
+        return NO_MOCKUP
+    content_type = MOCKUP_TYPES.get(resolved.suffix.lower())
+    if content_type is None:
+        return NO_MOCKUP
+    return 200, resolved.read_bytes(), content_type
 
 
 # ── Чистые функции: тесты используют их без остальной обвязки ────────────────
@@ -415,6 +454,9 @@ class DemoHandler(BaseHTTPRequestHandler):
             return self._chooser(query)
         if path in STATIC_FILES:
             return self._static(path)
+        if path == MOCKUPS_PREFIX or path.startswith(MOCKUPS_PREFIX + "/"):
+            code, payload, content_type = serve_mockups(path)
+            return self._send(code, payload, content_type)
         if path == "/favicon.ico":
             return self._send(200, FAVICON, "image/x-icon")
         self._send(404, "нет такого файла на стенде", "text/plain; charset=utf-8")
@@ -519,6 +561,8 @@ def startup(argv=None):
                         help=f"порт (по умолчанию {DEFAULT_PORT}, 0 — свободный)")
     parser.add_argument("--app", default=None,
                         help="путь к app.js вместо файла репозитория (для тестов)")
+    parser.add_argument("--mockups", default=None,
+                        help="каталог макетов вместо docs/ui/mockups (для тестов)")
     args = parser.parse_args(argv)
 
     # Проверка обеих подмен ещё до запуска: без них стенд бесполезен, а молча
@@ -529,6 +573,9 @@ def startup(argv=None):
     strip_google_script(INDEX_HTML.read_text(encoding="utf-8"))
 
     install_network_guard()
+    if args.mockups:
+        global MOCKUPS_DIR
+        MOCKUPS_DIR = Path(args.mockups).resolve()
     import ux_demo_data
     runtime = DemoRuntime(ux_demo_data.ACCOUNTS, app_path=args.app)
     runtime.prepare()

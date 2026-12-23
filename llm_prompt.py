@@ -5,10 +5,12 @@
 изменяемая часть кода вокруг ИИ, и держать её отдельно дешевле.
 """
 from datetime import datetime
+from compliance import MISSED, parse_planned_day
 
 from domain import (DIST_LABEL_KM, FEEL_LABELS, MEMORY_FACTS_MAX, MEMORY_KIND_LABELS,
                     MEMORY_OPS_MAX, MEMORY_TEXT_MAX, PLAN_DAYS, PLAN_PHASE_LABELS,
                     SEX_LABELS, TYPE_LABELS)
+from run_structure import deviation, planned_reps, repeats, segments
 from weather import deg
 
 def plural_ru(number, one, few, many):
@@ -173,7 +175,7 @@ def _week_days_str(week):
     parts = [f"{label}={week.get(field)}" for field, label in PLAN_DAYS if week.get(field)]
     return "; ".join(parts) if parts else "(пусто)"
 
-def format_compliance_block(compliance):
+def format_compliance_block(compliance, today=None):
     """Выполнение плана по неделям (#41).
 
     Плановый объём подаётся как «не меньше N» там, где точнее из текста не
@@ -183,6 +185,8 @@ def format_compliance_block(compliance):
     if not compliance or not compliance.get("weeks"):
         return []
 
+    today = str(today or datetime.utcnow().date())
+    day_names = dict(PLAN_DAYS)
     lines = ["Выполнение плана по неделям (план / факт):"]
     for week in compliance["weeks"]:
         planned = week["planned_km"]
@@ -196,7 +200,15 @@ def format_compliance_block(compliance):
         parts = [f"  - неделя {week['idx'] + 1} ({week['start']}–{week['end']}): "
                  f"{plan_str}, факт {week['actual_km']:g} км{tail}"]
         marks = []
-        if week["missed"]:
+        if "days" in week:
+            pending = [d for d in week["days"] if d["status"] == MISSED]
+            past = [f"{day_names[d['field']]} {d['date'][8:10]}.{d['date'][5:7]} «{d['planned_text']}»"
+                    for d in pending if d["date"] < today]
+            if past:
+                marks.append("пропущено: " + "; ".join(past))
+            if week["start"] <= today <= week["end"]:
+                marks.append(f"впереди тренировок: {len(pending) - len(past)}")
+        elif week["missed"]:
             marks.append(f"пропущено дней: {week['missed']}")
         if week["extra"]:
             marks.append(f"вне плана: {week['extra']}")
@@ -397,7 +409,8 @@ def format_context_for_llm(ctx):
     if race.get("target_time"):
         goal_bits.append(f"цель {race['target_time']}")
     lines.append("Цель: " + (", ".join(goal_bits) if goal_bits else "не задана"))
-    lines.append(f"Сегодня: {datetime.utcnow().date().isoformat()}")
+    today = ctx.get("today") or datetime.utcnow().date().isoformat()
+    lines.append(f"Сегодня: {today}")
     total = ctx.get("weeks_total") or 0
     lines.append(f"Текущая неделя плана: {ctx['week_idx'] + 1}"
                  + (f" из {total}" if total else ""))
@@ -419,7 +432,7 @@ def format_context_for_llm(ctx):
         lines.append("")
         lines.extend(weather_block)
 
-    compliance_block = format_compliance_block(ctx.get("compliance"))
+    compliance_block = format_compliance_block(ctx.get("compliance"), today)
     if compliance_block:
         lines.append("")
         lines.extend(compliance_block)
@@ -440,6 +453,8 @@ def format_context_for_llm(ctx):
         t = TYPE_LABELS.get(r.get("type"), r.get("type", ""))
         feel = FEEL_LABELS.get(r.get("feel"), "")
         parts = [r.get("date", "?"), t, f"{r.get('dist', '?')}км"]
+        if r.get("indoor"):
+            parts.append("дорожка" if r["indoor"] == "treadmill" else "в помещении")
         if r.get("_plan"): parts.append(f"[{r['_plan']}]")
         if r.get("time"): parts.append(r["time"])
         if r.get("pace"): parts.append(f"темп {r['pace']}/км")
@@ -449,7 +464,17 @@ def format_context_for_llm(ctx):
         if r.get("total_ascent_m"): parts.append(f"набор {r['total_ascent_m']}м")
         if feel: parts.append(f"ощ:{feel}")
         line = "  - " + " ".join(parts)
-        if r.get("_lap_paces"):
+        if r.get("_repeats"):
+            work = r["_repeats"]
+            short = [s["duration_sec"] for s in work if s["duration_sec"] < 30]
+            work = [s for s in work if s["duration_sec"] >= 30]
+            if work:
+                line += "\n    повторы: " + _series([s["dist_km"] for s in work], "км")
+                line += ", темп " + ", ".join(_mmss(s["pace"]) if s["pace"] else "—" for s in work)
+                line += ", пульс " + ", ".join(str(s["avg_hr"] or "—") for s in work)
+            if short:
+                line += "\n    ускорения: " + _series(short, "с")
+        elif r.get("_lap_paces"):
             line += f"\n    лапы: {r['_lap_paces']}"
         if r.get("_hr_drift_pct") is not None:
             d = r["_hr_drift_pct"]
@@ -474,7 +499,8 @@ def format_context_for_llm(ctx):
         ap = h["avg_pace_min_per_km"]
         m = int(ap); s = round((ap - m) * 60)
         lines.append(f"  - средний темп за 14 тренировок: {m}:{s:02d}/км")
-    lines.append(f"  - тяжёлых/плохих тренировок: {h['hard_or_bad_count']}")
+    rated = h.get("feel_count", sum(bool(r.get("feel")) for r in ctx["last_runs"]))
+    lines.append(f"  - тяжёлых или плохих: {h['hard_or_bad_count']} из {rated} с указанным самочувствием")
     lines.append(f"  - суммарно: {h['total_km_last_14']} км")
 
     return "\n".join(lines)
@@ -510,7 +536,7 @@ _COACH_CORE = """Стиль:
 Правила:
 - Опирайся на данные спортсмена ниже. Если для вывода данных не хватает — скажи об этом прямо и спроси недостающее, не додумывай цифры. То, что в данных уже есть, не переспрашивай.
 - Учитывай профиль: возраст, пульсовые показатели, ограничения по здоровью и дни, доступные для тренировок. Не предлагай тренировки в недоступные дни. Оценочные значения помечены явно — не выдавай их за измеренные.
-- По тренировкам у тебя есть темп, средний и максимальный пульс, каденс, набор высоты, круги, дрейф пульса, время в пульсовых зонах, недельная нагрузка по темпу (rTSS) и по пульсу (TRIMP) с отношением к обычной, цена работы, помесячная история за год, ощущения и заметки спортсмена. Других показателей часов (HRV, training effect, время восстановления, готовность к тренировке и т. п.) в данных нет: учитывай их, только если спортсмен сам о них написал, и не требуй их.
+- По тренировкам у тебя есть темп, средний и максимальный пульс, каденс, набор высоты, круги, отрезки по шагам часов, цель повторов и отклонения от неё, отметка о беге в помещении, дрейф пульса на ровных пробежках, время в пульсовых зонах, недельная нагрузка по темпу (rTSS) и по пульсу (TRIMP) с отношением к обычной, цена работы, помесячная история за год, самочувствие (может быть не указано) и заметки спортсмена. Других показателей часов (HRV, training effect, время восстановления, готовность к тренировке и т. п.) в данных нет: учитывай их, только если спортсмен сам о них написал, и не требуй их.
 - Жару, ветер, недосып и стресс учитывай по заметкам спортсмена, рельеф — по набору высоты. Если тренировка вышла заметно хуже ожидаемого без видимой причины — спроси о них.
 - Прогноз погоды на ближайшие дни, если он есть в данных, учитывай в советах о месте и времени тренировки. При опасной погоде (гроза, гололёд, сильный мороз или жара) предложи провести тренировку в помещении или переставить её на другой день — с учётом доступных дней.
 - Ты не врач и диагнозов не ставишь. При жалобах на боль или тревожных симптомах советуй снизить нагрузку и обратиться к специалисту.
@@ -593,6 +619,10 @@ def format_plan_window(window):
         phase = PLAN_PHASE_LABELS.get(week.get("phase"), week.get("phase") or "")
         head = f"Неделя {week['week']}" + (" (текущая)" if week.get("current") else "")
         head += f", {week['start']} – {week['end']}" + (f", {phase}" if phase else "")
+        cells = [parse_planned_day(day["text"]) for day in week["days"]]
+        km = sum(cell["km"] or 0 for cell in cells)
+        prefix = "" if all(cell["exact"] for cell in cells) else "не меньше "
+        head += f", объём {prefix}{km:g} км"
         lines.append(head)
         for day in week["days"]:
             past = " (прошёл, менять нельзя)" if day["past"] else ""
@@ -621,6 +651,80 @@ def _lap_line(lap):
     return f"  {lap.get('lap', '?')}: " + ", ".join(parts)
 
 
+def _series(values, unit):
+    if len(set(values)) == 1:
+        return f"{len(values)}×{values[0]:g} {unit}"
+    return ", ".join(f"{v:g}" for v in values) + " " + unit
+
+
+def _segment_text(part, indoor, goal):
+    fields = [f"{part['dist_km']:g} км за {_mmss(part['duration_sec'])}"]
+    for metric, key, label in (("pace", "pace", "темп"), ("hr", "avg_hr", "пульс")):
+        value = part[key]
+        if value is None:
+            continue
+        text = f"{_mmss(value)}/км" if metric == "pace" else str(value)
+        if metric == "hr" and part["max_hr"]:
+            text += f"/{part['max_hr']}"
+        if goal and (metric == "hr" or not indoor):
+            diff = deviation(value, goal[metric], metric)
+            if diff:
+                text += f" ({diff})"
+        fields.append(label + " " + text)
+    laps = part["laps"]
+    if not indoor and part["role"] == "work" and len(laps) > 1:
+        if laps[0].get("pace") and laps[-1].get("pace"):
+            fields.append(f"по кругам {laps[0]['pace']} → {laps[-1]['pace']}")
+    return ", ".join(fields)
+
+
+def _segment_lines(laps, indoor, plan_text):
+    parts = segments({"laps": laps})
+    if not parts:
+        return []
+    reps = repeats(parts)
+    short = [s for s in reps if s["duration_sec"] < 30]
+    count = len(reps) - len(short)
+    goal = planned_reps(plan_text)
+    if goal and count > goal["count"]:
+        goal = None
+    lines = ["Отрезки (по шагам тренировки на часах):"]
+    names = {"warmup": "разминка", "work": "работа", "cooldown": "заминка"}
+    number = 0
+    pending = iter(reps)
+    next_rep = next(pending, None)
+    pauses = []
+    for part in parts:
+        role = part["role"]
+        if role in ("rest", "recovery"):
+            if next_rep is not None and next_rep is not reps[0]:
+                pauses.append(part["duration_sec"])
+            else:
+                lines.append("  отдых: " + _mmss(part["duration_sec"]))
+        elif part is next_rep:
+            next_rep = next(pending, None)
+            if part["duration_sec"] >= 30 and not number:
+                head = f"  повторов {count}"
+                if goal:
+                    head += f" из {goal['count']}"
+                    for key, label, fmt in (("pace", "темп", _mmss), ("hr", "пульс", str)):
+                        if goal[key]:
+                            head += f", цель ({label}): " + "–".join(map(fmt, dict.fromkeys(goal[key])))
+                lines.append(head)
+            if part["duration_sec"] >= 30:
+                number += 1
+                lines.append(f"    {number}: " + _segment_text(part, indoor, goal))
+            elif part is short[0]:
+                lines.append("  ускорения: " + _series([s["duration_sec"] for s in short], "с"))
+        else:
+            lines.append(f"  {names.get(role, 'отрезок')}: " + _segment_text(part, indoor, None))
+        if pauses and next_rep is None:
+            low, high = _mmss(min(pauses)), _mmss(max(pauses))
+            lines.append("  отдых между повторами: " + (low if low == high else f"{low}–{high}"))
+            pauses.clear()
+    return lines
+
+
 def format_run_focus(focus):
     """Подробный блок одной пробежки для разбора (#46).
 
@@ -645,8 +749,18 @@ def format_run_focus(focus):
     lines.append("Сводка: " + ", ".join(summary))
     if FEEL_LABELS.get(run.get("feel")):
         lines.append(f"Ощущения спортсмена: {FEEL_LABELS[run['feel']]}")
+    else:
+        lines.append("Самочувствие: спортсмен не указал")
     if run.get("notes"):
         lines.append(f"Заметки спортсмена: {run['notes']}")
+    indoor = run.get("indoor")
+    if indoor == "treadmill":
+        lines.append("Дорожка: темп и дистанция с часов неточны. Скорость полотна бери из "
+                     "заметок или слов спортсмена, переводи в темп и сравнивай с целью. "
+                     "Если она не названа, спроси один раз за диалог, а темп не оценивай.")
+    elif indoor == "other":
+        lines.append("В помещении: темп и дистанция с часов неточны, ориентируйся на пульс, "
+                     "время и слова спортсмена.")
 
     planned = focus.get("planned")
     if focus.get("unplanned"):
@@ -663,6 +777,8 @@ def format_run_focus(focus):
 
     laps = focus.get("laps") or []
     if laps:
+        text = planned["text"] if planned and not focus.get("unplanned") else ""
+        lines.extend(_segment_lines(laps, indoor, text))
         lines.append("Круги (№: дистанция, время, темп, пульс ср./макс, каденс):")
         lines.extend(_lap_line(lap) for lap in laps[:FOCUS_LAPS_MAX])
         if len(laps) > FOCUS_LAPS_MAX:

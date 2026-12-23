@@ -241,6 +241,28 @@ def test_week_days_str_skips_empty():
 
 # ── FIT parsing ───────────────────────────────────────────────────────────────
 
+@pytest.mark.parametrize("kind,sport,indoor,roles", [
+    ("interval", 0, None, "WwwRwwRwwRwwC"),
+    ("strides", 0, None, "wwRwRwRw"),
+    ("treadmill", 1, "treadmill", "WwRwRwC"),
+    ("treadmill", 45, "other", "WwRwRwC"),
+])
+def test_workout_fit(fit_module, kind, sport, indoor, roles):
+    data = fit_module.parse_fit_file(fit_generator().build_workout(kind, sport))
+    assert data["summary"]["indoor"] == indoor
+    names = dict(W="warmup", w="work", R="recovery", C="cooldown")
+    assert [l["role"] for l in data["laps"]] == [names[r] for r in roles]
+    assert [l["step"] for l in data["laps"]] == [0] + ["WwRC".index(r) for r in roles[1:]]
+
+
+def test_unknown_and_missing_roles(fit_module):
+    assert fit_module._ROLES[4] == "recovery"
+    unknown = fit_module.parse_fit_file(fit_generator().build_workout(intensity=99))
+    old = fit_module.parse_fit_file(SYNTHETIC_FIT.read_bytes())
+    for lap in [unknown["laps"][1], *old["laps"]]:
+        assert lap["role"] is lap["step"] is None
+
+
 def test_parse_synthetic_fit_summary_and_cadence(fit_module):
     """Runs everywhere (incl. CI) — uses the committed synthetic GPS-free fixture.
     Guards the cadence regression: per-leg cadence must be doubled to steps/min."""

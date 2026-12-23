@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
 import gcp_rest
+from run_structure import repeats, segments, steady
 from config import (ADMIN_EMAILS, BUCKET_NAME,
                     LLM_CONFIG_MANIFEST, LLM_KEY_SECRET,
                     MAX_PENDING, REGISTRY_TTL_SEC, USERS_REGISTRY)
@@ -174,7 +175,10 @@ def clean_run(raw, plans_index):
         errors["dist"] = f"ожидается число больше 0 и не больше {RUN_DIST_MAX_KM}"
 
     for field, allowed, default in (("type", TYPE_LABELS, "easy"),
-                                    ("feel", FEEL_LABELS, "good")):
+                                    ("feel", FEEL_LABELS, None)):
+        if field == "feel" and raw.get(field) in (None, ""):
+            run[field] = None
+            continue
         run[field] = _clean_choice(raw.get(field), allowed, default)
         if run[field] is None:
             errors[field] = "допустимо: " + ", ".join(allowed)
@@ -787,7 +791,7 @@ RUN_FIELDS = ("date", "dist", "type", "time", "pace", "hr", "feel", "notes", "pl
 # Поля из FIT пишет сервер: правка пробежки их не трогает.
 # start_time — время старта сессии FIT (UTC): по нему пробежка из Garmin
 # узнаёт дубль загруженного вручную FIT (#107).
-RUN_FIT_FIELDS = ("details_available", "max_hr", "avg_cadence", "total_ascent_m", "calories",
+RUN_FIT_FIELDS = ("details_available", "max_hr", "avg_cadence", "total_ascent_m", "calories", "indoor",
                   "start_time")
 # Источник пробежки (#107): выставляет сервер при создании пробежки из Garmin,
 # из запроса не берётся, переходит в каждую версию. device — модель устройства
@@ -1117,6 +1121,7 @@ def save_run(bucket, sub, run, fit_token=None, base_version=None, change_reason=
                 return None
             summary = staged["raw"].get("summary", {}) or {}
             snapshot.update(details_available=True, max_hr=summary.get("max_hr"),
+                            indoor=summary.get("indoor"),
                             avg_cadence=summary.get("avg_cadence"),
                             total_ascent_m=summary.get("total_ascent_m"),
                             calories=summary.get("calories"),
@@ -2213,6 +2218,13 @@ def garmin_filtered_runs(runs, garmin_ok):
         garmin
 
 
+def run_for_model(run):
+    copy = dict(run)
+    if run.get("source") == SOURCE_GARMIN and run.get("version") == 1:
+        copy["feel"] = None
+    return copy
+
+
 def build_llm_context(bucket, sub, garmin_ok=True):
     """Собирает компактный богатый контекст для LLM: активный план, последние
     пробежки, нагрузку, историю. garmin_ok=False — без пробежек из Garmin
@@ -2230,7 +2242,7 @@ def build_llm_context(bucket, sub, garmin_ok=True):
     all_runs, garmin_runs = garmin_filtered_runs(read_runs(bucket, sub), garmin_ok)
     active_runs = [r for r in all_runs if not r.get("deleted", False)]
     active_runs.sort(key=lambda r: r.get("date", ""), reverse=True)
-    last_runs = active_runs[:14]
+    last_runs = [run_for_model(r) for r in active_runs[:14]]
     for r in last_runs:
         r["_plan"] = run_plan_mark(plans_index, r.get("plan_id"), plan_id)
 
@@ -2240,8 +2252,14 @@ def build_llm_context(bucket, sub, garmin_ok=True):
             try:
                 details = read_run_details(bucket, sub, r["id"])
                 if details:
-                    r["_lap_paces"] = lap_paces_str(details)
-                    r["_hr_drift_pct"] = compute_hr_drift(details)
+                    work = repeats(segments(details))
+                    if work:
+                        r["_repeats"] = [{k: s[k] for k in ("dist_km", "duration_sec", "pace", "avg_hr")}
+                                         for s in work]
+                    else:
+                        r["_lap_paces"] = lap_paces_str(details)
+                        if steady(details):
+                            r["_hr_drift_pct"] = compute_hr_drift(details)
             except Exception:
                 pass
 
@@ -2302,7 +2320,7 @@ def build_llm_context(bucket, sub, garmin_ok=True):
         except Exception:
             logging.exception("weather: прогноз для контекста ИИ не собран")
 
-    week_idx = current_plan_week_idx(plan_start, len(plan) if plan else 0, weeks=plan)
+    week_idx = current_week_idx(plan_start, len(plan) if plan else 0, today=today, weeks=plan)
     current_week = plan[week_idx] if plan and 0 <= week_idx < len(plan) else None
     next_week = plan[week_idx + 1] if plan and (week_idx + 1) < len(plan) else None
 
@@ -2336,6 +2354,7 @@ def build_llm_context(bucket, sub, garmin_ok=True):
             }
 
     return {
+        "today": today.isoformat(),
         "compliance": compliance,
         "profile": profile,
         "profile_derived": athlete_derived(profile, all_races),
@@ -2358,6 +2377,7 @@ def build_llm_context(bucket, sub, garmin_ok=True):
         "heuristics": {
             "avg_pace_min_per_km": avg_pace,
             "hard_or_bad_count": hard_count,
+            "feel_count": sum(r.get("feel") in FEEL_LABELS for r in last_runs),
             "total_km_last_14": round(total_km, 1),
         },
         # Активных пробежек из Garmin у спортсмена и вошли ли они в контекст (#107)

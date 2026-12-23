@@ -59,6 +59,8 @@ def at_eight(**values):
 @pytest.mark.parametrize("text,kind", [
     ("", c.WORKOUT_REST),
     ("Отдых", c.WORKOUT_REST),
+    ("ОФП 35 мин", c.WORKOUT_REST),
+    ("17 км: 3 км разм., 4×3 км по 4:30, заминка", c.WORKOUT_QUALITY),
     ("6–8 км легко", c.WORKOUT_EASY),
     ("8–10 км средний", c.WORKOUT_EASY),
     ("4 км восстановительный", c.WORKOUT_EASY),

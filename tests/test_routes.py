@@ -12,6 +12,43 @@ import pytest
 from conftest import FakeRequest, put_json
 
 
+def _parse_fit(api, data):
+    from io import BytesIO
+    request = FakeRequest("POST", "/runs/parse-fit")
+    request.files = {"fit": BytesIO(data)}
+    body, code, _ = api(request)
+    assert code == 200
+    return json.loads(body)
+
+
+def test_parse_fit_suggests_type_without_save(api):
+    from conftest import fit_generator
+    assert _parse_fit(api, fit_generator().build_workout())["type"] == "interval"
+    assert json.loads(api(FakeRequest("GET", "/"))[0]) == []
+
+
+@pytest.mark.parametrize("recent,expected", [(10.1, "long"), (15.3, "easy")])
+def test_parse_fit_long_day(api, storage_module, fake_bucket, recent, expected):
+    from conftest import fit_generator
+    storage_module.write_athlete_version(fake_bucket, "u1", {"long_run_day": "sun"})
+    storage_module.save_run(fake_bucket, "u1", dict(id=11, date="2026-12-17", dist=recent))
+    parsed = _parse_fit(api, fit_generator().build_sunday_run())
+    assert (parsed["dist"], parsed["type"]) == (15.2, expected)
+
+
+@pytest.mark.parametrize("failed", ["read_athlete_profile", "read_runs", "guess_type"])
+def test_parse_fit_type_failure(api, patched_api, monkeypatch, caplog, failed):
+    from conftest import fit_generator
+
+    def fail(*args):
+        raise RuntimeError(failed)
+
+    monkeypatch.setattr(patched_api, failed, fail)
+    parsed = _parse_fit(api, fit_generator().build_workout())
+    assert parsed["fit_token"] and parsed["dist"] == 13 and parsed["type"] == "easy"
+    assert "parse-fit: не удалось определить тип" in caplog.text
+
+
 def routes(api_module):
     return api_module.ROUTES
 

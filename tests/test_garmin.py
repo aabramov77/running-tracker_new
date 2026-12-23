@@ -6,7 +6,7 @@
 """
 import json
 
-from conftest import SYNTHETIC_FIT, FakeRequest
+from conftest import SYNTHETIC_FIT, FakeRequest, fit_generator
 
 SUB = "u1"
 RUN = {"id": 1, "date": "2026-11-01", "dist": 10.0, "type": "easy", "time": "55:00",
@@ -712,12 +712,40 @@ def test_running_activity_becomes_a_run(api, storage_module, fake_bucket, gm, mo
     run = _runs(storage_module, fake_bucket)[0]
     assert (run["source"], run["garmin_activity_id"]) == ("garmin", "7001")
     assert (run["date"], run["dist"], run["type"], run["feel"]) == ("2026-05-01", 3.0,
-                                                                   "easy", "good")
+                                                                   "easy", None)
     assert run["details_available"] is True and run["start_time"] == "2026-05-01T06:00:00Z"
     assert run["plan_id"] == "plan-1" and asked == ["2026-05-01"]
     assert storage_module.read_run_details(fake_bucket, SUB, run["id"])["laps"]
     assert not fake_bucket.list_blobs(prefix=garmin_store.GARMIN_INBOX)
     assert not fake_bucket.list_blobs(prefix=f"tmp/garmin/{SUB}/")
+
+
+@pytest.mark.parametrize("recent,expected", [(10.1, "long"), (15.3, "easy")])
+def test_garmin_long_day(api, storage_module, fake_bucket, gm, recent, expected):
+    storage_module.write_athlete_version(fake_bucket, SUB, {"long_run_day": "sun"})
+    storage_module.save_run(fake_bucket, SUB, dict(id=11, date="2026-12-17", dist=recent))
+    gm.client.file = fit_generator().build_sunday_run()
+    _connect(api)
+    _push(api, _file_notice())
+    assert _process_all(fake_bucket) == ["created"]
+    run = next(r for r in _runs(storage_module, fake_bucket) if r.get("source") == "garmin")
+    assert (run["date"], run["dist"], run["type"]) == ("2026-12-20", 15.2, expected)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_garmin_intervals(api, storage_module, fake_bucket, gm, monkeypatch, caplog, fail):
+    import garmin
+    gm.client.file = fit_generator().build_workout("treadmill")
+    if fail:
+        monkeypatch.setattr(garmin, "guess_type", lambda *args: 1 / 0)
+    _connect(api)
+    _push(api, _file_notice())
+    assert _process_all(fake_bucket) == ["created"]
+    run = _runs(storage_module, fake_bucket)[0]
+    assert run["type"] == ("easy" if fail else "interval")
+    assert run["feel"] is None and run["indoor"] == "treadmill"
+    if fail:
+        assert "определить тип" in caplog.text
 
 
 def _with_device(name):
@@ -977,6 +1005,31 @@ def llm(patched_api, fake_bucket, monkeypatch):
 
 def _thread(api):
     return _body(api(FakeRequest("POST", "/ai-coach/threads", {"title": "Разбор"})))["thread"]
+
+
+def test_garmin_intervals_in_coach_prompt(api, patched_api, storage_module, garmin_store_module,
+                                         fake_bucket, gm, llm):
+    cell = "13 км: 3 км разм., 4×2 км по 4:38–4:42 (пульс 162–168), пауза 2:00, заминка"
+    plan = patched_api.create_plan(fake_bucket, SUB, {"race_name": "HM", "plan_start": "2026-11-30"})
+    patched_api.save_plan_weeks(fake_bucket, SUB, plan["id"], [
+        {"w": 1, "start": "30.11", "type": "dev", "tue": cell}], "seed")
+    gm.client.file = fit_generator().build_workout()
+    _connect(api)
+    _push(api, _file_notice())
+    assert _process_all(fake_bucket) == ["created"]
+    run = _runs(storage_module, fake_bucket)[0]
+    assert run["plan_id"] == plan["id"]
+    patched_api.write_llm_config_version(fake_bucket, "anthropic", "claude-test", "sk-test")
+    garmin_store_module.write_consent(fake_bucket, SUB, True, "2026-12-12", "athlete")
+    thread = _thread(api)
+    response = api(FakeRequest("POST", f"/ai-coach/threads/{thread['id']}/messages",
+                               {"text": "Как пробежка?", "run_id": run["id"]}))
+    assert response[1] in (200, 201)
+    prompt, = llm
+    assert "Тренировка 2026-12-01, интервалы" in prompt and "не указал" in prompt
+    assert cell in prompt and "повторов 4 из 4" in prompt
+    assert prompt.count("быстрее цели на 3 с/км") == prompt.count("пульс 167/175 (в цели)") == 4
+    assert all(term not in prompt for term in ("HR-drift:", "Темп по половинам", "ощ:хорошо"))
 
 
 def test_attaching_garmin_run_without_consent_is_409(api, patched_api, storage_module,

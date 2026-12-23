@@ -364,3 +364,122 @@ def test_app_js_without_a_constant_is_refused(tmp_path):
     assert proc.returncode != 0
     output = proc.stderr + proc.stdout
     assert "PROD_API_URL" in output and "не запускается" in output
+
+
+# ── Макеты UI (change ui-expert-agent, задачи 3.1–3.2) ───────────────────────
+
+def _serve_mockups(request_path, root):
+    sys.path.insert(0, str(DEMO))
+    try:
+        import ux_demo_server
+        return ux_demo_server.serve_mockups(request_path, root=root)
+    finally:
+        sys.path.pop(0)
+        sys.modules.pop("ux_demo_server", None)
+
+
+MOCKUP_SAMPLES = {
+    "a.html": b"<html><body>mockup</body></html>",
+    "extra.css": b".mock { color: red }",
+    "icon.svg": b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+    "tile.png": b"\x89PNG fake",
+}
+
+
+def test_mockup_files_are_served_with_their_type(tmp_path):
+    for name, content in MOCKUP_SAMPLES.items():
+        (tmp_path / "2026-01-01-x").mkdir(exist_ok=True)
+        (tmp_path / "2026-01-01-x" / name).write_bytes(content)
+    for name, content in MOCKUP_SAMPLES.items():
+        code, payload, content_type = _serve_mockups(
+            f"/docs/ui/mockups/2026-01-01-x/{name}", tmp_path)
+        assert code == 200, name
+        assert payload == content, name
+        assert name.split(".")[1] in content_type.replace("-", ""), \
+            f"{name}: content_type {content_type}"
+
+
+def test_mockup_is_reread_from_disk(tmp_path):
+    """Правка макета видна после обновления (спека, «Правка макета»)."""
+    target = tmp_path / "2026-01-01-x" / "a.html"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"v1")
+    _, first, _ = _serve_mockups("/docs/ui/mockups/2026-01-01-x/a.html", tmp_path)
+    target.write_bytes(b"v2")
+    _, second, _ = _serve_mockups("/docs/ui/mockups/2026-01-01-x/a.html", tmp_path)
+    assert first == b"v1" and second == b"v2"
+
+
+@pytest.mark.parametrize("request_path", [
+    "/docs/ui/mockups/2026-01-01-x/../../style.css",   # ..
+    "/docs/ui/mockups/%2e%2e/style.css",               # ещё не unquote
+    "/docs/ui/mockups/2026-01-01-x\\..\\style.css",    # обратная косая черта
+    "/docs/ui/mockups/2026-01-01-x/notes.txt",         # другой тип файла
+    "/docs/ui/mockups/2026-01-01-x/",                  # сам каталог макета
+    "/docs/ui/mockups/",                               # список файлов
+    "/docs/ui/mockups/2026-01-01-x/missing.html",      # нет файла
+])
+def test_mockup_traversals_are_404(tmp_path, request_path):
+    (tmp_path / "2026-01-01-x").mkdir()
+    (tmp_path / "2026-01-01-x" / "notes.txt").write_bytes(b"t")
+    (tmp_path / "style.css").write_bytes(b"x")
+    code, _, _ = _serve_mockups(request_path, tmp_path)
+    assert code == 404, request_path
+
+
+def test_mockups_route_on_the_live_stand(stand):
+    """Через HTTP: выхода наружу, списка каталога и лишних типов нет."""
+    for path in ("/docs/ui/mockups/%2e%2e/style.css",
+                 "/docs/ui/mockups/",
+                 "/docs/ui/mockups/.gitkeep"):
+        code, _ = _request(f"{stand}{path}")
+        assert code == 404, path
+
+
+def test_live_stand_serves_mockups_from_given_dir(tmp_path):
+    """Стенд запускается с --mockups и отдаёт макет через HTTP (ревью 1, п. 2).
+
+    Проверка в отдельном процессе: без этого тесты не замечают, что маршрут
+    отключён в do_GET. Каталог — временный: в docs/ui/mockups/ тест не пишет.
+    """
+    mockup_dir = tmp_path / "mockups"
+    mockup = mockup_dir / "2026-01-01-x"
+    mockup.mkdir(parents=True)
+    content = ("<!DOCTYPE html><html><head>"
+               "<meta name='robots' content='noindex'>"
+               "<meta http-equiv='Content-Security-Policy' content=\""
+               "default-src 'none'; style-src 'self' 'unsafe-inline' "
+               "https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+               "img-src 'self' data:; script-src 'unsafe-inline'; "
+               "frame-src 'self'; form-action 'none'\">"
+               "</head><body>mockup</body></html>")
+    (mockup / "a.html").write_text(content, encoding="utf-8")
+
+    proc = subprocess.Popen(
+        [sys.executable, str(SERVER), "--port", "0",
+         "--mockups", str(mockup_dir)],
+        cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace")
+    try:
+        deadline = time.monotonic() + 60
+        base_url = None
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                out, err = proc.communicate(timeout=10)
+                raise RuntimeError(f"демо-стенд упал при запуске:\n{out}\n{err}")
+            line = proc.stdout.readline()
+            if line.startswith("демо-стенд: "):
+                base_url = line.split("демо-стенд: ")[1].strip().rstrip("/")
+                break
+        assert base_url, "стенд не напечатал адрес"
+        with urllib.request.urlopen(f"{base_url}/docs/ui/mockups/2026-01-01-x/a.html",
+                                    timeout=10) as res:
+            assert res.status == 200
+            assert "text/html" in res.headers["Content-Type"]
+            assert res.read().decode("utf-8") == content
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()

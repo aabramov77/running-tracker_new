@@ -106,6 +106,20 @@ def _without_plan(run):
     return {k: v for k, v in run.items() if k != "plan_id"}
 
 
+def test_indoor_only_from_fit(storage_module, fake_bucket):
+    def save(indoor=None):
+        token = None
+        if indoor:
+            data = {**FIT, "summary": {**FIT["summary"], "indoor": indoor}}
+            token = storage_module.write_parsed_fit_to_tmp(fake_bucket, SUB, b"FIT", data)
+        return storage_module.save_run(fake_bucket, SUB, {**RUN, "indoor": "fake",
+                                                         "notes": str(indoor)}, fit_token=token)
+    assert save().get("indoor") is None
+    assert save("treadmill")["indoor"] == "treadmill"
+    assert save()["indoor"] == "treadmill"
+    assert save("other")["indoor"] == "other"
+
+
 def test_edit_keeps_the_fit_and_the_plan(storage_module, fake_bucket):
     """Правка без FIT и без ключа plan_id: поля из FIT, детали и план остаются
     прежними, а привязку по дате правка не запрашивает."""

@@ -82,8 +82,14 @@ def test_run_fields_are_normalised_and_defaults_survive(api):
     run = json.loads(body)
     assert code == 201 and isinstance(run["id"], int)
     assert {k: run[k] for k in ("dist", "hr", "type", "feel", "time", "pace", "notes")} == {
-        "dist": 10.5, "hr": 148, "type": "easy", "feel": "good", "time": "", "pace": "",
+        "dist": 10.5, "hr": 148, "type": "easy", "feel": None, "time": "", "pace": "",
         "notes": ""}
+
+
+@pytest.mark.parametrize("empty", [None, ""])
+def test_empty_feel(api, empty):
+    assert _json(_post(api, "/", {**RUN, "feel": empty}))["feel"] is None
+    assert _post(api, "/", {**RUN, "feel": "super"})[1] == 400
 
 
 @pytest.mark.parametrize("empty", [None, ""])

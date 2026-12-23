@@ -112,6 +112,12 @@ def _local_offset(activity):
     return offset
 
 
+_ROLES = {0: "work", 1: "rest", 2: "warmup", 3: "cooldown", 4: "recovery", 5: "work",
+          "active": "work", "interval": "work", "rest": "rest", "warmup": "warmup",
+          "cooldown": "cooldown", "recovery": "recovery"}
+_INDOOR = {1: "treadmill", "treadmill": "treadmill", 45: "other", "indoor_running": "other"}
+
+
 def parse_fit_file(fit_bytes):
     """Парсит FIT и возвращает {date, summary, laps, samples}."""
     fit = FitFile(io.BytesIO(fit_bytes))
@@ -145,6 +151,7 @@ def parse_fit_file(fit_bytes):
             "calories": session.get("total_calories"),
             "avg_power_w": session.get("avg_power"),
             "max_power_w": session.get("max_power"),
+            "indoor": _INDOOR.get(session.get("sub_sport")),
         }
         if summary["duration_sec"] and summary["dist_km"]:
             summary["avg_pace_sec_per_km"] = int(summary["duration_sec"] / summary["dist_km"])
@@ -155,7 +162,10 @@ def parse_fit_file(fit_bytes):
         dur_sec = lap.get("total_elapsed_time") or 0
         dist_km = round(dist_m / 1000, 3) if dist_m else 0
         pace_sec = int(dur_sec / dist_km) if (dist_km and dur_sec) else None
+        role = _ROLES.get(lap.get("intensity"))
         lap_list.append({
+            "role": role,
+            "step": lap.get("wkt_step_index") if role else None,
             "lap": i,
             "dist_km": dist_km,
             "duration_sec": round(dur_sec, 1) if dur_sec else 0,

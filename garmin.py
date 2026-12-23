@@ -29,8 +29,9 @@ from garmin_store import (ACTIVITY_EXPORT, CONNECTED, DISCONNECTED, NEEDS_RECONN
 from gcs_store import (create_json, p_garmin_audit, p_garmin_dir, p_garmin_link,
                        p_garmin_staging_dir, p_runs_dir)
 from load import format_duration
+from run_structure import guess_type
 from storage import (GARMIN_TMP_PREFIX, SOURCE_GARMIN, drop_tmp_fit, forget_runs,
-                     plan_for_date, read_plans_index, read_runs, save_run,
+                     plan_for_date, read_athlete_profile, read_plans_index, read_runs, save_run,
                      write_parsed_fit_to_tmp)
 
 # Беговые виды активностей Garmin (документация программы, список видов).
@@ -500,7 +501,8 @@ def process_activity_file(bucket, item, svc):
         drop_staged_fit(bucket, sub, activity_id)
         return "skipped_empty"
 
-    duplicate, maybe = find_duplicate(read_runs(bucket, sub), parsed["date"],
+    recent = read_runs(bucket, sub)
+    duplicate, maybe = find_duplicate(recent, parsed["date"],
                                       summary.get("dist_km"), summary.get("start_time"))
     if link:
         run_id = link["run_id"]             # прошлая попытка закрепила id, но не дописала
@@ -517,8 +519,15 @@ def process_activity_file(bucket, item, svc):
 
     token = write_parsed_fit_to_tmp(bucket, sub, fit, parsed, prefix=GARMIN_TMP_PREFIX)
     index = read_plans_index(bucket, sub)
+    try:
+        profile = read_athlete_profile(bucket, sub)[0]
+        kind = guess_type(parsed, parsed["date"], summary["dist_km"],
+                          profile.get("long_run_day"), recent)
+    except Exception:
+        logging.warning("garmin: не удалось определить тип пробежки", exc_info=True)
+        kind = "easy"
     run = {"id": run_id, "date": parsed["date"], "dist": summary.get("dist_km"),
-           "type": "easy", "feel": "good",
+           "type": kind, "feel": None,
            "time": format_duration(summary.get("duration_sec")),
            "pace": _fmt_pace(summary.get("avg_pace_sec_per_km")),
            "hr": summary.get("avg_hr"), "notes": ""}

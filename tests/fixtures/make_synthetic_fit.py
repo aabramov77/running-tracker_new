@@ -231,6 +231,56 @@ def build_other_watch(session_hr=136, session_max_hr=164) -> bytes:
     return fb.build()
 
 
+def build_sunday_run():
+    """Воскресная пробежка 15,2 км без шагов тренировки."""
+    start = to_fit_time(datetime(2026, 12, 20, 8))
+    fb = FitBuilder()
+    fb.define(0, 0, F_FILE_ID)
+    fb.data_msg(0, F_FILE_ID, [4, 255, start])
+    fb.define(2, 19, F_LAP)
+    fb.data_msg(2, F_LAP, [start + 4560, 4560000, 1520000, 140, 155, 85, 0])
+    fb.define(3, 18, F_SESSION)
+    fb.data_msg(3, F_SESSION, [start + 4560, start, 4560000, 1520000, 850, 140, 155, 85, 0, 0])
+    return fb.build()
+
+
+def build_workout(kind="interval", sub_sport=None, intensity=0):
+    """Круги: интенсивность, шаг, метры, секунды, средний пульс."""
+    count, work = {
+        "interval": (4, [(1000, 270, 164), (1000, 280, 170)]),
+        "strides": (4, [(90, 20, 158)]),
+        "treadmill": (3, [(1450, 480, 165)]),
+    }[kind]
+    if sub_sport is None:
+        sub_sport = 1 if kind == "treadmill" else 0
+    short = kind == "strides"
+    laps = [(0, 0, 6000, 2160, 130) if short else (2, 0, 3000, 1080, 130)]
+    for i in range(count):
+        if i:
+            laps.append((4, 2, 150 if short else 300, 60 if short else 120, 140))
+        laps.extend((intensity, 1, *lap) for lap in work)
+    if not short:
+        laps.append((3, 3, 1100, 410, 145))
+    start = end = to_fit_time(datetime(2026, 12, 1, 8))
+    fb = FitBuilder()
+    fb.define(0, 0, F_FILE_ID)
+    fb.data_msg(0, F_FILE_ID, [4, 255, start])
+    fields = F_LAP + [(23, ENUM), (71, UINT16)]
+    fb.define(2, 19, fields)
+    fb.define(1, 20, F_RECORD)
+    dist = 0
+    for role, step, metres, sec, hr in laps:
+        fb.data_msg(1, F_RECORD, [end, hr, 85, dist * 100, round(metres * 1000 / sec), 2500])
+        end += sec
+        dist += metres
+        fb.data_msg(2, fields, [end, sec * 1000, metres * 100, hr, hr + 5, 85, 0, role, step])
+    session = F_SESSION + [(6, ENUM)]
+    fb.define(3, 18, session)
+    fb.data_msg(3, session, [end, start, (end-start)*1000, dist*100, 500, 150, 175,
+                             85, 0, 0, sub_sport])
+    return fb.build()
+
+
 def main():
     here = Path(__file__).resolve().parent
     for name, data in (("synthetic_activity.fit", build_activity()),
