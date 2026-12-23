@@ -49,6 +49,7 @@ from gcs_store import StorageBusy, get_storage_client
 from llm_client import LLMRefused, LLMTruncated, call_llm, clean_effort
 from llm_prompt import format_profile_block
 from plan_builder import draft_summary
+from run_structure import guess_type
 from starts_store import (START_KEY_RE, START_SITE_SOURCES, build_user_news, build_user_starts,
                           read_start_search,
                           search_start_site, start_search_available, start_url_domain,
@@ -556,8 +557,16 @@ def h_parse_fit(c):
 
     token = write_parsed_fit_to_tmp(c.bucket, c.sub, fit_bytes, parsed)
     summary = parsed.get("summary", {})
+    try:
+        profile = read_athlete_profile(c.bucket, c.sub)[0]
+        kind = guess_type(parsed, parsed.get("date"), summary["dist_km"],
+                          profile.get("long_run_day"), read_runs(c.bucket, c.sub))
+    except Exception:
+        logging.warning("parse-fit: не удалось определить тип пробежки", exc_info=True)
+        kind = "easy"
     return jresp({
         "fit_token": token,
+        "type": kind,
         "date": parsed.get("date"),
         "dist": summary.get("dist_km"),
         "time": format_duration(summary.get("duration_sec")),

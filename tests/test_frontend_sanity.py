@@ -21,6 +21,20 @@ _REGEX_PREV_PUNCT = set("(,=:[!&|?{};+-*%~^<>")
 _REGEX_PREV_WORDS = ("return", "typeof", "case", "in", "of", "delete", "void", "instanceof")
 
 
+def test_fit_form_type_and_optional_feel():
+    html = INDEX.read_text(encoding="utf-8")
+    js = APP_JS.read_text(encoding="utf-8")
+    assert re.search(r'<select id="f-feel">\s*<option value="">Не указано</option>', html)
+    assert "set('f-feel', run.feel || '')" in js
+    assert "document.getElementById('f-feel').value = ''" in _fn(js, "clearRunForm")
+    assert "document.getElementById('f-type').value = 'easy'" in _fn(js, "clearRunForm")
+    assert "clearRunForm();" in _fn(js, "saveRun")
+    assert "clearRunForm();" in _fn(js, "endRunEdit")
+    assert "if (!runEdit && data.type) document.getElementById('f-type').value = data.type" in js
+    assert "feelLabels[run.feel] || escapeHtml(run.feel) || '—'" in js
+    assert "Вы можете изменить тип. Самочувствие указываете вы сами" in html
+
+
 def strip_js_literals(src):
     """Drops comments, string/template literals and regex literals.
 
@@ -1905,6 +1919,12 @@ def _workout_kinds(texts):
 WORKOUT_KIND_CASES = [
     # сценарии спеки training-plans «Тип тренировки дня»
     ("10 км: 3×2 км по 4:50", "intervals"),
+    ("21,1 км (СТАРТ)", "race"),
+    ("10 км (3×2 км по 4:40)", "intervals"),
+    ("12 км (фартлек)", "intervals"),
+    ("10 км (длительная)", "long"),
+    ("40 мин легко (Б: 3×3 км в темпе)", "easy"),
+    ("(10 км легко)", "easy"),
     ("16 км длительный, последние 3 км в темпе М", "long"),
     ("3×1 км в темпе гонки", "intervals"),
     ("4 км трусцой + 6×100 м", "easy"),
@@ -1935,12 +1955,24 @@ WORKOUT_KIND_CASES = [
     ("16–18 км легко", "long"),                 # нижняя граница диапазона — 16
     ("14–16 км легко", "easy"),
     ("18–20 км, последние 3 км до 5:10", "long"),
-    ("20 км, последние 4 км до 5:10", None),    # два числа с км — объём не вывести
+    ("20 км, последние 4 км до 5:10", "long"),
+    ("17 км: 3 км разм., 4×3 км по 4:30, заминка", "intervals"),
+    ("ОФП 30 мин лёгкая", None),
     ("СТАРТ 21,1 КМ", "race"),
     ("Разминка перед стартом 3 км", None),     # «стартом» — не слово «старт»
     ("", None),
     ("   ", None),
 ]
+
+
+def test_long_and_cross_match_server():
+    import compliance as c
+    texts = [t for t, _ in WORKOUT_KIND_CASES] + ["Прогулка 60 мин", "Силовая + йога",
+                                                  "10 км, из них 16–18 км", "16 км (90 мин)"]
+    for text, kind in zip(texts, _workout_kinds(texts)):
+        assert (kind == "long") == (c.workout_kind(text) == c.WORKOUT_LONG), text
+        if c.parse_planned_day(text)["kind"] == c.CROSS:
+            assert kind is None and c.workout_kind(text) == c.WORKOUT_REST
 
 
 def test_workout_kind_rules():
@@ -2375,7 +2407,7 @@ def test_ai_coach_shows_the_garmin_attribution():
     assert 'id="ai-title-badge"' in html
     assert "ai-title-badge" in _fn(js, "aiRender")
     # 6.4: правка app.js уходит с новой версией кэша (правило README.md)
-    assert 'src="app.js?v=71"' in html
+    assert 'src="app.js?v=72"' in html
 
 
 def test_ai_garmin_badge_leaves_a_space_and_can_be_suppressed():

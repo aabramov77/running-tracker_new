@@ -37,9 +37,10 @@ from llm_prompt import (PLAN_WEEKS_PROMPT, coach_chat_data, coach_chat_instructi
 from plan_builder import (assemble_weeks, brief_calendar, chunk_rows, chunks, clean_brief,
                           clean_chunk, clean_outline, draft_warnings, goal_assessment,
                           outline_warnings, target_label)
+from run_structure import steady
 from storage import (PlanStale, _Unchanged, _new_plan_card,
                      _update_plans_index, build_llm_context, clean_plan_weeks,
-                     compute_hr_drift, find_plan, garmin_filtered_runs, get_active_plan,
+                     compute_hr_drift, find_plan, garmin_filtered_runs, get_active_plan, run_for_model,
                      half_paces,
                      hr_zone_minutes, plan_author, plan_dating_start, read_plan_manifest,
                      read_plan_version, read_plan_weeks, read_plans_index, read_races,
@@ -411,7 +412,7 @@ def ai_focus_run_ids(thread, messages, run_id=None, window=AI_FOCUS_WINDOW):
 
 def build_run_focus(bucket, sub, run, ctx):
     """Подробные данные одной пробежки для разбора (форматирует llm_prompt)."""
-    focus = {"run": run, "laps": [], "hr_drift_pct": None, "half_paces": None,
+    focus = {"run": run_for_model(run), "laps": [], "hr_drift_pct": None, "half_paces": None,
              "zones": [], "zones_manual": False,
              "hr_max": None, "hr_max_estimated": False, "planned": None}
 
@@ -424,8 +425,9 @@ def build_run_focus(bucket, sub, run, ctx):
     if details:
         derived = ctx.get("profile_derived") or {}
         focus["laps"] = details.get("laps") or []
-        focus["hr_drift_pct"] = compute_hr_drift(details)
-        focus["half_paces"] = half_paces(details)
+        if steady(details):
+            focus["hr_drift_pct"] = compute_hr_drift(details)
+            focus["half_paces"] = half_paces(details)
         focus["zones"] = hr_zone_minutes(details, derived.get("hr_zones"))
         focus["zones_manual"] = derived.get("hr_zones_source") == "manual"
         focus["hr_max"] = derived.get("hr_max_effective")
@@ -813,11 +815,12 @@ def build_ai_turn(bucket, sub, thread, messages, run=None, garmin_ok=True):
         # разговора черновик нового. Вместо окна — бриф, оценка цели и каркас.
         window = []
         builder = plan_builder_turn(ctx, messages, list(own.values()),
-                                    [r for r in read_races(bucket, sub) if not r.get("deleted")])
+                                    [r for r in read_races(bucket, sub) if not r.get("deleted")],
+                                    today=ctx["today"])
         instructions = plan_builder_instructions()
         side_text = builder["text"]
     else:
-        window = ai_plan_window(ctx["plan_weeks"], ctx["plan_start"], ctx["week_idx"])
+        window = ai_plan_window(ctx["plan_weeks"], ctx["plan_start"], ctx["week_idx"], today=ctx["today"])
         instructions = coach_chat_instructions(with_proposals=bool(window))
         side_text = format_plan_window(window) if window else ""
     past = past_ai_threads(bucket, sub, thread.get("id"), garmin_ok=garmin_ok)

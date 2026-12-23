@@ -968,6 +968,7 @@ async function parseGarminFit(file) {
     }
     const data = await res.json();
     _pendingFitToken = data.fit_token;
+    if (!runEdit && data.type) document.getElementById('f-type').value = data.type;
 
     // Заполняем форму — пользователь проверит и нажмёт "Сохранить пробежку"
     if (data.date) document.getElementById('f-date').value = data.date;
@@ -1174,6 +1175,8 @@ async function saveRun() {
 }
 
 function clearRunForm() {
+  document.getElementById('f-type').value = 'easy';
+  document.getElementById('f-feel').value = '';
   ['f-dist','f-time','f-pace','f-hr','f-notes','f-reason'].forEach(id => document.getElementById(id).value = '');
   renderRunPlanSelect('auto');   // следующая пробежка — снова по дате (#71)
 }
@@ -1198,7 +1201,7 @@ function fillRunForm(run) {
   const set = (id, v) => { document.getElementById(id).value = v ?? ''; };
   set('f-date', run.date); set('f-type', run.type || 'easy'); set('f-dist', run.dist);
   set('f-time', run.time); set('f-pace', run.pace); set('f-hr', run.hr);
-  set('f-feel', run.feel || 'good'); set('f-notes', run.notes); set('f-reason', '');
+  set('f-feel', run.feel || ''); set('f-notes', run.notes); set('f-reason', '');
   // FIT, разобранный до правки, к этой пробежке не относится
   _pendingFitToken = null;
   document.getElementById('garmin-msg').style.display = 'none';
@@ -1579,33 +1582,41 @@ const LONG_RUN_KM = 16;
  *  пометка хуже никакой. Пустой текст (отдых) — тоже null.
  *  Правила проверяются по порядку, первое совпадение решает. */
 function workoutKind(text) {
-  let s = String(text ?? '').toLowerCase().replace(/ё/g, 'е');
-  if (!s.trim()) return null;
-  s = s.replace(/(\d)\s*[xх*]\s*(\d)/g, '$1×$2');
-  // «в темпе гонки», «темп старта» — это темп, а не сам старт
-  s = s.replace(/темп[а-я]*\s+(гонки|старта|забега|соревновани[йя])/g, 'темп');
-  const word = w => new RegExp(`(?<![а-я])(${w})(?![а-я])`).test(s);
-  if (word('старт|забег|соревнование|гонка|полумарафон|марафон')) return 'race';
-  if (/длительн|длинн|долг(ий|ая|ое)/.test(s)) return 'long';
-  // Объём дня — как parse_planned_day в compliance.py: у диапазона нижняя
-  // граница, несколько чисел с «км», повторы и время — объёма нет.
-  if (!/\d\s*×\s*\d|\d\s*(мин|ч(?![а-я])|час)/.test(s)) {
-    const range = s.match(/(?<![\d,.])(\d+(?:[.,]\d+)?)\s*[-–—]\s*\d+(?:[.,]\d+)?\s*км(?![а-я])/);
-    const single = s.match(/(?<![\d,.])\d+(?:[.,]\d+)?\s*км(?![а-я])/g) || [];
-    const km = range ? parseFloat(range[1].replace(',', '.'))
-      : single.length === 1 ? parseFloat(single[0].replace(',', '.')) : 0;
+  const full = String(text ?? '').toLowerCase().replace(/ё/g, 'е')
+    .replace(/\s+/g, ' ').trim().replace(/(\d)\s*[xх*]\s*(\d)/g, '$1×$2')
+    .replace(/темп[а-я]*\s+(гонки|старта|забега|соревновани[йя])/g, 'темп');
+  // Старт ищем во всём тексте, как starts.is_start_day.
+  if (/(?<![а-я])(старт|забег|соревнование|гонка|полумарафон|марафон)(?![а-я])/.test(full)) return 'race';
+  const outside = full.replace(/\([^()]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  const s = outside || full.replace(/[()]/g, ' ').trim();
+  if (!s) return null;
+  const cross = /^(офп(?![а-я])|сфп(?![а-я])|силов|сила(?![а-я])|растяж|йог|мобильн|плиометр|вело|плаван|прогул)/;
+  if (!/(км|km)(?![а-яa-z])/.test(s) && s.split('+').every(p => cross.test(p.trim()))) return null;
+  // Общий объём в начале имеет приоритет над километрами отдельных частей.
+  if (!/\d\s*×\s*\d/.test(s)) {
+    const range = s.match(/(?<![\d,.])(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)\s*(?:км|km)(?![а-яa-z])/);
+    const single = s.match(/(?<![\d,.])\d+(?:[.,]\d+)?\s*(?:км|km)(?![а-яa-z])/g) || [];
+    const num = v => parseFloat(v.replace(',', '.'));
+    let km = 0;
+    if (single.length && s.startsWith(single[0])) km = num(single[0]);
+    else if (range?.index === 0 || !/\d\s*(мин|min|ч(?![а-я])|час|h\b)/.test(s)) {
+      if (range) km = num(range[1]) <= num(range[2]) ? num(range[1]) : 0;
+      else if (single.length === 1) km = num(single[0]);
+    }
     if (km >= LONG_RUN_KM) return 'long';
   }
-  if (/интервал|повтор|фартлек|отрезк|пирамид/.test(s)) return 'intervals';
-  // Повторы N×D: отрезки в км и минутах, в метрах — от 200 м. 6×100 м и
-  // 4×80 м — ускорения после лёгкого бега, а не интервальная работа.
-  for (const m of s.matchAll(/\d+\s*×\s*(\d+(?:[.,]\d+)?)\s*(км|мин|м)(?![а-я])/g)) {
-    if (m[2] !== 'м' || parseFloat(m[1].replace(',', '.')) >= 200) return 'intervals';
+  // Уточнение в скобках используем, только если основная часть не дала тип.
+  for (const part of (outside && outside !== full ? [outside, full] : [s])) {
+    if (/длит|длинн|долг(ий|ая|ое)|\b(long|lsd)\b/.test(part)) return 'long';
+    if (/интервал|повтор|фартлек|отрезк|пирамид/.test(part)) return 'intervals';
+    // 6×100 м и 4×80 м — ускорения после лёгкого бега.
+    for (const m of part.matchAll(/\d+\s*×\s*(\d+(?:[.,]\d+)?)\s*(км|мин|м)(?![а-я])/g)) {
+      if (m[2] !== 'м' || parseFloat(m[1].replace(',', '.')) >= 200) return 'intervals';
+    }
+    if (/средн|темпов|темпе(?![а-я])|порог|пано|прогрессив/.test(part)) return 'steady';
+    if (/легк|восстанов|трусц|спокойн/.test(part)) return 'easy';
+    if (/(?<![а-я])по\s+\d{1,2}:\d\d/.test(part)) return 'steady';
   }
-  if (/средн|темпов|темпе(?![а-я])|порог|пано|прогрессив/.test(s)) return 'steady';
-  if (/легк|восстанов|трусц|спокойн/.test(s)) return 'easy';
-  // Только целевой темп («8 км по 5:05–5:15») — ровный бег в заданном темпе
-  if (/(?<![а-я])по\s+\d{1,2}:\d\d/.test(s)) return 'steady';
   return null;
 }
 
@@ -3108,7 +3119,7 @@ function openRunDetail(run, { detailsUrl, onDelete = null, onAiReview = null,
     run.pace  ? ['Темп',         `<span class="${pc}">${escapeHtml(run.pace)}/км</span>`] : null,
     run.hr    ? ['Пульс',        `${escapeHtml(run.hr)} уд/мин`]   : null,
     loadText  ? ['Нагрузка',     loadText] : null,               // #66
-    ['Самочувствие', feelLabels[run.feel] || escapeHtml(run.feel)],
+    ['Самочувствие', feelLabels[run.feel] || escapeHtml(run.feel) || '—'],
     run.notes ? ['Заметки',      `<span style="font-style:italic">${escapeHtml(run.notes)}</span>`] : null,
   ].filter(Boolean);
   document.getElementById('rd-body').innerHTML = rows

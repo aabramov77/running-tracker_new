@@ -627,6 +627,7 @@ def test_draft_warnings():
     cells = {n: {**{f: "" for f in pb.DAY_FIELDS}, "tue": "5 км", "thu": "5 км",
                  "sat": "6 км", "sun": "8 км"} for n in range(1, 17)}
     cells[2].update(mon="5 км легко")                                # пн — не из доступных
+    cells[3].update(mon="ОФП 30 мин")                                # сверх четырёх беговых дней
     cells[4].update(sun="40 км")                                     # объём сильно выше каркаса
     weeks = pb.assemble_weeks(brief, calendar, outline, cells)
     warnings = pb.draft_warnings(brief, calendar, outline, weeks)

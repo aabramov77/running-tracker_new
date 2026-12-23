@@ -7,7 +7,7 @@
 """
 from datetime import timedelta
 
-from compliance import DAY_FIELDS, KM, REST, parse_planned_day, to_date
+from compliance import CROSS, DAY_FIELDS, KM, REST, parse_planned_day, to_date
 from config import AI_PLAN_GENERAL_WEEKS_MAX, AI_PLAN_WEEKS_MAX
 from domain import DIST_LABEL_KM, PLAN_DAYS, PLAN_PHASE_LABELS, parse_time_to_sec
 from load import (RACE_PACE_MAX, RACE_PACE_MIN, RIEGEL_EXP, estimate_threshold,
@@ -421,7 +421,7 @@ def draft_warnings(brief, calendar, outline, weeks):
     for cal, row in zip(calendar, weeks):
         n = row["w"]
         busy = [f for f in DAY_FIELDS
-                if parse_planned_day(row.get(f))["kind"] != REST]
+                if parse_planned_day(row.get(f))["kind"] not in (REST, CROSS)]
         off = [f for f in busy if brief["days"] and f not in brief["days"]
                and (n, f) != race]
         if off:

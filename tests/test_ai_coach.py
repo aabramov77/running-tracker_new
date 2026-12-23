@@ -593,6 +593,20 @@ def test_run_title_survives_missing_fields(ai_coach_store_module):
 
 # ── блок пробежки в промпте ───────────────────────────────────────────────────
 
+def test_garmin_feel_for_model(storage_module, ai_coach_store_module, fake_bucket):
+    import llm_prompt as prompt
+    runs = [dict(id=i, date="2026-12-01", dist=5, source="garmin", version=v, feel=f)
+            for i, (v, f) in enumerate([(1, "good"), (1, "bad"), (2, "hard"), (2, None)], 1)]
+    put_json(fake_bucket, f"users/{SUB}/runs.json", runs)
+    ctx = storage_module.build_llm_context(fake_bucket, SUB)
+    text = prompt.format_context_for_llm(ctx)
+    assert text.count("ощ:") == 1 and "тяжёлых или плохих: 1 из 1" in text
+    for r in runs:
+        focus = ai_coach_store_module.build_run_focus(fake_bucket, SUB, r, ctx)
+        assert ("не указал" in prompt.format_run_focus(focus)) == (r["id"] != 3)
+    assert storage_module.read_runs(fake_bucket, SUB) == runs
+
+
 def _focus(storage_module, **over):
     run = {"id": 501, "date": "2026-08-23", "dist": 4.0, "type": "long", "time": "21:00",
            "pace": "5:15", "hr": 149, "max_hr": 166, "feel": "hard", "notes": "тяжело в конце"}
@@ -619,6 +633,156 @@ def test_run_block_puts_plan_laps_and_derived_figures_together(storage_module):
     assert "Темп по половинам (по кругам): 5:25 → 5:05/км" in text
     assert "HR-drift: +8.9%" in text
     assert "Время в пульсовых зонах (макс. пульс 190): Z1 восстановление — 0.3 мин (25%)" in text
+
+
+@pytest.mark.parametrize("kind,sport", [("interval", 0), ("strides", 0), ("treadmill", 1),
+                                        ("interval", 45)])
+def test_watch_focus(ai_coach_store_module, fake_bucket, fit_module, kind, sport):
+    import llm_prompt
+    from conftest import fit_generator
+    data = fit_module.parse_fit_file(fit_generator().build_workout(kind, sport))
+    _seed_details(fake_bucket, 10, data)
+    run = dict(id=10, details_available=True, indoor=data["summary"]["indoor"], date=data["date"])
+    focus = ai_coach_store_module.build_run_focus(fake_bucket, SUB, run, {})
+    assert focus["half_paces"] is focus["hr_drift_pct"] is None
+    goal = "3×8 мин по 5:25–5:30" if sport == 1 else "4×2 км по 4:38–4:42"
+    focus.update(planned=dict(week=1, text=goal + " (162–168)"), unplanned=False)
+    text = llm_prompt.format_run_focus(focus)
+    assert "Отрезки" in text and "Круги" in text
+    if kind == "strides":
+        assert "6 км за 36:00, темп 6:00/км, пульс 130" in text
+        assert text.count("ускорения: 4×20 с") == 1 and "в цели" not in text
+    elif sport:
+        assert "с часов неточны" in text and "в цели" in text
+        assert "с/км)" not in text and "по кругам" not in text
+        if sport == 1:
+            assert "спроси один раз" in text
+            focus["run"]["notes"] = "11 км/ч, уклон 1 %"
+            text = llm_prompt.format_run_focus(focus)
+            assert "11 км/ч, уклон 1 %" in text and "сравнивай с целью" in text
+        else:
+            assert "В помещении" in text and "полотна" not in text
+    else:
+        assert "повторов 4 из 4" in text and "по кругам 4:30 → 4:40" in text
+        assert text.count("быстрее цели на 3 с/км") == text.count("в цели") == 4
+        for cell in ("4×2 км, пауза 2:30", "2×2 км по 5:33–5:36 / 2 мин + 4×200 м"):
+            focus["planned"]["text"] = cell
+            text = llm_prompt.format_run_focus(focus)
+            assert cell in text and "цели" not in text
+
+
+@pytest.mark.parametrize("sport,label", [(0, ""), (1, "дорожка"), (45, "в помещении"), (None, "")])
+def test_last_runs_structure(storage_module, fake_bucket, fit_module, sport, label):
+    import llm_prompt
+    from conftest import fit_generator
+    data = fit_module.parse_fit_file(fit_generator().build_workout(sub_sport=sport)) if sport is not None else DETAILS
+    _seed_details(fake_bucket, 10, data)
+    run = dict(id=10, date="2026-12-01", dist=13, details_available=True,
+               indoor=data.get("summary", {}).get("indoor"))
+    put_json(fake_bucket, f"users/{SUB}/runs.json", [run])
+    text = llm_prompt.format_context_for_llm(storage_module.build_llm_context(fake_bucket, SUB))
+    if sport is None:
+        assert "лапы:" in text and "HR-drift:" in text
+    else:
+        assert label in text and "повторы: 4×2 км, темп 4:35" in text
+        assert "лапы:" not in text and "HR-drift:" not in text and "полотна" not in text
+
+
+@pytest.mark.parametrize("kind,initial_rest", [("interval", False), ("strides", False), ("strides", True)])
+def test_end_of_workout_after_rest(storage_module, fake_bucket, fit_module, kind, initial_rest):
+    import llm_prompt
+    from conftest import fit_generator
+    from run_structure import guess_type, repeats, segments
+    data = fit_module.parse_fit_file(fit_generator().build_workout(kind))
+    laps = data["laps"]
+    rest = next(lap for lap in laps if lap["role"] == "recovery")
+    if kind == "interval":
+        laps.pop()  # серия без заминки
+    if initial_rest:
+        laps.insert(1, dict(rest))
+    laps.extend([dict(rest), dict(DETAILS["laps"][0], role="work", step=None)])
+    assert len(repeats(segments(data))) == 4
+    assert guess_type(data, data["date"], 13, None, []) == ("interval" if kind == "interval" else "easy")
+    _seed_details(fake_bucket, 10, data)
+    run = dict(id=10, date=data["date"], dist=13, details_available=True)
+    put_json(fake_bucket, f"users/{SUB}/runs.json", [run])
+    recent = llm_prompt.format_context_for_llm(storage_module.build_llm_context(fake_bucket, SUB))
+    cell = "4×2 км по 4:38–4:42" if kind == "interval" else "6 км легко + 4×20 с"
+    text = _block(storage_module, laps=laps, planned=dict(week=1, text=cell))
+    assert "работа: 1 км за 5:30" in text
+    if kind == "interval":
+        assert "повторов 4 из 4" in text and text.count("цели на") == 4
+        assert "повторы: 4×2 км" in recent
+        cell = "3×2 км по 4:38–4:42 (162–168)"
+        text = _block(storage_module, laps=laps, planned=dict(week=1, text=cell))
+        assert cell in text and "повторов 4\n" in text
+        assert "цель" not in text and "цели" not in text
+    else:
+        assert "работа: 6 км" in text and "повторов " not in text
+        assert "ускорения: 4×20 с" in text and "ускорения: 4×20 с" in recent
+        assert "повторы:" not in recent
+
+
+@pytest.mark.parametrize("kind,vary,expected", [
+    ("interval", False, "2:00"), ("interval", True, "1:30–2:00"), ("strides", False, "1:00"),
+])
+def test_one_rest_line_per_series(fit_module, kind, vary, expected):
+    import llm_prompt
+    from conftest import fit_generator
+    laps = fit_module.parse_fit_file(fit_generator().build_workout(kind))["laps"]
+    if vary:
+        next(lap for lap in laps if lap["role"] == "recovery")["duration_sec"] = 90
+    lines = llm_prompt._segment_lines(laps, None, "")
+    assert [s.strip() for s in lines if "отдых" in s] == ["отдых между повторами: " + expected]
+
+
+def test_fast_finish_excludes_drift_and_halves(storage_module, ai_coach_store_module, fake_bucket):
+    import llm_prompt
+    data = dict(DETAILS, laps=[dict(lap, role="work", step=int(lap["lap"] > 2))
+                              for lap in DETAILS["laps"]])
+    assert storage_module.compute_hr_drift(data) is not None
+    assert storage_module.half_paces(data) is not None
+    _seed_details(fake_bucket, 10, data)
+    run = dict(id=10, date="2026-12-01", dist=4, details_available=True)
+    put_json(fake_bucket, f"users/{SUB}/runs.json", [run])
+    ctx = storage_module.build_llm_context(fake_bucket, SUB)
+    focus = ai_coach_store_module.build_run_focus(fake_bucket, SUB, run, ctx)
+    assert focus["hr_drift_pct"] is focus["half_paces"] is None
+    assert ctx["last_runs"][0].get("_hr_drift_pct") is None
+    text = llm_prompt.format_run_focus(focus) + llm_prompt.format_context_for_llm(ctx)
+    assert text.count("работа:") == 2 and "лапы:" in text
+    assert "HR-drift:" not in text and "Темп по половинам" not in text
+
+
+def test_coach_review_data_list():
+    import llm_prompt
+    for item in ("отрезки", "цель повторов", "в помещении", "самочувствие (может быть не указано)"):
+        assert item in llm_prompt._COACH_CORE
+
+
+def test_review_week_dates():
+    import compliance
+    import llm_prompt
+    weeks = [dict(start="14.12", wed="8 км легко"),
+             dict(start="21.12", mon="ОФП", tue="10 км", wed="8 км", thu="6 км", sat="5 км", sun="16 км")]
+    data = compliance.plan_compliance(weeks, [dict(date="2026-12-22", dist=10)], "2026-12-14")
+    for idx, week in enumerate(data["weeks"]):
+        week["idx"] = idx
+    text = "\n".join(llm_prompt.format_compliance_block(data, "2026-12-22"))
+    assert "пропущено: ср 16.12 «8 км легко»" in text
+    assert text.count("пропущено") == 1 and "впереди тренировок: 4" in text
+    assert "впереди тренировок: 4" in "\n".join(llm_prompt.format_compliance_block(data, "2026-12-23"))
+    assert data["weeks"][1]["missed"] == 4
+
+
+def test_edit_window_volume(ai_coach_store_module):
+    import llm_prompt
+    weeks = [dict(start="14.12", mon="10 км легко", tue="13 км: 3 км разм., 4×2 км",
+                  thu="11 км: 7 легко + 4 км", sun="21 км Z2"),
+             dict(start="21.12", mon="6–8 км", wed="ОФП", sun="16 км")]
+    window = ai_coach_store_module.ai_plan_window(weeks, "2026-12-14", 0, today="2026-12-15")
+    text = llm_prompt.format_plan_window(window)
+    assert "объём 55 км" in text and "объём не меньше 22 км" in text
 
 
 def test_run_block_says_when_max_hr_is_only_an_estimate(storage_module):
