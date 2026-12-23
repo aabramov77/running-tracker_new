@@ -36,7 +36,7 @@ from llm_prompt import (PLAN_WEEKS_PROMPT, coach_chat_data, coach_chat_instructi
                         plan_weeks_data)
 from plan_builder import (assemble_weeks, brief_calendar, chunk_rows, chunks, clean_brief,
                           clean_chunk, clean_outline, draft_warnings, goal_assessment,
-                          outline_warnings, target_label)
+                          outline_warnings, race_day, target_label)
 from run_structure import steady
 from storage import (PlanStale, _Unchanged, _new_plan_card,
                      _update_plans_index, build_llm_context, clean_plan_weeks,
@@ -553,11 +553,14 @@ def clean_plan_reply(envelope, builder):
             rejected.append("brief")
             logging.info("plan builder: бриф отклонён (%s)", reason)
     if envelope.get("outline"):
-        outline, reason = (clean_outline(envelope["outline"], brief_calendar(base))
+        calendar = brief_calendar(base) if base else None
+        outline, reason = (clean_outline(envelope["outline"], calendar)
                            if base else (None, "no_brief"))
         if outline:
+            race = race_day(base)
             outline["warnings"] = outline_warnings(
-                outline, builder["usual_km"], goal_assessment(base, builder["races"], today))
+                outline, builder["usual_km"], goal_assessment(base, builder["races"], today),
+                calendar=calendar, race_week=race[0] if race else None)
             if base_id:
                 outline["brief_message_id"] = base_id
             extra["outline"] = outline

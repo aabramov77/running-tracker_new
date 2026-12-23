@@ -244,20 +244,52 @@ def test_paces_are_capped_and_bad_ones_dropped():
 
 def test_volume_jump_is_warned():
     outline, _ = pb.clean_outline(_outline([36, 40, 50]), _calendar(3))
-    warnings = pb.outline_warnings(outline)
+    warnings = pb.outline_warnings(outline, usual_km=36)
     assert len(warnings) == 1 and warnings[0].startswith("Неделя 3: объём 40 → 50 км (+25 %)")
 
 
 def test_growth_after_a_recovery_week_is_not_a_jump():
     outline, _ = pb.clean_outline(_outline([40, 28, 42], ["dev", "load", "dev"]), _calendar(3))
-    assert pb.outline_warnings(outline) == []
+    assert pb.outline_warnings(outline, usual_km=40) == []
+
+
+@pytest.mark.parametrize("kms,types,usual,short,race,expected", [
+    ([40, 30, 60], ["dev", "load", "dev"], 40, False, None, "на 50 % больше, чем до разгрузки (40 км)"),
+    ([40, 30, 40], ["dev", "load", "dev"], 40, False, None, None),
+    ([40, 30, 46], ["dev", "load", "dev"], 40, False, None, None),
+    ([40, 30, 25, 60], ["dev", "load", "load", "dev"], 40, False, None, "до разгрузки (40 км)"),
+    ([40, 0, 60], None, 40, False, None, "на неделе 1 (40 км)"),
+    ([15, 35], None, 32, True, None, None),
+    ([15, 35], None, 20, True, None, "Неделя 2: 35 км — заметно больше обычного объёма (20 км в неделю)"),
+    ([30, 52], ["taper", "race"], 30, False, 2, None),
+    ([30, 52], ["taper", "race"], 30, False, None, "30 → 52 км"),
+])
+def test_outline_volume_base(kms, types, usual, short, race, expected):
+    calendar = _calendar(len(kms))
+    if short:
+        calendar[0]["start_date"] = "2026-11-19"
+    warnings = pb.outline_warnings(_outline(kms, types), usual, calendar=calendar, race_week=race)
+    if expected:
+        assert len(warnings) == 1 and expected in warnings[0]
+    else:
+        assert warnings == []
 
 
 def test_first_week_above_the_usual_volume_is_warned():
     outline, _ = pb.clean_outline(_outline([40]), _calendar(1))
     assert pb.outline_warnings(outline, usual_km=30)[0].startswith("Неделя 1: 40 км")
     assert pb.outline_warnings(outline, usual_km=35) == []
-    assert pb.outline_warnings(outline, usual_km=None) == []
+    assert "первую неделю (40 км) сравнить не с чем" in pb.outline_warnings(outline, usual_km=None)[0]
+
+
+def test_unknown_volume_comes_last():
+    assessment = dict(weeks=3, min_weeks=8, distance_km=21.1)
+    outline = _outline([0, 30, 45])
+    warnings = pb.outline_warnings(outline, assessment=assessment)
+    assert len(warnings) == 3 and warnings[0].startswith("Неделя 3") and warnings[1].startswith("До старта")
+    assert warnings[-1].startswith("Обычный объём неизвестен: первую неделю (0 км)")
+    assert "Укажите его в профиле" in warnings[-1]
+    assert pb.outline_warnings(outline, 30, assessment) == warnings[:-1]
 
 
 def test_too_few_weeks_before_the_race_is_warned():
@@ -440,6 +472,16 @@ def test_outline_follows_the_brief_of_an_earlier_answer(api, llm):
     # следующий ход видит этот каркас
     _ask(api, thread["id"], "А что на неделе 3?")
     assert "=== Последний каркас ===" in llm["calls"][2]["system"]
+
+
+def test_api_compares_full_weeks_before_race(api, llm, storage_module, fake_bucket):
+    storage_module.write_athlete_version(fake_bucket, "u1", {"weekly_km_typical": 32})
+    brief = _live_brief(distance_km=42.2, target_time="4:00:00")
+    brief["start_date"] = (pb.to_date(brief["start_date"]) + dt.timedelta(days=3)).isoformat()
+    kms = [15, 35, 50] + [30] * 12 + [52]
+    llm["replies"].append(_reply(brief=brief, outline=_live_outline(kms=kms)))
+    warnings = _ask(api, _plan_thread(api)["id"])["outline"]["warnings"]
+    assert len(warnings) == 1 and warnings[0].startswith("Неделя 3: объём 35 → 50 км")
 
 
 def test_outline_in_the_same_answer_as_the_brief(api, llm):
@@ -687,6 +729,23 @@ def test_weeks_route_writes_a_draft_for_one_attempt(api, llm, patched_api, monke
     assert answer["text"].startswith("План расписан по неделям: 8 нед.")
     assert _usage(api) == before + 1 == data["usage"]["count"]
     assert _messages(api, thread["id"])[-1]["plan_draft"] == draft
+
+
+def test_draft_summary_counts_both_lists(api, llm, patched_api, monkeypatch):
+    thread, outline = _outline_message(api, llm)
+
+    def cells(n):
+        return dict(_week_cells(n), sun="10 км", sat="" if n == 8 else "6 км",
+                    mon="1 км" if n == 2 else "")
+
+    _use_model(patched_api, monkeypatch, FakeWeeksModel(cells=cells))
+    body, code, _ = _generate(api, thread["id"], outline["id"])
+    assert code == 201
+    answer = json.loads(body)["messages"][-1]
+    draft = answer["plan_draft"]
+    assert len(draft["outline"]["warnings"]) == 1
+    assert len(draft["warnings"]) == 2
+    assert "Предупреждений: 3" in answer["text"]
 
 
 def test_bad_draft_writes_nothing_and_returns_the_attempt(api, llm, patched_api, monkeypatch):

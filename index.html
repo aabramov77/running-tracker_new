@@ -13,7 +13,7 @@
 <meta property="og:title" content="Running Tracker — план, журнал и ИИ-тренер для бегуна">
 <meta property="og:description" content="План к забегу, журнал пробежек из Garmin, нагрузка по темпу и пульсу и ИИ-тренер, который видит ваши данные.">
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=46">
+<link rel="stylesheet" href="style.css?v=47">
 <link rel="stylesheet" href="landing.css?v=2">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -604,7 +604,7 @@
         <span id="ai-mem-msg" class="save-msg"></span>
       </div>
     </div>
-    <div class="card" style="margin-top:12px">
+    <div class="card ai-talk" style="margin-top:12px">
       <div class="week-header" style="gap:8px">
         <!-- название и подпись Garmin — один блок слева: .week-header разводит
              своих детей по ширине, отдельная подпись встала бы посередине -->
@@ -620,20 +620,27 @@
         <summary>🧠 Тренер помнит об этом разборе</summary>
         <div id="ai-summary-text"></div>
       </details>
-      <div class="chat-log ai-log" id="ai-log" style="display:none"></div>
+      <div class="chat-log ai-log" id="ai-log" tabindex="0" aria-label="Переписка с ИИ-тренером" style="display:none"></div>
       <div id="ai-starters">
         <p class="hint">Спросите ИИ-тренера о тренировках и плане. Он видит ваш профиль, план, его выполнение и последние пробежки, помнит весь разговор и о чём вы говорили в прошлых разборах.</p>
         <div class="ai-starter-list" id="ai-starter-list"></div>
       </div>
-      <div class="form-group ai-attach">
-        <label for="ai-run">📎 Прикрепить тренировку к вопросу</label>
-        <select id="ai-run"></select>
+      <div class="ai-dock" id="ai-dock">
+        <div id="ai-status" role="status"></div>
+        <div id="ai-alert" role="alert"></div>
+        <div id="ai-step"></div>
+        <div id="ai-attached"></div>
+        <div class="chat-form">
+          <label class="ai-clip" title="Прикрепить тренировку">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5 12 20.5a6 6 0 0 1-8.5-8.5l9.8-9.8A4 4 0 0 1 19 7.9L9.2 17.7a2 2 0 0 1-2.8-2.8L15 6.3"/></svg>
+            <select id="ai-run" aria-label="Прикрепить тренировку к вопросу" onchange="aiQuestionChanged(); aiRenderAttached()"></select>
+          </label>
+          <div class="form-group"><textarea id="ai-input" rows="1" maxlength="2000" aria-label="Вопрос ИИ-тренеру" placeholder="Вопрос ИИ-тренеру" oninput="aiQuestionChanged()" onkeydown="aiKey(event)"></textarea></div>
+          <button class="btn-primary ai-send" id="ai-send" aria-label="Отправить" title="Отправить (Ctrl+Enter)" onclick="aiSend()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg><span>Отправить</span>
+          </button>
+        </div>
       </div>
-      <div class="chat-form">
-        <div class="form-group"><textarea id="ai-input" rows="2" maxlength="2000" placeholder="Вопрос ИИ-тренеру (Ctrl+Enter — отправить)" onkeydown="aiKey(event)"></textarea></div>
-        <button class="btn-primary" id="ai-send" onclick="aiSend()">Отправить</button>
-      </div>
-      <div id="ai-msg" class="save-msg"></div>
     </div>
   </div>
 
@@ -1346,12 +1353,14 @@
       </ul>
       <h3 id="help-ai-plan">Составление плана с ИИ</h3>
       <p>«+ Новый план» → «С ИИ-тренером» открывает разбор «Новый план». План — к старту (цель: время или просто финишировать) или общий, без старта, на 1–16 недель: поддержка формы, аэробная база.</p>
+      <p>Внизу разговора вы увидите, что сейчас делает тренер, и кнопку следующего шага. Если хотите что-то изменить, напишите об этом в поле под кнопкой.</p>
       <ol>
         <li><b>Бриф.</b> Тренер спрашивает недостающее и присылает карточку брифа. Число недель и их даты считает сервер.</li>
         <li><b>Каркас.</b> «Всё верно — предложить каркас»: тип, объём и ключевые тренировки каждой недели, ориентиры темпа, предупреждения о резком росте объёма и о слишком коротком сроке.</li>
-        <li><b>Недели.</b> «Расписать по неделям» — черновик плана по дням. При сбое ничего не записывается, попытка возвращается.</li>
-        <li><b>План.</b> «Создать план…» (если уже есть активный план — «Сделать активным» или «Активировать позже») или «Посмотреть и поправить в конструкторе».</li>
+        <li><b>Недели.</b> Нажмите «Расписать по неделям», чтобы получить черновик по дням. Это займёт до минуты и одну попытку из дневного лимита.</li>
+        <li><b>План.</b> Предупреждения каркаса остаются видны до создания плана. Нажмите «ещё», чтобы прочитать остальные. Выберите «Создать план…» и подтвердите создание. Если у вас уже есть план, выберите «Сделать активным» или «Активировать позже». На компьютере можно сначала «Посмотреть и поправить в конструкторе».</li>
       </ol>
+      <p>Если пропала связь, нажмите «Обновить разбор»: ответ мог сохраниться. Проверьте переписку, прежде чем отправлять вопрос или запрашивать недели повторно. Если тренер сообщил о сбое, внизу будет причина и, когда повтор возможен, кнопка повтора.</p>
       <p>Без вашего нажатия план не появляется. Из одного черновика — один план; в переключателе он подписан «от ИИ».</p>
       <h3 id="help-no-plan">Пробежки вне плана</h3>
       <p>При записи пробежки в списке «План» по умолчанию стоит «Авто (по дате)»: пробежка попадает в план, в недели которого входит её дата. Дата между планами, до первого или после последнего — пробежка остаётся без плана. План или «Без плана» можно выбрать и явно. В журнале и аналитике переключатель «Текущий план / Без плана / Все». Пробежки без плана учитываются в нагрузке и видны ИИ-тренеру.</p>
@@ -1695,6 +1704,6 @@
 </nav>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <script src="vendor/qrcode-generator.js?v=1"></script>
-<script src="app.js?v=72"></script>
+<script src="app.js?v=73"></script>
 </body>
 </html>

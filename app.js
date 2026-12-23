@@ -4782,22 +4782,30 @@ const AI_STARTERS = [
 const AI_BRIEF_OK_TEXT = 'Бриф верный — предложи каркас плана.';
 // session растёт при смене разбора: ответ, пришедший уже в другой разбор,
 // отбрасывается. pending — вопрос {text, runId}, на который модель ещё не
-// ответила. generating — id реплики каркаса, недели по которому сейчас
-// расписываются; planAsk — id черновика, у которого открыт выбор активации.
+// ответила. Генерация недель привязана к разбору и каркасу, переживает
+// переход в другой разбор и обратно. planAsk — id выбранного черновика.
 const AICOACH = { threads: [], thread: null, messages: [], usage: null,
                   pending: null, loading: false, applying: false, session: 0,
-                  generating: null, planAsk: null, creating: false };
+                  generating: null, planAsk: null, creating: false,
+                  failed: null, created: null, preset: null, deferredWeeks: new Map() };
+let aiTimer = null;
 // Память тренера (#80): data — ответ GET /ai-coach/memory, по его version
 // идут правки; editing — id факта, который правится на месте.
-const AIMEM = { data: null, open: false, editing: null, showHidden: false, busy: false };
+const AIMEM = { data: null, pending: null, open: false, editing: null, showHidden: false, busy: false };
 const AI_DAY_LABELS = Object.fromEntries(PLAN_DAYS);    // mon → «Пн»
 
 function aiReset() {
   AICOACH.session++;
   Object.assign(AICOACH, { threads: [], thread: null, messages: [], usage: null,
                            pending: null, loading: false, applying: false,
-                           generating: null, planAsk: null, creating: false });
-  Object.assign(AIMEM, { data: null, open: false, editing: null, showHidden: false, busy: false });
+                           generating: null, planAsk: null, creating: false,
+                           failed: null, created: null, preset: null });
+  AICOACH.deferredWeeks.clear();
+  clearInterval(aiTimer);
+  aiTimer = null;
+  document.getElementById('ai-input').value = '';
+  document.getElementById('ai-run').value = '';
+  Object.assign(AIMEM, { data: null, pending: null, open: false, editing: null, showHidden: false, busy: false });
 }
 
 async function aiFetch(path, { method = 'GET', body = null } = {}) {
@@ -4807,14 +4815,15 @@ async function aiFetch(path, { method = 'GET', body = null } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status === 401) { handleAuthError(); throw Object.assign(new Error('Unauthorized'), { handled: true }); }
+  // Связь может оборваться уже после заголовков 200/201. Без тела нельзя
+  // считать ход завершённым или разрешать повтор до чтения разбора.
+  if (res.ok) return res.json();
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
-                                   { code: data.error, status: res.status, limit: data.limit,
-                                     data });
-  return data;
+  throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
+                      { code: data.error, status: res.status, limit: data.limit, data });
 }
 
-function aiErrorText(e) {
+function aiErrorText(e, op) {
   if (e.code === 'usage_busy') return 'Слишком много запросов сразу — повторите чуть позже.';
   if (e.status === 429) return `Дневной лимит сообщений исчерпан (${e.limit}). Счётчик сбрасывается раз в сутки.`;
   if (e.code === 'internal_error') return 'Ошибка на сервере — попробуйте ещё раз.';
@@ -4823,7 +4832,8 @@ function aiErrorText(e) {
   const admin = currentRole === 'admin';
   if (e.code === 'llm_refused') return 'Модель отклонила этот запрос — попробуйте переформулировать вопрос.';
   if (e.code === 'llm_truncated') return 'Ответ не поместился в лимит токенов — '
-    + (admin ? 'понизьте глубину рассуждения в настройках.' : 'попробуйте задать вопрос короче.');
+    + (op === 'weeks' ? 'попробуйте ещё раз.' : 'попробуйте задать вопрос короче.')
+    + (admin ? ' Понизьте глубину рассуждения в настройках.' : '');
   if (e.code === 'llm_provider_error') return 'Сервис модели ответил ошибкой — попробуйте позже.'
     + (admin ? ' Причину покажет «Проверить ключ» в настройках.' : '');
   if (e.code === 'llm_failed') return 'Не удалось связаться с моделью — попробуйте ещё раз.';
@@ -4843,14 +4853,55 @@ function aiErrorText(e) {
     Object.values((e.data && e.data.fields) || {}).join('; ');
   if (e.code === 'plans_busy') return 'Список планов сейчас меняется — повторите чуть позже.';
   if (e.status === 404) return 'Разбор не найден — возможно, он скрыт в другой вкладке';
-  return e.message || 'Не удалось получить ответ';
+  if (!e.status || e.status >= 500) return 'Нет связи с сервером.';
+  return 'Не удалось выполнить запрос. Проверьте данные и попробуйте позже.';
+}
+
+function aiFailure(e, op) {
+  const weeks = op === 'weeks';
+  const title = weeks ? 'Недели не расписаны' : 'Тренер не ответил';
+  let text = aiErrorText(e, op);
+  let retry = false;
+  switch (e.code) {
+    case 'llm_provider_error': case 'llm_failed': case 'llm_empty_reply':
+    case 'llm_truncated': case 'llm_refused':
+      retry = e.code !== 'llm_refused' && (weeks || e.code !== 'llm_truncated');
+      text += ' Попытка не потрачена.';
+      break;
+    case 'llm_bad_draft':
+      retry = weeks;  // о попытке уже сказано в aiErrorText
+      break;
+    case 'usage_busy': case 'internal_error':
+      retry = true;
+      break;
+    case 'daily_limit_reached': case 'message_too_long': case 'garmin_ai_not_allowed':
+      break;
+    default:
+      if (!e.status || e.status >= 500) {
+        const refresh = weeks || !!AICOACH.thread;
+        text = 'Нет связи с сервером.' + (refresh
+          ? ' Ответ мог сохраниться — обновите разбор, чтобы не тратить вторую попытку.' : '');
+        return { op, title, text, retry: !refresh, refresh };
+      }
+  }
+  return { op, title, text, retry };
+}
+
+function aiQuestionChanged() {
+  aiResizeInput();
+  const failed = AICOACH.failed;
+  if (failed?.op !== 'send' || failed.refresh || !failed.inField) return;
+  if (!AICOACH.thread) AICOACH.preset = failed.preset;
+  AICOACH.failed = null;
+  aiRender(false);
 }
 
 function aiNote(text) {
-  const el = document.getElementById('ai-msg');
-  el.style.display = text ? 'block' : 'none';
-  el.style.color = 'var(--c-danger)';
-  el.textContent = text ? '⚠ ' + text : '';
+  AICOACH.failed = text ? { op: 'note', text } : null;
+  if (text) {
+    aiRender(false);
+    aiBringTalk();
+  }
 }
 
 // Ответ модели — текст с лёгкой разметкой. Сначала экранируем, потом
@@ -4927,12 +4978,145 @@ function aiWarningsHtml(warnings) {
     ? `<div class="ai-plan-warn">${warnings.map(w => '⚠ ' + escapeHtml(w)).join('<br>')}</div>` : '';
 }
 
-// Кнопка подтверждения — только у последнего брифа, пока к нему нет каркаса.
-function aiOpenBriefId() {
-  const ms = AICOACH.messages;
-  const idx = ms.map(m => !!m.brief).lastIndexOf(true);
-  if (idx < 0 || ms.slice(idx).some(m => m.outline)) return null;
-  return ms[idx].id;
+function aiDraftWarnings(d) {
+  return [...(d.outline?.warnings || []), ...(d.warnings || [])];
+}
+
+// Состояние полосы (#124). Если действие относится к реплике, её карточка
+// не дублирует кнопку. Кнопки прежних черновиков работают со своей репликой.
+function aiStep() {
+  const { thread, messages, pending, generating, failed, planAsk, creating, created, loading } = AICOACH;
+  const step = { status: null, warnings: [], note: '', actions: [], blocked: loading || creating };
+  if (pending || generating) {
+    step.blocked = true;
+    let title = 'Тренер думает…', detail = '';
+    if (!pending) {
+      if (thread?.id === generating.threadId) {
+        title = 'Тренер расписывает недели…';
+        detail = 'Займёт до минуты. Можно открыть другой раздел: черновик появится здесь.';
+        step.messageId = generating.messageId;
+      } else {
+        title = `Тренер расписывает недели в разборе «${generating.title}»`;
+      }
+    }
+    step.status = { kind: 'waiting', title, detail };
+    return step;
+  }
+  if (failed) {
+    step.status = { kind: 'error', title: failed.title || '', detail: failed.text };
+    if (failed.retry || failed.refresh) step.messageId = failed.messageId;
+    if (failed.refresh) {
+      step.blocked = true;
+      step.actions.push({ label: 'Обновить разбор', refresh: true, run: () => aiOpenThread(thread.id) });
+    } else if (failed.retry) {
+      step.actions.push(failed.op === 'weeks'
+        ? { label: 'Расписать по неделям', run: () => aiGenerateWeeks(failed.messageId) }
+        : { label: 'Отправить ещё раз', run: () => aiSend(failed.preset, failed) });
+    }
+    return step;
+  }
+  const ask = planAsk && messages.find(m => m.id === planAsk);
+  if (ask) {
+    const draft = ask.plan_draft;
+    step.messageId = ask.id;
+    step.note = aiCreateQuestion(draft);
+    step.warnings = aiDraftWarnings(draft);
+    if (activePlanId()) {
+      step.note += ` Текущий план «${planLabel(ACTIVE_PLAN)}» останется в списке.`;
+      step.actions.push({ label: 'Сделать активным', run: () => aiCreatePlan(ask.id, true) },
+                        { label: 'Активировать позже', run: () => aiCreatePlan(ask.id, false) });
+    } else {
+      step.note += ' Он станет активным планом.';
+      step.actions.push({ label: 'Создать план', run: () => aiCreatePlan(ask.id, true) });
+    }
+    step.actions.push({ label: 'Отмена', run: aiCreateCancel });
+    return step;
+  }
+  if (created) {
+    const d = messages.find(m => m.id === created.messageId).plan_draft;
+    const plan = PLANS.find(p => p.id === created.planId);
+    let detail = `«${plan ? planLabel(plan) : d.brief.title}», ${d.weeks[0].start}–${d.weeks[d.weeks.length - 1].end}.`;
+    if (created.active) step.actions.push({ label: 'Открыть план', run: () => showTab('plan') });
+    else if (ACTIVE_PLAN) detail += ` Активным остался план «${planLabel(ACTIVE_PLAN)}».`;
+    step.status = { kind: 'done', title: created.active ? 'План создан и стал активным' : 'План создан', detail };
+    return step;
+  }
+  const last = [...messages].reverse().find(m => m.brief || m.outline || m.plan_draft);
+  if (!last) return step;
+  step.messageId = last.id;
+  if (last.plan_draft) {
+    if (last.plan_draft_state !== 'created') {
+      step.warnings = aiDraftWarnings(last.plan_draft);
+      step.actions.push({ label: 'Создать план…', run: () => aiCreatePlanAsk(last.id) },
+                        { label: 'Посмотреть и поправить в конструкторе', desktop: true,
+                          run: () => aiDraftPreview(last.id) });
+    }
+  } else if (last.outline) {
+    step.warnings = last.outline.warnings || [];
+    step.actions.push({ label: 'Расписать по неделям', run: () => aiGenerateWeeks(last.id) });
+  } else {
+    step.note = 'Проверьте даты, дни, цель и ограничения.';
+    step.actions.push({ label: 'Всё верно — предложить каркас', run: aiConfirmBrief });
+  }
+  return step;
+}
+
+function aiDockWarnings(warnings) {
+  if (!warnings.length) return '';
+  const first = escapeHtml(warnings[0]);
+  const body = warnings.length === 1 ? first :
+    `<details><summary>${first} · ещё ${warnings.length - 1}</summary>`
+    + warnings.slice(1).map(w => `<div>${escapeHtml(w)}</div>`).join('') + '</details>';
+  return `<div class="ai-state warn"><span aria-hidden="true">⚠</span><div>${body}</div></div>`;
+}
+
+// Не пересоздаём живые области при загрузке списка разборов. Секунды
+// обновляются отдельно, раскрытые предупреждения остаются раскрытыми.
+function aiSetHtml(el, html) {
+  if (el._aiHtml === html) return;
+  el._aiHtml = html;
+  el.innerHTML = html;
+}
+
+function aiRenderDock(step) {
+  const { status, warnings, note, actions, blocked } = step;
+  const waiting = status?.kind === 'waiting';
+  const error = status?.kind === 'error';
+  const icon = waiting ? '<span class="ai-spin" aria-hidden="true"></span>'
+    : `<span aria-hidden="true">${error ? '⚠' : '✓'}</span>`;
+  const clock = waiting ? '<span class="ai-timer" aria-hidden="true"></span>' : '';
+  const state = status ? `<div class="ai-state ${escapeHtml(status.kind)}">${icon}<div>`
+    + (status.title ? `<b>${escapeHtml(status.title)}</b>` : '')
+    + `${escapeHtml(status.detail)}</div>${clock}</div>` : '';
+  aiSetHtml(document.getElementById('ai-status'), error ? '' : state);
+  aiSetHtml(document.getElementById('ai-alert'), error ? state : '');
+  if (waiting) {
+    aiTick();
+    if (aiTimer === null) aiTimer = setInterval(aiTick, 1000);
+  } else {
+    clearInterval(aiTimer);
+    aiTimer = null;
+  }
+  const area = document.getElementById('ai-step');
+  const buttons = actions.map((a, i) => {
+    const cls = i === 0 ? 'btn-primary' : a.desktop ? 'btn-sm desktop-only' : 'btn-sm';
+    return `<button class="${cls}" ${blocked && !a.refresh ? 'disabled' : ''}>${escapeHtml(a.label)}</button>`;
+  }).join('');
+  aiSetHtml(area, (note ? `<div class="ai-step-note">${escapeHtml(note)}</div>` : '')
+    + aiDockWarnings(warnings) + (buttons ? `<div class="ai-actions">${buttons}</div>` : ''));
+  area.querySelectorAll('button').forEach((btn, i) => { btn.onclick = actions[i].run; });
+  const send = document.getElementById('ai-send');
+  send.disabled = blocked;
+  send.classList.toggle('btn-primary', !buttons);
+  send.classList.toggle('btn-sm', !!buttons);
+}
+
+function aiTick() {
+  const timer = document.querySelector('#ai-status .ai-timer');
+  const job = AICOACH.pending || AICOACH.generating;
+  if (!timer || !job) return;
+  const seconds = Math.floor((Date.now() - job.started) / 1000);
+  timer.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 function aiBriefHtml(m) {
@@ -4947,14 +5131,12 @@ function aiBriefHtml(m) {
   rows.push(['Дни', b.days && b.days.length ? b.days.map(d => AI_BRIEF_DAY[d]).join(', ') : 'без ограничений']);
   if (b.long_run_day) rows.push(['Длительная', AI_BRIEF_DAY[b.long_run_day]]);
   if (b.notes) rows.push(['Ограничения', b.notes]);
-  const button = m.id === aiOpenBriefId()
-    ? `<button class="btn-primary" ${AICOACH.pending || AICOACH.generating ? 'disabled' : ''} onclick="aiConfirmBrief()">Всё верно — предложить каркас</button>` : '';
   return `<div class="ai-plan-card"><div class="ai-prop-title">Бриф плана</div>`
     + `<table>${rows.map(([k, v]) => `<tr><td class="ai-prop-when">${escapeHtml(k)}</td><td>${escapeHtml(v)}</td></tr>`).join('')}</table>`
-    + button + '</div>';
+    + '</div>';
 }
 
-function aiOutlineHtml(m) {
+function aiOutlineHtml(m, step) {
   const o = m.outline;
   const max = Math.max(1, ...o.weeks.map(w => Number(w.km) || 0));
   const bars = o.weeks.map(w =>
@@ -4968,8 +5150,8 @@ function aiOutlineHtml(m) {
   const paceList = o.paces || [];
   const paces = paceList.length
     ? `<div class="ai-prop-why">Темпы: ${paceList.map(p => `${escapeHtml(p.name)} ${escapeHtml(p.value)}`).join('; ')}</div>` : '';
-  const busy = AICOACH.generating === m.id;
-  const button = `<button class="btn-primary" ${AICOACH.generating || AICOACH.pending ? 'disabled' : ''} onclick="aiGenerateWeeks('${escapeHtml(m.id)}')">${busy ? 'Тренер расписывает недели…' : 'Расписать по неделям'}</button>`;
+  const button = step.messageId === m.id ? '' :
+    `<button class="btn-sm" ${step.blocked ? 'disabled' : ''} onclick="aiGenerateWeeks('${escapeHtml(m.id)}')">Расписать по неделям</button>`;
   return `<div class="ai-plan-card"><div class="ai-prop-title">Каркас плана: ${Number(o.weeks.length)} нед., ${Math.min(...kms)}–${Math.max(...kms)} км в неделю</div>`
     + `<div class="ai-bars" aria-hidden="true">${bars}</div>`
     + aiWarningsHtml(o.warnings) + paces
@@ -4987,7 +5169,7 @@ function aiDraftWeeksHtml(weeks) {
   }).join('');
 }
 
-function aiDraftHtml(m) {
+function aiDraftHtml(m, step) {
   const d = m.plan_draft;
   const first = d.weeks[0], last = d.weeks[d.weeks.length - 1];
   const head = `<div class="ai-prop-title">Черновик плана «${escapeHtml(d.brief.title)}»: ${Number(d.weeks.length)} нед., ${escapeHtml(first.start)}–${escapeHtml(last.end)}</div>`;
@@ -4998,27 +5180,24 @@ function aiDraftHtml(m) {
     footer = `<div class="ai-prop-state done">✓ План создан: «${escapeHtml(name)}»${plan && plan.archived ? ' (в архиве)' : ''}</div>`
       + (plan && !plan.archived && plan.id !== activePlanId()
         ? `<button class="btn-sm" onclick="aiActivatePlan('${escapeHtml(plan.id)}')">Сделать активным</button>` : '');
-  } else if (AICOACH.planAsk === m.id) {
-    footer = `<div class="ai-plan-ask">${escapeHtml(aiCreateQuestion(d))} Текущий план «${escapeHtml(planLabel(ACTIVE_PLAN))}» останется в списке.</div>`
-      + `<div class="ai-plan-actions"><button class="btn-primary" ${AICOACH.creating ? 'disabled' : ''} onclick="aiCreatePlan('${escapeHtml(m.id)}', true)">Сделать активным</button>`
-      + `<button class="btn-sm" ${AICOACH.creating ? 'disabled' : ''} onclick="aiCreatePlan('${escapeHtml(m.id)}', false)">Активировать позже</button>`
-      + `<button class="btn-sm" onclick="aiCreateCancel()">Отмена</button></div>`;
+  } else if (step.messageId === m.id) {
+    footer = '';
   } else {
-    footer = `<div class="ai-plan-actions"><button class="btn-primary" ${AICOACH.creating ? 'disabled' : ''} onclick="aiCreatePlanAsk('${escapeHtml(m.id)}')">Создать план…</button>`
-      + `<button class="btn-sm desktop-only" onclick="aiDraftPreview('${escapeHtml(m.id)}')">Посмотреть и поправить в конструкторе</button></div>`;
+    footer = `<div class="ai-plan-actions"><button class="btn-sm" ${step.blocked ? 'disabled' : ''} onclick="aiCreatePlanAsk('${escapeHtml(m.id)}')">Создать план…</button>`
+      + `<button class="btn-sm desktop-only" ${step.blocked ? 'disabled' : ''} onclick="aiDraftPreview('${escapeHtml(m.id)}')">Посмотреть и поправить в конструкторе</button></div>`;
   }
-  return `<div class="ai-plan-card">${head}${aiWarningsHtml(d.warnings)}`
+  return `<div class="ai-plan-card">${head}${aiWarningsHtml(aiDraftWarnings(d))}`
     + `<details class="ai-plan-details"><summary>Показать недели</summary>${aiDraftWeeksHtml(d.weeks)}</details>`
     + footer + '</div>';
 }
 
-function aiMessageHtml(m) {
+function aiMessageHtml(m, step) {
   const mine = m.role === 'athlete';
   const chip = m.run_id ? aiRunChipHtml(m.run_id, m.run_title || 'тренировка', m.run_attribution) : '';
   const proposal = m.proposal ? aiProposalHtml(m) : '';
   const memory = m.memory_changes && m.memory_changes.length ? aiMemoryChangesHtml(m.memory_changes) : '';
-  const plan = (m.brief ? aiBriefHtml(m) : '') + (m.outline ? aiOutlineHtml(m) : '')
-    + (m.plan_draft ? aiDraftHtml(m) : '')
+  const plan = (m.brief ? aiBriefHtml(m) : '') + (m.outline ? aiOutlineHtml(m, step) : '')
+    + (m.plan_draft ? aiDraftHtml(m, step) : '')
     + (m.draft_rejected && m.draft_rejected.length
       ? `<div class="ai-prop-state">Тренер ошибся в ${m.draft_rejected.includes('brief') ? 'брифе' : 'каркасе'} — попросите его повторить.</div>` : '');
   const garmin = m.garmin_excluded ? aiGarminNoteHtml(m.garmin_excluded)
@@ -5049,6 +5228,61 @@ function aiRenderRunChoices() {
   if (select.selectedIndex < 0) select.value = '';
 }
 
+function aiRenderAttached() {
+  const id = Number(document.getElementById('ai-run').value);
+  const run = id && runs.find(r => r.id === id && !r.deleted);
+  aiSetHtml(document.getElementById('ai-attached'), run
+    ? `<span>📎 ${escapeHtml(aiRunLabel(run))}${aiGarminBadgeHtml(undefined, id)}</span>`
+      + '<button class="btn-sm" aria-label="Убрать тренировку" onclick="aiDetach()">✕</button>'
+    : '');
+}
+
+function aiDetach() {
+  document.getElementById('ai-run').value = '';
+  aiQuestionChanged();
+  aiRenderAttached();
+  document.getElementById('ai-input').focus({ preventScroll: true });
+}
+
+function aiResizeInput() {
+  const input = document.getElementById('ai-input');
+  if (!input.clientWidth) return;
+  input.style.height = '44px';
+  input.style.height = Math.min(96, input.scrollHeight + input.offsetHeight - input.clientHeight) + 'px';
+}
+
+function aiBringTalk() {
+  if (document.body.dataset.tab !== 'aicoach') return;
+  const talk = document.querySelector('.ai-talk');
+  const focus = document.activeElement;
+  if (!talk.contains(focus) && focus.matches('input, textarea, select, [contenteditable]')) return;
+  const header = isMobile() ? document.querySelector('.header').getBoundingClientRect().height : 0;
+  talk.style.setProperty('--ai-header', header + 'px');
+  const top = window.scrollY + talk.getBoundingClientRect().top - header - 8;
+  window.scrollTo({ top, behavior: 'instant' });
+}
+
+function aiKeyboard() {
+  const view = window.visualViewport;
+  if (!view) return;
+  const kb = window.innerHeight - view.height - view.offsetTop;
+  const typing = document.body.dataset.tab === 'aicoach' && isMobile() && view.scale === 1 &&
+    document.activeElement === document.getElementById('ai-input') && kb > 120;
+  const body = document.body;
+  if (!typing && !body.classList.contains('ai-typing')) return;
+  body.classList.toggle('ai-typing', typing);
+  if (typing) body.style.setProperty('--kb', kb + 'px');
+  else body.style.removeProperty('--kb');
+  aiBringTalk();
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', aiKeyboard);
+  window.visualViewport.addEventListener('scroll', aiKeyboard);
+  document.getElementById('ai-input').addEventListener('focus', aiKeyboard);
+  document.getElementById('ai-input').addEventListener('blur', aiKeyboard);
+}
+
 function aiRenderThreads() {
   const el = document.getElementById('ai-threads');
   if (!AICOACH.threads.length) {
@@ -5069,6 +5303,11 @@ function aiRenderThreads() {
 
 function aiRender(scrollToEnd = true) {
   const { thread, messages, pending, loading, usage } = AICOACH;
+  // Активный план мог смениться в конструкторе или в переключателе планов.
+  if (AICOACH.created) AICOACH.created.active = AICOACH.created.planId === activePlanId();
+  const step = aiStep();
+  const focus = document.activeElement;
+  const hadButton = focus.matches('.ai-talk button');
   document.getElementById('ai-title').textContent = thread && thread.title ? thread.title : 'Новый разбор';
   // подпись Garmin у названия разбора, открытого у пробежки (решение 4)
   document.getElementById('ai-title-badge').innerHTML =
@@ -5082,25 +5321,36 @@ function aiRender(scrollToEnd = true) {
   document.getElementById('ai-summary').style.display = remembered ? '' : 'none';
   document.getElementById('ai-summary-text').textContent = remembered ? remembered.thread_summary : '';
 
-  let html = loading ? '<div class="empty">Загрузка…</div>' : messages.map(aiMessageHtml).join('');
+  let html = loading ? '<div class="empty">Загрузка…</div>' : messages.map(m => aiMessageHtml(m, step)).join('');
   if (pending) {
     const run = pending.runId && runs.find(r => r.id === pending.runId);
-    html += `<div class="chat-msg mine">${escapeHtml(pending.text)}${run ? aiRunChipHtml(run.id, aiRunLabel(run)) : ''}</div>`
-          + '<div class="chat-msg ai-thinking">Тренер думает…</div>';
+    html += `<div class="chat-msg mine">${escapeHtml(pending.text)}${run ? aiRunChipHtml(run.id, aiRunLabel(run)) : ''}</div>`;
   }
-  if (AICOACH.generating && !loading)
-    html += '<div class="chat-msg ai-thinking">Тренер расписывает недели по каркасу — это займёт до минуты…</div>';
   const log = document.getElementById('ai-log');
-  log.innerHTML = html;
+  const oldTop = log.scrollTop;
+  aiSetHtml(log, html);
   log.style.display = html ? '' : 'none';
-  if (scrollToEnd) log.scrollTop = log.scrollHeight;
 
   const hasRuns = aiOwnRuns().length > 0;
   document.getElementById('ai-starters').style.display = html ? 'none' : '';
   document.getElementById('ai-starter-list').innerHTML = AI_STARTERS
     .map((s, i) => (s.latestRun && !hasRuns) ? '' :
       `<button class="btn-sm" onclick="aiStarter(${i})">${escapeHtml(s.label)}</button>`).join('');
-  document.getElementById('ai-send').disabled = !!pending || loading || !!AICOACH.generating;
+  aiRenderDock(step);
+  aiRenderAttached();
+  aiResizeInput();
+  if (hadButton && !focus.isConnected) log.focus({ preventScroll: true });
+  if (!scrollToEnd) {
+    log.scrollTop = oldTop;
+    return;
+  }
+  aiBringTalk();
+  const last = log.lastElementChild;
+  if (last?.matches('.chat-msg:not(.mine)') && last.offsetHeight > log.clientHeight) {
+    log.scrollTop += last.getBoundingClientRect().top - log.getBoundingClientRect().top;
+  } else {
+    log.scrollTop = log.scrollHeight;
+  }
 }
 
 function openAiCoachTab() {
@@ -5126,11 +5376,40 @@ async function aiLoadThreads() {
   }
 }
 
+// После обрыва отличаем новый ход от прежних вопросов с тем же текстом.
+function aiReconcileQuestion(failed) {
+  const saved = AICOACH.messages.some(m => !failed.knownIds.has(m.id) &&
+    m.role === 'athlete' && m.text === failed.question && (m.run_id ?? null) === failed.runId);
+  if (!saved) return;
+  const input = document.getElementById('ai-input');
+  const select = document.getElementById('ai-run');
+  if (input.value.trim() === failed.question) input.value = '';
+  if (Number(select.value) === failed.runId) select.value = '';
+}
+
+// Сбой, пришедший в другом разборе, показываем один раз после успешного GET.
+// После обрыва сам GET уже заменяет «Обновить разбор».
+function aiRestoreWeeksFailure(id) {
+  const failed = AICOACH.deferredWeeks.get(id);
+  if (!failed) return;
+  AICOACH.deferredWeeks.delete(id);
+  if (failed.refresh) {
+    const saved = AICOACH.messages.some(m => m.plan_draft && !failed.knownDrafts.has(m.id) &&
+      (!m.plan_draft.outline_message_id || m.plan_draft.outline_message_id === failed.messageId));
+    if (saved) return;
+    failed.refresh = false;
+    failed.text = 'Связь прервалась. Разбор обновлён, нового черновика пока нет.';
+  }
+  AICOACH.failed = failed;
+}
+
 async function aiOpenThread(id) {
   const session = ++AICOACH.session;
+  const refreshing = AICOACH.thread?.id === id && AICOACH.failed?.refresh;
+  const previous = refreshing ? AICOACH.failed : null;
   const listed = AICOACH.threads.find(t => t.id === id);
   Object.assign(AICOACH, { thread: listed || { id, title: '' }, messages: [],
-                           pending: null, loading: true });
+                           pending: null, loading: true, planAsk: null, created: null, preset: null });
   aiNote('');
   aiRenderThreads();
   aiRender();
@@ -5139,9 +5418,17 @@ async function aiOpenThread(id) {
     if (AICOACH.session !== session) return;
     Object.assign(AICOACH, { thread: data.thread, messages: data.messages || [],
                              usage: data.usage || AICOACH.usage, loading: false });
+    if (previous?.op === 'send') aiReconcileQuestion(previous);
+    aiRestoreWeeksFailure(id);
     aiRender();
   } catch (e) {
     if (AICOACH.session !== session) return;
+    if (refreshing && !e.handled && e.status !== 404) {
+      AICOACH.loading = false;
+      AICOACH.failed = previous;
+      aiRender();
+      return;
+    }
     Object.assign(AICOACH, { thread: null, loading: false });
     aiRender();
     if (!e.handled) aiNote(aiErrorText(e));
@@ -5151,7 +5438,8 @@ async function aiOpenThread(id) {
 
 function aiNewThread() {
   AICOACH.session++;
-  Object.assign(AICOACH, { thread: null, messages: [], pending: null, loading: false });
+  Object.assign(AICOACH, { thread: null, messages: [], pending: null, loading: false,
+                           planAsk: null, created: null, preset: null });
   aiNote('');
   aiRenderThreads();
   aiRender();
@@ -5164,15 +5452,20 @@ function aiNewThread() {
 // Без аргумента вопрос берётся из формы — с пробежкой, выбранной в списке
 // «прикрепить». preset — готовый вопрос: {text, title} от подсказки или
 // {text, threadRunId} для разбора, целиком посвящённого одной пробежке.
-async function aiSend(preset = null) {
+async function aiSend(preset = null, retry = null) {
   const input = document.getElementById('ai-input');
   const select = document.getElementById('ai-run');
-  const text = (preset ? preset.text : input.value).trim();
-  if (!text || AICOACH.pending || AICOACH.loading || AICOACH.generating) return;
-  const runId = preset ? null : (Number(select.value) || null);
+  const text = retry ? retry.question : (preset ? preset.text : input.value).trim();
+  if (!text || AICOACH.pending || AICOACH.loading || AICOACH.generating ||
+      AICOACH.creating || AICOACH.failed?.refresh) return;
+  const runId = retry ? retry.runId : preset ? null : (Number(select.value) || null);
+  if (!preset) preset = AICOACH.preset || (AICOACH.failed?.inField ? AICOACH.failed.preset : null);
+  AICOACH.preset = null;
   const session = AICOACH.session;
-  AICOACH.pending = { text, runId };
-  if (!preset) { input.value = ''; select.value = ''; }
+  AICOACH.pending = { text, runId, started: Date.now() };
+  AICOACH.created = AICOACH.planAsk = null;
+  if (input.value.trim() === text) input.value = '';
+  if (runId && Number(select.value) === runId) select.value = '';
   aiNote('');
   aiRender();
   try {
@@ -5200,8 +5493,12 @@ async function aiSend(preset = null) {
     AICOACH.pending = null;
     if (!input.value) input.value = text;       // вопрос не теряется — можно отправить снова
     if (runId && !select.value) select.value = String(runId);
+    if (!e.handled) {
+      AICOACH.failed = { ...aiFailure(e, 'send'), question: text, runId, preset,
+                         inField: input.value.trim() === text };
+      if (AICOACH.failed.refresh) AICOACH.failed.knownIds = new Set(AICOACH.messages.map(m => m.id));
+    }
     aiRender();
-    if (!e.handled) aiNote(aiErrorText(e));
   }
 }
 
@@ -5265,24 +5562,38 @@ function aiConfirmBrief() {
 // Недели по каркасу: одна попытка лимита, до минуты ожидания.
 async function aiGenerateWeeks(messageId) {
   const thread = AICOACH.thread;
-  if (!thread || AICOACH.generating || AICOACH.pending) return;
+  if (!thread || AICOACH.generating || AICOACH.pending || AICOACH.failed?.refresh) return;
   if (!confirm('Расписать план по неделям? Это займёт до минуты и одну попытку из дневного лимита.')) return;
-  const session = AICOACH.session;
-  AICOACH.generating = messageId;
+  const job = { threadId: thread.id, title: thread.title, messageId, started: Date.now() };
+  const knownDrafts = new Set(AICOACH.messages.filter(m => m.plan_draft).map(m => m.id));
+  AICOACH.generating = job;
+  AICOACH.planAsk = AICOACH.created = null;
   aiNote('');
   aiRender();
   try {
     const data = await aiFetch(`threads/${encodeURIComponent(thread.id)}/messages/${encodeURIComponent(messageId)}/weeks`,
                                { method: 'POST' });
-    if (AICOACH.session !== session) { aiLoadThreads(); return; }
-    AICOACH.messages = AICOACH.messages.concat(data.messages || []);
+    if (AICOACH.generating !== job) return;
+    if (AICOACH.thread?.id === job.threadId) {
+      // При возврате в разбор GET мог начаться раньше записи черновика.
+      if (AICOACH.loading) await aiOpenThread(job.threadId);
+      else {
+        const seen = new Set(AICOACH.messages.map(m => m.id));
+        AICOACH.messages.push(...data.messages.filter(m => !seen.has(m.id)));
+      }
+    }
     AICOACH.usage = data.usage || AICOACH.usage;
     aiLoadThreads();
   } catch (e) {
-    if (AICOACH.session === session && !e.handled) aiNote(aiErrorText(e));
+    if (AICOACH.generating !== job || e.handled) return;
+    const failed = { ...aiFailure(e, 'weeks'), messageId };
+    if (AICOACH.thread?.id === job.threadId && !AICOACH.loading) AICOACH.failed = failed;
+    else AICOACH.deferredWeeks.set(job.threadId, { ...failed, knownDrafts });
   } finally {
-    AICOACH.generating = null;
-    aiRender(AICOACH.session === session);
+    if (AICOACH.generating === job) {
+      AICOACH.generating = null;
+      aiRender(AICOACH.thread?.id === job.threadId);
+    }
   }
 }
 
@@ -5291,18 +5602,14 @@ function aiCreateQuestion(draft) {
   return `Создать план «${draft.brief.title}» (${n} ${ruPlural(n, 'неделя', 'недели', 'недель')}, с ${aiDdmm(draft.brief.start_date)})?`;
 }
 
-// «Создать план…»: без активного плана — подтверждение, и новый план станет
-// активным; с активным — выбор на карточке: сделать активным или позже.
+// Подтверждение и выбор активации остаются в полосе у выбранного черновика.
 function aiCreatePlanAsk(messageId) {
   const message = AICOACH.messages.find(m => m.id === messageId);
   if (!message || !message.plan_draft || AICOACH.creating) return;
-  if (!activePlanId()) {
-    if (confirm(aiCreateQuestion(message.plan_draft) + ' Он станет активным планом.'))
-      aiCreatePlan(messageId, true);
-    return;
-  }
+  AICOACH.failed = null;
   AICOACH.planAsk = messageId;
   aiRender(false);
+  aiBringTalk();
 }
 
 function aiCreateCancel() {
@@ -5318,7 +5625,10 @@ function aiPostCreatePlan(threadId, messageId, makeActive, weeks = null) {
 function aiMarkDraftCreated(threadId, messageId, planId) {
   if (!AICOACH.thread || AICOACH.thread.id !== threadId) return;
   const message = AICOACH.messages.find(m => m.id === messageId);
-  if (message) Object.assign(message, { plan_draft_state: 'created', plan_id: planId });
+  if (message) {
+    Object.assign(message, { plan_draft_state: 'created', plan_id: planId });
+    AICOACH.created = { messageId, planId, active: planId === activePlanId() };
+  }
   AICOACH.planAsk = null;
 }
 
@@ -5337,7 +5647,7 @@ async function aiAfterPlanCreated() {
 
 async function aiCreatePlan(messageId, makeActive) {
   const thread = AICOACH.thread;
-  if (!thread || AICOACH.creating) return;
+  if (!thread || AICOACH.creating || AICOACH.planAsk !== messageId) return;
   if (makeActive && planEditMode) {
     // Иначе открытая правка осталась бы поверх недель другого плана.
     aiNote('Сначала сохраните или отмените правку плана на вкладке «План»');
@@ -5354,10 +5664,11 @@ async function aiCreatePlan(messageId, makeActive) {
     if (e.code === 'already_created') {
       aiMarkDraftCreated(thread.id, messageId, e.data.plan_id);
       await loadPlans();
-    } else if (!e.handled) aiNote(aiErrorText(e));
+    } else if (!e.handled && AICOACH.thread?.id === thread.id) aiNote(aiErrorText(e));
   } finally {
     AICOACH.creating = false;
     aiRender(false);
+    if (AICOACH.thread?.id === thread.id) aiBringTalk();
   }
 }
 
@@ -5378,7 +5689,7 @@ function aiDraftPreview(messageId) {
   const card = { race_name: d.brief.title, race_date: d.brief.race_date || '',
                  target_time: d.brief.target_time || '', plan_start: d.brief.start_date };
   showTab('plan');
-  applyImportedPlan(JSON.parse(JSON.stringify(d.weeks)), d.brief.title, d.warnings || [], card,
+  applyImportedPlan(JSON.parse(JSON.stringify(d.weeks)), d.brief.title, aiDraftWarnings(d), card,
                     { threadId: thread.id, messageId });
 }
 
@@ -5434,7 +5745,10 @@ async function aiMemoryLoad() {
   const who = userSub;
   try {
     const data = await aiFetch('memory');
-    if (userSub !== who) return;          // за время запроса вошёл другой человек
+    if (userSub !== who || data.version < AIMEM.data?.version || data.version < AIMEM.pending?.version) return;
+    // У открытой правки остаётся исходная base_version. Новую память
+    // покажем после отмены или явного разрешения конфликта.
+    if (AIMEM.editing) { AIMEM.pending = data; return; }
     AIMEM.data = data;
     aiMemoryRender();
   } catch (e) {
@@ -5474,7 +5788,7 @@ function aiMemoryFactHtml(f) {
   const date = iso.length >= 10 ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '';
   if (AIMEM.editing === f.id) {
     return `<div class="ai-mem-fact editing">
-      <input type="text" id="ai-mem-edit" maxlength="300" value="${escapeHtml(f.text)}" onkeydown="aiMemoryEditKey(event, '${id}')">
+      <input type="text" id="ai-mem-edit" data-id="${id}" maxlength="300" value="${escapeHtml(f.text)}" onkeydown="aiMemoryEditKey(event, '${id}')">
       <div class="ai-mem-actions">
         <button class="btn-primary" onclick="aiMemorySave('${id}')">Сохранить</button>
         <button class="btn-sm" onclick="aiMemoryEdit(null)">Отмена</button>
@@ -5491,7 +5805,14 @@ function aiMemoryFactHtml(f) {
   </div>`;
 }
 
+function aiMemoryUsePending() {
+  if (!AIMEM.pending) return;
+  if (AIMEM.pending.version >= AIMEM.data.version) AIMEM.data = AIMEM.pending;
+  AIMEM.pending = null;
+}
+
 function aiMemoryRender() {
+  if (!AIMEM.editing) aiMemoryUsePending();
   const data = AIMEM.data;
   const facts = data ? data.facts || [] : [];
   const hidden = data ? data.hidden || [] : [];
@@ -5504,6 +5825,7 @@ function aiMemoryRender() {
 
   const list = document.getElementById('ai-mem-list');
   if (!data) { list.innerHTML = '<div class="empty">Загрузка…</div>'; return; }
+  const edit = document.getElementById('ai-mem-edit');
   list.innerHTML = facts.length
     ? data.kinds.map(k => {
         const group = facts.filter(f => f.kind === k.id);
@@ -5512,6 +5834,10 @@ function aiMemoryRender() {
           : '';
       }).join('')
     : '<div class="empty">Тренер пока ничего не запомнил. Расскажите ему о себе в разборе или добавьте факт сами.</div>';
+  if (edit && edit.dataset.id === AIMEM.editing) {
+    const field = document.getElementById('ai-mem-edit');
+    if (field) field.value = edit.value;
+  }
 
   const select = document.getElementById('ai-mem-kind');
   if (!select.options.length) {
@@ -5547,8 +5873,10 @@ async function aiMemoryPost(body) {
     aiMemoryNote(e.code === 'memory_stale'
       ? 'Память успела измениться — показана свежая, повторите правку' : aiMemoryErrorText(e));
     if (e.code === 'memory_stale' || e.code === 'fact_not_found') {
-      AIMEM.editing = null;
+      if (e.code === 'fact_not_found') AIMEM.editing = null;
       await aiMemoryLoad();
+      aiMemoryUsePending();
+      if (AIMEM.editing && !AIMEM.data.facts.some(f => f.id === AIMEM.editing)) AIMEM.editing = null;
     }
     return false;
   } finally {
@@ -5607,6 +5935,7 @@ function showTab(name){
   document.querySelectorAll('.nav-btn, .seg-btn').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
   document.querySelectorAll('.tabbar-btn').forEach(b=>b.classList.toggle('active', b.dataset.group===group));
   document.body.dataset.tab = name;       // по ним CSS решает, что показать на телефоне
+  if (document.body.classList.contains('ai-typing')) aiKeyboard();
   document.body.dataset.group = group;
   if(group==='progress')progressTab = name;
   if(isMobile())window.scrollTo(0, 0);
