@@ -1,17 +1,12 @@
 # #129 — ИИ-тренер: правила разбора тренировки и контрольный набор
 
 - Issue: https://github.com/aabramov77/running-tracker_new/issues/129
-- OpenSpec change: [`openspec/changes/coach-review-rules/`](../../openspec/changes/coach-review-rules/)
-  — `proposal.md`, `design.md`, `specs/`, `tasks.md`
+- OpenSpec change: [`openspec/changes/archive/2026-12-24-coach-review-rules/`](../../openspec/changes/archive/2026-12-24-coach-review-rules/)
+  — `proposal.md`, `design.md`, `specs/`, `tasks.md`, `review.md`
 - PR: —
 - Ветка: `Dev`
 - Связано: #127 (верные данные для разбора — предыдущий шаг), #46 (диалог и
   правки плана)
-- Для задач 5.2 и 5.3 нужен ключ модели: прогон набора платный, ключ задаёт
-  владелец в своём окружении.
-- Задача 5.3: у владельца есть ключ к `deepseek-v4-pro`; `gpt-5.6-luna` — тоже OpenAI,
-  нового ключа не нужно (доступ не проверен). Прогон — на окончательном комплекте «после», когда
-  замечание 5 принято.
-- Статус: принят (ревью 9, 2026-12-24): 18 из 18 задач, все 8 замечаний закрыты. Сравнение
-  моделей — `docs/coach-eval/README.md`. Осталось: проверка нового правила о росте нагрузки на
-  dev-стенде, архивация и PR.
+- Статус: реализован (18/18 задач, код `ccda52f`, `23572a2`), ревью принято и проверен владельцем
+  на dev 2026-12-24, change в архиве. Сравнение моделей — `docs/coach-eval/README.md`.
+  Осталось: PR `Dev → main` с `Closes #129`.
