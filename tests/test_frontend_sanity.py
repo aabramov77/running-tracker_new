@@ -2861,29 +2861,129 @@ def test_plan_check_resumes_after_closing_editors_and_the_race_form():
 
 
 def test_plan_sync_status_is_honest_about_the_plan():
-    """Решение 5: планSynced ставят loadPlan (успех и catch) и checkPlanFresh;
+    """Решение 5: planSynced ставят loadPlan (успех и catch) и checkPlanFresh;
     «✓ Синхронизировано с GCS» идёт через общую функцию, сбой плана виден и не
     затирает несохранённую пробежку, успех снимает только предупреждение о плане."""
     js = APP_JS.read_text(encoding="utf-8")
     assert "let planSynced = null;" in js
     load = _fn(js, "loadPlan")
-    assert "planSynced = true;" in load and "clearPlanWarning();" in load
+    assert "planSynced = plansIndexOk !== false;" in load and "clearPlanWarning();" in load
     assert "planSynced = false;" in load and "setPlanFailedStatus();" in load
     check = _fn(js, "checkPlanFresh")
     assert check.count("planSynced = true;") == 2      # без изменений и с применением
-    assert check.count("planSynced = false;") == 2     # ошибка запроса и не-ok ответ
+    assert check.count("planSynced = false;") == 4     # сбой, не-ok, тело без недель, реестр
     runs = _fn(js, "loadRunsFromCloud")
     assert "setSyncStatus();" in runs and "✓ Синхронизировано" not in runs
     sync = _fn(js, "setSyncStatus")
     assert "planSynced === false" in sync and "PLAN_STALE_STATUS" in sync
+    guard = _fn(js, "planStatusAllowed")
+    assert "Сохранено|Скрыто" in guard                  # несохранённая пробежка важнее
     fail = _fn(js, "setPlanFailedStatus")
-    assert "Сохранено|Скрыто" in fail                  # несохранённая пробежка важнее
+    assert "if (!planStatusAllowed()) return;" in fail and "PLAN_STALE_STATUS" in fail
     clear = _fn(js, "clearPlanWarning")
     assert "el.textContent === PLAN_STALE_STATUS" in clear
     plans = _fn(js, "loadPlans")
     assert "return false;" in plans and "return ok;" in plans
     # выход сбрасывает состояние: следующему пользователю — своя сверка
     assert "planSynced = null;" in _fn(js, "signOut")
+
+
+def test_check_plan_fresh_timeout_covers_the_body():
+    """Ревью 1, замечание 1: тайм-аут снимается уже после чтения тел — оборванная
+    на середине связь остаётся сбоем сверки с предупреждением, а не зависшей
+    занятостью: следующий возврат снова шлёт запросы."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    bodies_at = body.index("[idx, data] = await Promise.all([plansRes.json(), planRes.json()]);")
+    assert bodies_at < body.index("clearTimeout(timer)")
+    catch = body[body.index("} catch (e) {"):body.index("} finally {")]
+    assert catch.index("planSynced = false;") < catch.index("setPlanFailedStatus();")
+
+
+def test_check_plan_fresh_treats_unreadable_answers_as_failures():
+    """Ревью 1, замечание 2: не-JSON попадает в тот же catch, тело без недель и
+    нечитаемый реестр — сбой сверки с предупреждением, а не тихий выход."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    shape = body[body.index("if (!idx || typeof idx !== 'object' || !Array.isArray(idx.plans)) {"):]
+    assert shape.index("planSynced = false;") < shape.index("return;")
+    weeks = body[body.index("if (!Array.isArray(weeks)) {"):]
+    assert weeks.index("planSynced = false;") < weeks.index("setPlanFailedStatus();") < weeks.index("return;")
+    # реестр уже проверен, когда из него читают список
+    assert "const plansList = idx.plans;" in body
+
+
+def test_plans_index_failure_is_visible_at_every_load():
+    """Ревью 1, замечание 3: предупреждение о сбое реестра ставит сам loadPlans —
+    во всех местах, где он идёт парой с loadPlan; удачный loadPlan при сбойном
+    реестре «Синхронизировано» не пишет и предупреждение не снимает, а удачная
+    сверка снимает."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "let plansIndexOk = null;" in js
+    plans = _fn(js, "loadPlans").replace("\r\n", "\n")
+    tail = plans[plans.index("plansIndexOk = ok;"):]
+    block = tail[tail.index("if (!ok) {"):]
+    assert block.index("planSynced = false;") < block.index("setPlanFailedStatus();")
+    load = _fn(js, "loadPlan")
+    assert "planSynced = plansIndexOk !== false;" in load
+    assert "if (planSynced) clearPlanWarning();" in load   # снятие — только при удачном реестре
+    check = _fn(js, "checkPlanFresh")
+    assert check.count("plansIndexOk = true;") == 2        # удачная сверка снимает
+
+
+def test_plan_refresh_does_not_erase_unsaved_run_warnings():
+    """Ревью 1, замечание 4: «✓ План обновлён» и «⚠ План изменился — закройте
+    форму…» не пишутся поверх «⚠ Сохранено локально…» и «⚠ Скрыто локально…»,
+    а новый план на экране при этом показан."""
+    js = APP_JS.read_text(encoding="utf-8")
+    check = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    assert "if (planStatusAllowed() && (plansChanged || baseChanged)) setStatus('✓ План обновлён');" in check
+    assert "if (planStatusAllowed()) setStatus('⚠ План изменился — закройте форму, чтобы его увидеть', 'warn');" in check
+    apply = check[check.index("renderPlanSelectors(card"):]
+    # новый план показан и при затёртом сообщении: применение вне условия
+    assert apply.index("renderAll();") < apply.index("if (planStatusAllowed()")
+    assert "if (!planStatusAllowed()) return;" in _fn(js, "setPlanFailedStatus")
+
+
+def test_clear_plan_warning_keeps_offline_state():
+    """Ревью 1, замечание 5: без загруженных пробежек после удачной сверки
+    остаётся «⚠ Нет связи — данные из кэша», с загруженными — «✓ Синхронизировано»."""
+    clear = _fn(APP_JS.read_text(encoding="utf-8"), "clearPlanWarning")
+    assert "if (isOnline) setSyncStatus();" in clear
+    assert "⚠ Нет связи — данные из кэша" in clear
+
+
+def test_check_plan_fresh_discards_the_answer_of_a_signed_out_user():
+    """Ревью 1, замечание 6: выход или смена пользователя отбрасывают ответ до
+    разбора статусов и строки состояния; прежняя сверка не снимает занятость
+    новой, а обновление токена тем же пользователем сбоем не считается."""
+    js = APP_JS.read_text(encoding="utf-8")
+    check = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    assert "const oldSub = userSub;" in check
+    assert check.count("if (userSub !== oldSub) return;") == 2   # после заголовков и после тел
+    first_at = check.index("if (userSub !== oldSub) return;")
+    assert first_at < check.index("plansRes.status === 401")
+    catch = check[check.index("} catch (e) {"):check.index("} finally {")]
+    assert "if (userSub === oldSub) {" in catch
+    finally_block = check[check.index("} finally {"):]
+    assert "if (userSub === oldSub) planCheckBusy = false;" in finally_block
+    # новый вход снимает занятость сверок прежнего пользователя
+    assert "planCheckBusy = false;" in _fn(js, "handleCredentialResponse")
+
+
+def test_silent_restore_after_cancel_does_not_claim_an_update():
+    """Ревью 1, замечание 7: недели вернулись с сервера при той же версии,
+    том же плане и том же списке — план применён молча; «✓ План обновлён»
+    только о настоящей правке, предупреждение о сбое снимается как обычно."""
+    js = APP_JS.read_text(encoding="utf-8")
+    check = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    apply = check[check.index("const planSwitched ="):]
+    assert "const plansChanged = planSwitched" in apply
+    assert "const baseChanged = JSON.stringify(base) !== JSON.stringify(oldBase);" in apply
+    assert "JSON.stringify(weeks) !== JSON.stringify(PLAN)" in apply
+    msg_at = apply.index("if (planStatusAllowed() && (plansChanged || baseChanged)) setStatus('✓ План обновлён');")
+    assert apply.index("rememberPlan(weeks, base);") < msg_at
+    assert apply.index("clearPlanWarning();") < msg_at   # снятие предупреждения — вне условия
 
 
 def test_plan_refresh_renders_the_new_day_first():
