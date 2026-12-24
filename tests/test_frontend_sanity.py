@@ -2901,16 +2901,25 @@ def test_check_plan_fresh_timeout_covers_the_body():
 
 
 def test_check_plan_fresh_treats_unreadable_answers_as_failures():
-    """Ревью 1, замечание 2: не-JSON попадает в тот же catch, тело без недель и
-    нечитаемый реестр — сбой сверки с предупреждением, а не тихий выход."""
+    """Ревью 1, замечание 2: не-JSON попадает в тот же catch, тело без недель
+    (`{}`, `null`, `{plan_id, version}`) и нечитаемый реестр — сбой сверки
+    с предупреждением, а не тихий выход. Форму `data` проверяют до шага 5,
+    рядом с проверкой реестра (ревью 2)."""
     js = APP_JS.read_text(encoding="utf-8")
     body = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
-    shape = body[body.index("if (!idx || typeof idx !== 'object' || !Array.isArray(idx.plans)) {"):]
-    assert shape.index("planSynced = false;") < shape.index("return;")
-    weeks = body[body.index("if (!Array.isArray(weeks)) {"):]
-    assert weeks.index("planSynced = false;") < weeks.index("setPlanFailedStatus();") < weeks.index("return;")
+    idx_at = body.index("if (!idx || typeof idx !== 'object' || !Array.isArray(idx.plans)) {")
+    idx_block = body[idx_at:body.index("const bare = Array.isArray(data);")]
+    assert idx_block.index("planSynced = false;") < idx_block.index("return;")
+    data_at = body.index("if (!bare && (!data || typeof data !== 'object' || !Array.isArray(data.weeks))) {")
+    data_block = body[data_at:body.index("// Шаг 5")]
+    assert data_block.index("planSynced = false;") < data_block.index("setPlanFailedStatus();") \
+        < data_block.index("return;")
+    # обе проверки — до шага 5: тело `{}` не уходит в тихий discard
+    step5_at = body.index("// Шаг 5")
+    assert idx_at < data_at < step5_at
     # реестр уже проверен, когда из него читают список
     assert "const plansList = idx.plans;" in body
+    assert step5_at < body.index("const plansList = idx.plans;")
 
 
 def test_plans_index_failure_is_visible_at_every_load():
@@ -2937,12 +2946,28 @@ def test_plan_refresh_does_not_erase_unsaved_run_warnings():
     а новый план на экране при этом показан."""
     js = APP_JS.read_text(encoding="utf-8")
     check = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
-    assert "if (planStatusAllowed() && (plansChanged || baseChanged)) setStatus('✓ План обновлён');" in check
+    assert "if (planStatusAllowed() && oldIndexOk === true" in check
+    assert "&& (plansChanged || baseChanged)) setStatus('✓ План обновлён');" in check
     assert "if (planStatusAllowed()) setStatus('⚠ План изменился — закройте форму, чтобы его увидеть', 'warn');" in check
     apply = check[check.index("renderPlanSelectors(card"):]
     # новый план показан и при затёртом сообщении: применение вне условия
     assert apply.index("renderAll();") < apply.index("if (planStatusAllowed()")
     assert "if (!planStatusAllowed()) return;" in _fn(js, "setPlanFailedStatus")
+
+
+def test_first_successful_check_after_offline_start_stays_quiet():
+    """Ревью 2, замечание 5: после холодного старта без связи реестр пуст, и
+    первая удачная сверка только показывает план: без «✓ План обновлён», строка
+    остаётся «⚠ Нет связи — данные из кэша». Если план уже был загружен и его
+    изменили — сообщение остаётся, как требует спека."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    assert "const oldIndexOk = plansIndexOk;" in body
+    msg_at = body.index("if (planStatusAllowed() && oldIndexOk === true")
+    # запоминание — до запросов, условие — после применения плана
+    assert body.index("const oldIndexOk = plansIndexOk;") < body.index("Promise.all") < msg_at
+    apply = body[body.index("PLANS = plansList;"):msg_at]
+    assert "planSynced = true;" in apply and "rememberPlan(weeks, base);" in apply
 
 
 def test_clear_plan_warning_keeps_offline_state():
@@ -2981,7 +3006,7 @@ def test_silent_restore_after_cancel_does_not_claim_an_update():
     assert "const plansChanged = planSwitched" in apply
     assert "const baseChanged = JSON.stringify(base) !== JSON.stringify(oldBase);" in apply
     assert "JSON.stringify(weeks) !== JSON.stringify(PLAN)" in apply
-    msg_at = apply.index("if (planStatusAllowed() && (plansChanged || baseChanged)) setStatus('✓ План обновлён');")
+    msg_at = apply.index("if (planStatusAllowed() && oldIndexOk === true")
     assert apply.index("rememberPlan(weeks, base);") < msg_at
     assert apply.index("clearPlanWarning();") < msg_at   # снятие предупреждения — вне условия
 

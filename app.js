@@ -1025,6 +1025,10 @@ async function checkPlanFresh() {
     // Шаг 2: ссылки до запроса. loadPlans и rememberPlan присваивают новые
     // значения, поэтому сравнение по ссылке замечает перечитывание плана.
     const oldPlans = PLANS, oldBase = PLAN_BASE, oldPlanId = activePlanId();
+    // Успешных загрузок реестра до этого хода (ревью 1, замечание 5): после
+    // холодного старта без связи реестр пуст, и первая удачная сверка лишь
+    // показывает план — «✓ План обновлён» для неё ложное.
+    const oldIndexOk = plansIndexOk;
     // Шаг 3: пара запросов с общим тайм-аутом 10 секунд. Он покрывает и чтение
     // тел: оборванная на середине связь — тоже сбой сверки (ревью 1, замечание 1).
     // Надписей «Загрузка…» нет.
@@ -1059,8 +1063,16 @@ async function checkPlanFresh() {
       clearTimeout(timer);
     }
     if (userSub !== oldSub) return;
+    // Формы обоих тел проверяются до шага 5 (ревью 1, замечание 2): `{}` и
+    // `null` — это сбой сверки с предупреждением, а не тихий выход или сбой.
     if (!idx || typeof idx !== 'object' || !Array.isArray(idx.plans)) {
       planSynced = false;               // реестр не разобрать — сбой сверки
+      setPlanFailedStatus();
+      return;
+    }
+    const bare = Array.isArray(data);
+    if (!bare && (!data || typeof data !== 'object' || !Array.isArray(data.weeks))) {
+      planSynced = false;               // план без недель — сбой сверки
       setPlanFailedStatus();
       return;
     }
@@ -1068,7 +1080,6 @@ async function checkPlanFresh() {
     // своя правка — ответ устарел. Отброшенная сверка сбоем не считается.
     if (PLANS !== oldPlans || PLAN_BASE !== oldBase || activePlanId() !== oldPlanId) return;
     // Активный план сменили между двумя чтениями: следующая сверка возьмёт оба.
-    const bare = Array.isArray(data);
     if (!bare && (idx.active_plan_id || null) !== (data.plan_id || null)) return;
     // Шаг 6: пока шёл запрос, могли открыть конструктор или начать печатать.
     if (planRefreshBlocked()) return;
@@ -1078,13 +1089,7 @@ async function checkPlanFresh() {
     // добавленные строки, сверка вернёт план с сервера).
     const plansList = idx.plans;
     const active = plansList.find(p => p.id === idx.active_plan_id) || null;
-    const weeks = bare ? data : (data || {}).weeks;
-    if (!Array.isArray(weeks)) {
-      // Тело без недель — сбой сверки, а не тихий выход (ревью 1, замечание 2).
-      planSynced = false;
-      setPlanFailedStatus();
-      return;
-    }
+    const weeks = bare ? data : data.weeks;
     const base = bare ? null : { plan_id: data.plan_id, version: data.version };
     // Версия меньше показанной у того же плана — устаревший ответ, отбрасываем целиком.
     if (!bare && oldBase && data.plan_id === oldBase.plan_id
@@ -1140,8 +1145,11 @@ async function checkPlanFresh() {
     clearPlanWarning();
     // «✓ План обновлён» — только о настоящей правке: молчаливый возврат недель
     // при той же версии после «Отмены» в конструкторе сообщений не пишет
-    // (решение 2, ревью 1, замечание 7). Несохранённая пробежка не затирается.
-    if (planStatusAllowed() && (plansChanged || baseChanged)) setStatus('✓ План обновлён');
+    // (решение 2, ревью 1, замечание 7), как и первый показ плана, пока реестр
+    // до этого хода не загружался (ревью 2, замечание 5). Несохранённая
+    // пробежка не затирается.
+    if (planStatusAllowed() && oldIndexOk === true
+        && (plansChanged || baseChanged)) setStatus('✓ План обновлён');
   } finally {
     // Выход не снимает занятость сверки нового пользователя (ревью 1, замечание 6).
     if (userSub === oldSub) planCheckBusy = false;
