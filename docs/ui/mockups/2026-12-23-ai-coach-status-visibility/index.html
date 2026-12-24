@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'unsafe-inline'; frame-src 'self'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Сравнение макетов: ИИ-тренер, состояние и следующий шаг (#124)</title>
+<link rel="stylesheet" href="../../../../style.css">
+<style>
+/* Только страница сравнения */
+body { padding: 24px; }
+h1 { font-size: 22px; font-weight: 500; }
+h2 { font-size: 18px; font-weight: 500; margin: 32px 0 12px; }
+.lead { max-width: 760px; margin: 8px 0 16px; }
+.states { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 -24px; padding: 12px 24px; background: var(--bg); border-bottom: 1px solid var(--border); }
+.states a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); color: var(--text); font-size: 13px; text-decoration: none; }
+.states a[aria-current] { background: var(--text); color: var(--bg); }
+.states a:focus-visible, figcaption a:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: 24px; margin-top: 16px; }
+figure { width: 377px; }
+figure.wide { width: 1282px; max-width: 100%; overflow-x: auto; }
+figcaption { min-height: 62px; margin-bottom: 8px; font-size: 13px; }
+figcaption b { display: block; font-size: 14px; font-weight: 500; }
+figcaption a { color: inherit; }
+iframe { display: block; border: 1px solid var(--text-muted); background: var(--bg); }
+.phone { width: 377px; height: 814px; }
+.desk { width: 1282px; height: 802px; }
+</style>
+</head>
+<body>
+<h1>ИИ-тренер: что происходит и что нажать дальше (#124)</h1>
+<p class="lead">Выберите состояние — оно переключится сразу во всех рамках. Рамки настоящего размера: телефон 375×812, компьютер 1280×800. Тёмная тема включается настройкой системы. Описание, числа проверок и плюсы с минусами — в README.md рядом.</p>
+<nav class="states" id="states" aria-label="Состояние экрана">
+  <a href="#chat">Переписка</a><a href="#wait">Ожидание ответа</a><a href="#error">Сбой ответа</a><a href="#brief">Бриф</a><a href="#outline">Каркас</a>
+  <a href="#weeks-wait">Ожидание недель</a><a href="#weeks-error">Сбой недель</a><a href="#draft">Черновик</a><a href="#ask">Вопрос о создании</a><a href="#created">План создан</a>
+  <a href="#long">Длинный ответ</a><a href="#empty">Новый разбор</a><a href="#brief+kb">Бриф, клавиатура</a><a href="#wait+kb">Ожидание, клавиатура</a><a href="#error+kb">Сбой, клавиатура</a>
+</nav>
+
+<h2>Телефон, 375×812</h2>
+<div class="row">
+  <figure><figcaption><b>A. Разговор отдельным экраном</b>«Разборы» и «Память» — на экране списка (<a href="a.html#list" target="_blank" rel="noopener">открыть список</a>). Прокручивается только лента, полоса шага внизу.</figcaption><iframe class="phone" data-src="a.html" title="Вариант A, 375 px"></iframe></figure>
+  <figure><figcaption><b>B. Полоса шага на нынешней странице</b>Порядок страницы прежний, после действия она сама встаёт на разговор. Полоса та же, что в A.</figcaption><iframe class="phone" data-src="b.html" title="Вариант B, 375 px"></iframe></figure>
+  <figure><figcaption><b>C. Состояния в ленте</b>Ошибка и ожидание — последняя запись ленты, кнопка остаётся в карточке. Всё держится на автопрокрутке.</figcaption><iframe class="phone" data-src="c.html" title="Вариант C, 375 px"></iframe></figure>
+</div>
+
+<h2>Компьютер, 1280×800</h2>
+<div class="row">
+  <figure class="wide"><figcaption><b>A. Две колонки</b>Слева разборы и память, справа разговор высотой в окно.</figcaption><iframe class="desk" data-src="a.html" title="Вариант A, 1280 px"></iframe></figure>
+  <figure class="wide"><figcaption><b>B. Одна колонка, полоса у нижнего края окна</b></figcaption><iframe class="desk" data-src="b.html" title="Вариант B, 1280 px"></iframe></figure>
+  <figure class="wide"><figcaption><b>C. Одна колонка, одна прокрутка</b></figcaption><iframe class="desk" data-src="c.html" title="Вариант C, 1280 px"></iframe></figure>
+</div>
+<script>
+/* Только переключение состояний: меняется якорь у всех рамок */
+function show() {
+  var s = location.hash.slice(1) || 'brief';
+  document.querySelectorAll('iframe[data-src]').forEach(function (f) { f.src = f.dataset.src + '#' + s; });
+  document.querySelectorAll('#states a').forEach(function (a) {
+    if (a.getAttribute('href') === '#' + s) a.setAttribute('aria-current', 'true');
+    else a.removeAttribute('aria-current');
+  });
+}
+addEventListener('hashchange', show);
+show();
+</script>
+</body>
+</html>

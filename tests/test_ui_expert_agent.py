@@ -217,22 +217,23 @@ FORBIDDEN_NEEDLES = ("localStorage", "sessionStorage", "document.cookie",
 def mockup_is_safe(text):
     """HTML макета безопасен: noindex, CSP решения 4 без лишнего, ничего
     запрещённого. Возвращает None или причину отказа (ревью 1, п. 3)."""
-    if "noindex" not in text:
+    markup = re.sub(r"<!--.*?-->", " ", text, flags=re.DOTALL)
+    if "noindex" not in markup:
         return "нет noindex"
     match = re.search(
         r"<meta\s+http-equiv=['\"]?Content-Security-Policy['\"]?\s+"
         r"content=(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)')",
-        text, flags=re.IGNORECASE)
+        markup, flags=re.IGNORECASE)
     if not match:
         return "нет Content-Security-Policy"
     policy = {}
     for directive in match.group("dq" if match.group("dq") is not None
                                  else "sq").split(";"):
-        directive = directive.strip()
+        directive = " ".join(directive.split())
         if not directive:
             continue
         name, _, value = directive.partition(" ")
-        policy[name.lower()] = value.strip()
+        policy[name.lower()] = value
     if policy != EXPECTED_CSP:
         extra = sorted(set(policy) - set(EXPECTED_CSP))
         changed = {k: (policy.get(k), EXPECTED_CSP[k])
@@ -251,6 +252,9 @@ def mockup_is_safe(text):
 
 @pytest.mark.parametrize("text,ok", [
     (SAFE_HTML, True),
+    (SAFE_HTML.replace("style-src 'self' 'unsafe-inline'",
+                       "style-src  'self'\n    'unsafe-inline'"), True),
+    (SAFE_HTML.replace(CSP_META, f"<!--\n{CSP_META}\n-->"), False),
     (SAFE_HTML.replace("default-src 'none'", "default-src *"), False),
     (SAFE_HTML.replace("form-action 'none'", ""), False),
     (SAFE_HTML.replace("script-src 'unsafe-inline'; ",

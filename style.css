@@ -2,6 +2,7 @@
 
 :root {
   --c-accent: #1D9E75;
+  --c-action: #12805D;
   --c-accent-light: #E1F5EE;
   --c-accent-dark: #085041;
   --c-warn: #BA7517;
@@ -655,16 +656,70 @@ table.pb-table td:last-child { text-align: right; }
 .chat-form { display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
 .chat-form .form-group { flex: 1; min-width: 0; }   /* иначе на узком экране кнопка выезжает за карточку */
 .chat-form textarea { min-height: 44px; max-height: 160px; }
-/* ИИ-тренер (#46): лента та же, что у чата с тренером, но ответы длиннее */
-.ai-log { max-height: 60vh; }
+/* ИИ-тренер (#124): шапка разговора, прокручиваемая лента и полоса шага.
+   Правила формы ограничены этой полосой: в остальных чатах форма своя. */
+#tab-aicoach .btn-primary { background: var(--c-action); }
+#tab-aicoach :is(button, textarea, select, summary):focus-visible,
+.ai-clip:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
+.ai-talk { display: flex; flex-direction: column; height: calc(100dvh - 24px); min-height: 440px; }
+.ai-talk .ai-log { flex: 1 1 0; min-height: 0; max-height: none; color-scheme: light dark; }
+.ai-log:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.ai-log::before { content: ''; margin-top: auto; }
 .ai-log .chat-msg { max-width: 88%; }
-.ai-thinking { color: var(--text-muted); font-style: italic; }
+#ai-title { overflow-wrap: anywhere; }
+#ai-starters, #ai-summary-text { min-height: 0; overflow-y: auto; }
+#ai-summary-text { max-height: 25dvh; }
+.ai-talk summary { padding: 4px 0; cursor: pointer; }
+.ai-dock {
+  position: sticky; bottom: 0; z-index: 1; flex: none; margin-top: auto;
+  background: var(--bg-card); border-top: 1px solid var(--border); padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.ai-state {
+  display: flex; align-items: flex-start; gap: 10px; margin-bottom: 8px;
+  padding: 8px 12px; border-radius: 8px; background: var(--bg-metric);
+  color: var(--text); font-size: 13px; line-height: 1.4;
+}
+.ai-state > div { flex: 1; min-width: 0; }
+.ai-state b { display: block; font-size: 14px; font-weight: 500; }
+.ai-state.error { background: var(--c-danger-light); color: var(--c-danger); }
+.ai-state.warn { background: var(--k-steady-bg); color: var(--k-steady-fg); }
+.ai-state.done { background: var(--c-accent-light); color: var(--c-accent-dark); }
+.ai-state details { max-height: 30dvh; overflow-y: auto; }
+.ai-state details > div { margin-top: 6px; }
+.ai-timer { font-family: 'DM Mono', monospace; }
+.ai-spin {
+  flex: none; width: 16px; height: 16px; margin-top: 2px;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: ai-spin 1s linear infinite;
+}
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ai-spin { animation: none; } }
+.ai-step-note { margin-bottom: 8px; font-size: 13px; }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.ai-dock .chat-form { position: static; margin: 0; padding: 0; }
+.ai-dock .chat-form textarea { min-height: 44px; max-height: 96px; resize: none; }
+.ai-dock textarea::placeholder { color: var(--text-muted); opacity: 1; }
+#ai-attached { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 13px; }
+#ai-attached:not(:empty) { margin-bottom: 6px; }
+.ai-clip {
+  position: relative; flex: none; display: flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; border-radius: 8px; background: var(--bg-metric);
+}
+.ai-clip select {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer;
+}
+.ai-clip svg, .ai-send svg {
+  width: 22px; height: 22px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.ai-send { flex: none; min-height: 44px; }
+.ai-send svg { display: none; }
+.ai-dock button:disabled { opacity: .6; cursor: default; }
 .ai-starter-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 #ai-threads { max-height: 230px; overflow-y: auto; }
 .ai-thread { cursor: pointer; }
 .ai-thread.active .run-title { color: var(--c-accent); }
-#ai-msg { margin-top: 6px; }
-.ai-attach { margin-top: 10px; max-width: 420px; }
 .ai-chip {
   display: block; width: fit-content; margin-top: 4px; padding: 1px 8px;
   border-radius: 10px; border: 0.5px solid var(--border);
@@ -709,12 +764,11 @@ table.pb-table td:last-child { text-align: right; }
 .ai-bar { flex: 1 1 0; min-width: 0; border-radius: 2px 2px 0 0; padding: 0; }
 /* цвет типа недели — от цвета текста бейджа: светлый фон бейджа на столбике не виден */
 .ai-bars .ai-bar { background: currentColor; opacity: .55; }
-.ai-plan-warn { font-size: 12px; color: var(--c-warn); margin-bottom: 6px; }
+.ai-plan-warn { font-size: 12px; color: var(--k-steady-fg); margin-bottom: 6px; }
 .ai-plan-details { margin: 6px 0 8px; font-size: 12px; }
 .ai-plan-details summary { cursor: pointer; width: fit-content; color: var(--text-muted); }
 .ai-plan-week { padding: 6px 0; border-top: 0.5px solid var(--border); overflow-wrap: anywhere; }
 .ai-plan-week .badge { font-size: 10px; }
-.ai-plan-ask { font-size: 13px; margin-bottom: 8px; }
 .ai-plan-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Что тренер помнит об открытом разборе (#82) */
 .ai-summary { margin: 0 0 8px; font-size: 12px; color: var(--text-muted); }
@@ -949,7 +1003,23 @@ table.pb-table td:last-child { text-align: right; }
     position: sticky; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 1;
     padding: 8px 0; background: var(--bg-card);
   }
-  .ai-log { max-height: 52dvh; }
+  .ai-talk {
+    height: calc(100dvh - var(--ai-header, 64px) - 73px - env(safe-area-inset-bottom));
+    min-height: 0; padding-bottom: 0;
+  }
+  .ai-dock { bottom: calc(57px + env(safe-area-inset-bottom)); }
+  .ai-actions .btn-primary { flex: 1 1 100%; }
+  .ai-actions .btn-sm { flex: 1 1 auto; min-height: 44px; font-size: 13px; }
+  #ai-attached .btn-sm { min-width: 44px; min-height: 44px; }
+  .ai-send { width: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .ai-send svg { display: block; }
+  .ai-send span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+  body[data-tab="aicoach"] .dev-badge { top: calc(8px + env(safe-area-inset-top)) !important; bottom: auto; left: auto !important; right: 8px; pointer-events: none; }
+  body[data-tab="aicoach"]:has(.dev-badge) .header { padding-right: 52px; }
+  body.ai-typing .tabbar, body.ai-typing .header { display: none; }
+  body.ai-typing .app { padding-bottom: var(--kb); }
+  body.ai-typing .ai-talk { height: calc(100dvh - var(--kb) - 16px); }
+  body.ai-typing .ai-dock { bottom: var(--kb); }
   #ai-threads { max-height: 124px; }
 
   /* Главная кнопка формы тянется на свободную ширину строки */

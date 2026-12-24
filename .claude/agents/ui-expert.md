@@ -193,8 +193,8 @@ function textContrast(el) {
   return contrastBetween(fg, bg);
 }
 
-// Пример: подпись внутри карточки, а не сама карточка.
-textContrast(document.querySelector('.card .metric-label'));
+// Стенд, ?as=athlete, вкладка «План»: подпись под названием активного плана.
+textContrast(document.querySelector('#plan-subtitle'));
 ```
 
 Санити-проверка фрагмента на стенде: `--text-muted` на `.card` даёт 5,42

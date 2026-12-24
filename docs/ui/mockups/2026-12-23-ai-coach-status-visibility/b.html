@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'unsafe-inline'; frame-src 'self'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Макет B — полоса шага на нынешней странице (#124)</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../../../style.css">
+<style>
+/* ═══ Новое: это добавится в style.css ═══ */
+:root { --c-action: #12805D; }              /* главное действие: белый текст 4,9 в обеих темах */
+.ai-tab .btn-primary { background: var(--c-action); }
+.ai-tab button:focus-visible, .ai-tab textarea:focus-visible, .ai-tab select:focus-visible,
+.ai-tab summary:focus-visible, .ai-clip:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
+.ai-log:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.ai-tab .ai-plan-warn { color: var(--k-steady-fg); }
+.ai-tab textarea::placeholder { color: var(--text-muted); opacity: 1; }
+.ai-tab summary { padding: 4px 0; }                          /* зона нажатия не ниже 24 px */
+
+/* Порядок страницы прежний. Карточка разговора высотой в окно: страницу есть
+   куда подвести, чтобы разговор встал под шапку */
+.ai-talk { display: flex; flex-direction: column; height: calc(100dvh - 24px); min-height: 440px; }
+.ai-talk .ai-log { flex: 1 1 0; min-height: 0; max-height: none; color-scheme: light dark; }
+.ai-talk .ai-log::before { content: ''; margin-top: auto; }
+
+/* Полоса шага: состояние → главная кнопка → поле ввода, липнет к низу окна */
+.ai-dock { position: sticky; bottom: 0; z-index: 1; margin-top: auto; background: var(--bg-card); border-top: 1px solid var(--border); padding: 8px 0; }
+.ai-state { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 8px; padding: 8px 12px; border-radius: 8px; background: var(--bg-metric); color: var(--text); font-size: 13px; line-height: 1.4; }
+.ai-state > div { flex: 1; min-width: 0; }
+.ai-state b { display: block; font-size: 14px; font-weight: 500; }
+.ai-state.error { background: var(--c-danger-light); color: var(--c-danger); }
+.ai-state.warn { background: var(--k-steady-bg); color: var(--k-steady-fg); }
+.ai-state.done { background: var(--c-accent-light); color: var(--c-accent-dark); }
+.ai-timer { font-family: 'DM Mono', monospace; }
+.ai-spin { flex: none; width: 16px; height: 16px; margin-top: 2px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ai-spin 1s linear infinite; }
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ai-spin { animation: none; } }
+.ai-step-note { margin-bottom: 8px; font-size: 13px; }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.ai-dock .chat-form { position: static; margin: 0; padding: 0; align-items: flex-end; }
+.ai-dock .chat-form textarea { min-height: 44px; max-height: 96px; resize: none; field-sizing: content; }   /* растёт по тексту */
+.ai-clip { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 8px; background: var(--bg-metric); }
+.ai-clip select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+.ai-clip svg, .ai-send svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ai-send { min-height: 44px; flex: none; }
+.ai-send svg { display: none; }
+.ai-tab .ai-send.quiet { background: var(--bg-metric); color: var(--text); }   /* пока есть главная кнопка шага */
+
+@media (max-width: 600px) {
+  .ai-talk { height: calc(100dvh - 137px); padding-bottom: 0; }           /* шапка 64 + панель 57 + зазоры */
+  .ai-dock { bottom: calc(57px + env(safe-area-inset-bottom)); }
+  .ai-actions .btn-primary { flex: 1 1 100%; }
+  .ai-actions .btn-sm { flex: 1 1 auto; min-height: 44px; font-size: 13px; }
+  .ai-send { width: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .ai-send svg { display: block; }
+  .ai-send span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+  /* Открыта клавиатура: класс ставится на фокусе поля, --kb — высота клавиатуры */
+  body.ai-typing .tabbar, body.ai-typing .header { display: none; }
+  body.ai-typing .app { padding-bottom: var(--kb, 0px); }
+  body.ai-typing .ai-talk { height: calc(100dvh - var(--kb, 0px) - 16px); }
+  body.ai-typing .ai-dock { bottom: var(--kb, 0px); }
+}
+</style>
+<style>
+/* Только макет: в приложение не идёт */
+[hidden] { display: none !important; }
+.mk-kb { display: none; }
+body.ai-typing { --kb: 336px; }
+body.ai-typing .mk-kb { position: fixed; left: 0; right: 0; bottom: 0; height: 336px; z-index: 60; display: flex; align-items: center; justify-content: center; background: #5f5f5b; color: #fff; font-size: 13px; }
+</style>
+</head>
+<body data-tab="aicoach" data-group="more">
+<div class="app">
+  <header class="header">
+    <div>
+      <h1>Демо-полумарафон</h1>
+      <p class="subtitle" style="color:var(--c-accent)">✓ Синхронизировано с GCS</p>
+      <p id="header-subtitle" class="subtitle">Цель: 1:45:00 · план 14 недель · Анна Демидова</p>
+    </div>
+    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
+      <button class="btn-sm" id="signout-btn" style="font-size:11px">Выйти</button>
+    </div>
+  </header>
+  <nav class="nav">
+    <button class="nav-btn">План</button><button class="nav-btn">+ Пробежка</button><button class="nav-btn">Журнал</button>
+    <button class="nav-btn">Аналитика</button><button class="nav-btn active">🤖 ИИ-тренер</button><button class="nav-btn">🏅 Старты</button>
+    <button class="nav-btn">📰 Новости</button><button class="nav-btn">👤 Профиль</button><button class="nav-btn">❓ Справка</button>
+  </nav>
+  <button class="back-row">‹ Ещё</button>
+
+  <div class="tab active ai-tab">
+    <div class="card">
+      <div class="week-header"><div class="card-title" style="margin:0">Разборы</div><button class="btn-sm">+ Новый разбор</button></div>
+      <div id="ai-threads">
+        <div class="run-item ai-thread active"><div class="run-date">23.12, 13:31</div><div class="run-info"><div class="run-title">🗓 Новый план</div><div class="run-meta">сообщений: 6</div></div><button class="btn-sm" aria-label="Скрыть разбор">✕</button></div>
+        <div class="run-item ai-thread"><div class="run-date">22.12, 20:14</div><div class="run-info"><div class="run-title">Длительная после перерыва</div><div class="run-meta">сообщений: 2</div></div><button class="btn-sm" aria-label="Скрыть разбор">✕</button></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <div class="week-header" style="gap:8px"><div class="card-title" style="margin:0">Что помнит тренер · 0</div><button class="btn-sm">Показать</button></div>
+    </div>
+
+    <section class="card ai-talk" id="talk" aria-label="Разговор с ИИ-тренером" style="margin-top:12px">
+      <div class="week-header" style="gap:8px">
+        <h2 class="card-title" style="margin:0"><span data-in="chat wait error brief outline weeks-wait weeks-error draft ask created">Новый план</span><span data-in="long">Длительная после перерыва</span><span data-in="empty">Новый разбор</span></h2>
+        <span style="font-size:12px;white-space:nowrap">сегодня 5 из 30</span>
+      </div>
+      <details class="ai-summary" data-in="chat wait error brief outline weeks-wait weeks-error draft ask created long"><summary>🧠 Тренер помнит об этом разборе</summary></details>
+
+      <div data-in="empty">
+        <p class="hint">Спросите ИИ-тренера о тренировках и плане. Он видит ваш профиль, план, его выполнение и последние пробежки, помнит весь разговор и о чём вы говорили в прошлых разборах.</p>
+        <div class="ai-starter-list"><button class="btn-sm">🏃 Разобрать последнюю тренировку</button><button class="btn-sm">📊 Итоги недели</button><button class="btn-sm">🗓 Что поменять на следующей неделе</button><button class="btn-sm">🎯 Иду ли я к цели</button><button class="btn-sm">🗓 Составить новый план</button></div>
+      </div>
+
+      <div class="chat-log ai-log" id="log" tabindex="0" aria-label="Переписка" data-in="chat wait error brief outline weeks-wait weeks-error draft ask created long">
+        <div class="chat-msg mine" data-in="long">Разбери эту тренировку: что получилось, что нет и что это значит для ближайших тренировок.<span class="ai-chip">📎 Длительный 14 км · 2026-12-20</span><span class="chat-time">22.12, 20:13</span></div>
+        <div class="chat-msg" data-in="long"><b>Вывод</b>
+Длительная получилась: 14 км ровно, без ускорения в конце. Для первой длинной после перерыва это хороший результат.
+
+<b>Что видно по данным</b>
+• Темп держался 5:58–6:06 всю дистанцию.
+• Пульс вырос со 142 до 151: небольшой дрейф, для такой длины после перерыва это ожидаемо.
+• Последние три километра не быстрее первых — запас остался.
+
+<b>Главная сильная сторона</b>
+Вы не догоняли пропущенную неделю. Пропуск уже в прошлом, добирать его километры не нужно.
+
+<b>Что делать дальше</b>
+• Завтра отдых или 30 минут пешком.
+• В среду 7 км легко, пульс не выше 145.
+• Если ахилл снова заноет, остановитесь и напишите мне. При боли дольше трёх дней нужен врач, а не тренировка.
+• Следующая длинная — такая же, 14 км. Длиннее пойдём, когда две подряд пройдут спокойно.
+
+<b>Корректировка плана</b>
+Менять ничего не нужно.<span class="chat-time">22.12, 20:14</span></div>
+
+        <div class="chat-msg mine" data-n="1">Хочу составить новый план.<span class="chat-time">23.12, 13:30</span></div>
+        <div class="chat-msg" data-n="2">Составим. Уточню, чего нет в ваших данных:
+• План к старту или общий? Если к старту — <b>дата, дистанция и цель</b>.
+• Сколько тренировок в неделю и в какие дни удобно?
+• Есть ли сейчас боль или ограничения?<span class="chat-time">23.12, 13:30</span></div>
+        <div class="chat-msg mine" data-n="3">Полумарафон, цель 1:43, 4 раза в неделю<span class="chat-time" data-in="brief outline weeks-wait weeks-error draft ask created">23.12, 13:30</span></div>
+        <div class="chat-msg" data-n="4">Собрал условия в бриф. Проверьте даты, дни и цель: каркас построю после подтверждения.<div class="ai-plan-card"><div class="ai-prop-title">Бриф плана</div>
+          <table><tr><td class="ai-prop-when">Тип</td><td>к старту</td></tr><tr><td class="ai-prop-when">Название</td><td>Весенний полумарафон</td></tr><tr><td class="ai-prop-when">Старт</td><td>21.03, 21.1 км</td></tr><tr><td class="ai-prop-when">Цель</td><td>1:43:00</td></tr><tr><td class="ai-prop-when">Начало</td><td>28.12</td></tr><tr><td class="ai-prop-when">Недель</td><td>12</td></tr><tr><td class="ai-prop-when">Тренировок в неделю</td><td>4</td></tr><tr><td class="ai-prop-when">Дни</td><td>пн, ср, пт, вс</td></tr><tr><td class="ai-prop-when">Длительная</td><td>вс</td></tr><tr><td class="ai-prop-when">Ограничения</td><td>без скоростной работы в первые две недели</td></tr></table></div><span class="chat-time">23.12, 13:30</span></div>
+        <div class="chat-msg mine" data-n="5">Бриф верный — предложи каркас плана.<span class="chat-time">23.12, 13:30</span></div>
+        <div class="chat-msg" data-n="6">Объём растёт плавно, каждая четвёртая неделя разгрузочная. Если каркас подходит, распишите его по неделям.<div class="ai-plan-card"><div class="ai-prop-title">Каркас плана: 12 нед., 32–52 км в неделю</div>
+          <div class="ai-bars" aria-hidden="true"><span class="ai-bar badge-dev" style="height:65%"></span><span class="ai-bar badge-dev" style="height:71%"></span><span class="ai-bar badge-dev" style="height:79%"></span><span class="ai-bar badge-load" style="height:62%"></span><span class="ai-bar badge-dev" style="height:81%"></span><span class="ai-bar badge-dev" style="height:96%"></span><span class="ai-bar badge-peak" style="height:100%"></span><span class="ai-bar badge-load" style="height:77%"></span><span class="ai-bar badge-peak" style="height:96%"></span><span class="ai-bar badge-peak" style="height:100%"></span><span class="ai-bar badge-taper" style="height:73%"></span><span class="ai-bar badge-race" style="height:65%"></span></div>
+          <div class="ai-plan-warn">⚠ Неделя 6: объём 42 → 50 км (+19 %) — рост больше 15 % за неделю</div>
+          <div class="ai-prop-why">Темпы: лёгкий 5:40–6:05; темповый 4:55–5:00; интервалы 4:35–4:40</div>
+          <details class="ai-plan-details"><summary>Недели каркаса</summary><div class="ai-plan-week"><b>Нед 1</b> · <span class="badge badge-dev">Развитие</span> · 34 км — аэробная база, плавный рост</div></details>
+          <button class="btn-sm" data-in="draft ask created">Расписать по неделям</button></div><span class="chat-time">23.12, 13:31</span></div>
+        <div class="chat-msg mine" data-n="7">Расписать план по неделям<span class="chat-time">23.12, 13:31</span></div>
+        <div class="chat-msg" data-n="8">План расписан по неделям: 12 нед., 28.12–21.03, объём 32–52 км в неделю. Предупреждений: 1 — они в карточке черновика. Проверьте черновик: план создаётся только по вашей команде.<div class="ai-plan-card"><div class="ai-prop-title">Черновик плана «Весенний полумарафон»: 12 нед., 28.12–21.03</div>
+          <div class="ai-plan-warn">⚠ Неделя 12: по ячейкам не меньше 45.1 км при цели каркаса 34 км</div>
+          <details class="ai-plan-details"><summary>Показать недели</summary><div class="ai-plan-week"><b>Нед 1</b> · 28.12–03.01 · <span class="badge badge-dev">Развитие</span><div><span class="ai-prop-when">Пн</span> 8 км лёгкий</div><div><span class="ai-prop-when">Ср</span> 8 км лёгкий</div><div><span class="ai-prop-when">Пт</span> 8 км лёгкий</div><div><span class="ai-prop-when">Вс</span> 11 км длительная</div></div></details>
+          <div class="ai-prop-state" data-in="created">✓ План создан: «Весенний полумарафон»</div></div><span class="chat-time">23.12, 13:32</span></div>
+      </div>
+
+      <div class="ai-dock" id="dock">
+        <div role="status">
+          <div class="ai-state" data-in="wait" data-mark="state"><span class="ai-spin" aria-hidden="true"></span><div><b>Тренер думает…</b></div><span class="ai-timer" aria-hidden="true">0:12</span></div>
+          <div class="ai-state" data-in="weeks-wait" data-mark="state"><span class="ai-spin" aria-hidden="true"></span><div><b>Тренер расписывает недели…</b>Займёт до минуты. Можно открыть другой раздел: черновик появится здесь.</div><span class="ai-timer" aria-hidden="true">0:24</span></div>
+          <div class="ai-state done" data-in="created" data-mark="state"><span aria-hidden="true">✓</span><div><b>План создан и стал активным</b>«Весенний полумарафон», 12 недель, с 28.12</div></div>
+        </div>
+        <div role="alert">
+          <div class="ai-state error" data-in="error" data-mark="state"><span aria-hidden="true">⚠</span><div><b>Тренер не ответил</b>Сервис модели ответил ошибкой — попробуйте позже. Текст остался в поле, попытка не потрачена.</div></div>
+          <div class="ai-state error" data-in="weeks-error" data-mark="state"><span aria-hidden="true">⚠</span><div><b>Недели не расписаны</b>Сервис модели ответил ошибкой — попробуйте позже. Каркас на месте, попытка не потрачена.</div></div>
+        </div>
+        <p class="ai-step-note" data-in="brief">Проверьте даты, дни, цель и ограничения.</p>
+        <div class="ai-state warn" data-in="outline"><span aria-hidden="true">⚠</span><div>Неделя 6: объём 42 → 50 км (+19 %) — рост больше 15 % за неделю</div></div>
+        <p class="ai-step-note" data-in="ask">Создать план «Весенний полумарафон» (12 недель, с 28.12)? Текущий план «Демо-полумарафон» останется в списке.</p>
+        <div class="ai-state warn" data-in="draft ask"><span aria-hidden="true">⚠</span><div>Неделя 12: по ячейкам не меньше 45.1 км при цели каркаса 34 км</div></div>
+        <div class="ai-actions" data-in="error weeks-error brief outline draft ask created">
+          <button class="btn-primary" data-in="error">Отправить ещё раз</button>
+          <button class="btn-primary" data-in="brief">Всё верно — предложить каркас</button>
+          <button class="btn-primary" data-in="outline weeks-error">Расписать по неделям</button>
+          <button class="btn-primary" data-in="draft">Создать план…</button>
+          <button class="btn-sm desktop-only" data-in="draft">Посмотреть и поправить в конструкторе</button>
+          <button class="btn-primary" data-in="ask">Сделать активным</button>
+          <button class="btn-sm" data-in="ask">Активировать позже</button>
+          <button class="btn-sm" data-in="ask">Отмена</button>
+          <button class="btn-primary" data-in="created">Открыть план</button>
+        </div>
+        <div class="chat-form" data-in="empty chat wait error brief outline weeks-wait weeks-error draft created long">
+          <label class="ai-clip" title="Прикрепить тренировку"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 11l-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4L13 4.300a3 3 0 0 1 4.300 4.300l-7.700 7.700a1.500 1.500 0 0 1-2.200-2.200L14 7.500"/></svg><select aria-label="Прикрепить тренировку к вопросу"><option>— без тренировки —</option><option>Длительный 14 км · 2026-12-20</option></select></label>
+          <div class="form-group"><textarea id="input" rows="1" aria-label="Сообщение ИИ-тренеру" placeholder="Напишите тренеру"></textarea></div>
+          <button class="btn-primary ai-send" id="send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Отправить</span></button>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+<nav class="tabbar">
+  <button class="tabbar-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>Сегодня</button>
+  <button class="tabbar-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>План</button>
+  <button class="tabbar-btn tabbar-add" aria-label="Новая запись"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></button>
+  <button class="tabbar-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Прогресс</button>
+  <button class="tabbar-btn active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Ещё</button>
+</nav>
+<div class="mk-kb">клавиатура телефона, 336 px (условно)</div>
+<script>
+/* Только макет: переключает состояния по якорю, например #brief или #brief+kb.
+   #brief+top — та же страница до подведения к разговору */
+var SHOWN = { empty: 0, long: 0, chat: 2, wait: 3, error: 2, brief: 4, outline: 6,
+              'weeks-wait': 6, 'weeks-error': 6, draft: 8, ask: 8, created: 8 };
+var atTop = false;
+function apply() {
+  var parts = (location.hash.slice(1) || 'chat').split('+');
+  var s = parts[0] in SHOWN ? parts[0] : 'chat';
+  atTop = s === 'empty' || parts[1] === 'top';
+  document.body.classList.toggle('ai-typing', parts[1] === 'kb');
+  document.querySelectorAll('[data-n]').forEach(function (e) { e.hidden = +e.dataset.n > SHOWN[s]; });
+  document.querySelectorAll('[data-in]').forEach(function (e) { e.hidden = e.dataset.in.split(' ').indexOf(s) < 0; });
+  document.getElementById('input').value = s === 'error' ? 'Полумарафон, цель 1:43, 4 раза в неделю' : '';
+  var send = document.getElementById('send');
+  send.classList.toggle('quiet', !!document.querySelector('.ai-actions:not([hidden])'));
+  send.disabled = s === 'wait' || s === 'weeks-wait';
+  place();
+}
+/* Так должно вести себя приложение: после действия страница встаёт на разговор,
+   лента — на конец переписки, а длинный ответ — на первую строку */
+function place() {
+  var talk = document.getElementById('talk'), log = document.getElementById('log');
+  var phone = innerWidth <= 600, typing = document.body.classList.contains('ai-typing');
+  var gap = phone && !typing ? 72 : 8;
+  scrollTo(0, atTop ? 0 : scrollY + talk.getBoundingClientRect().top - gap);
+  var shown = [].filter.call(log.querySelectorAll('.chat-msg'), function (e) { return !e.hidden; });
+  var last = shown[shown.length - 1];
+  log.scrollTop = log.scrollHeight;
+  if (last && last.offsetHeight > log.clientHeight)
+    log.scrollTop += last.getBoundingClientRect().top - log.getBoundingClientRect().top - 4;
+}
+history.scrollRestoration = 'manual';
+addEventListener('hashchange', apply);
+addEventListener('resize', place);
+addEventListener('load', place);
+apply();
+</script>
+</body>
+</html>

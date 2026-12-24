@@ -302,26 +302,38 @@ def _pct(value):
     return f"{value:.0f}".replace(".", ",")
 
 
-def outline_warnings(outline, usual_km=None, assessment=None):
-    """Предупреждения к каркасу: сохранению не мешают, спортсмен их видит.
-
-    Рост после разгрузочной недели не скачок: объём возвращается к прежнему.
-    """
+def outline_warnings(outline, usual_km=None, assessment=None, calendar=None, race_week=None):
+    """Сравниваем с последней полной рабочей неделей или обычным объёмом."""
     warnings = []
     weeks = outline["weeks"]
-    if usual_km and weeks and weeks[0]["km"] > FIRST_WEEK_LIMIT * usual_km:
-        warnings.append(f"Неделя 1: {weeks[0]['km']:g} км — заметно больше обычного "
-                        f"объёма ({usual_km:g} км в неделю)")
-    for prev, week in zip(weeks, weeks[1:]):
-        if prev["type"] == "load" or prev["km"] <= 0:
-            continue
-        if week["km"] > GROWTH_LIMIT * prev["km"]:
-            growth = (week["km"] / prev["km"] - 1) * 100
-            warnings.append(f"Неделя {week['week']}: объём {prev['km']:g} → {week['km']:g} км "
-                            f"(+{_pct(growth)} %) — рост больше 15 % за неделю")
+    partial = {w["w"] for w in calendar or []
+               if (to_date(w["end_date"]) - to_date(w["start_date"])).days != 6}
+    base = None
+    for week in weeks:
+        n, km = week["week"], week["km"]
+        if n != race_week:
+            if base is None:
+                if usual_km is not None and km > FIRST_WEEK_LIMIT * usual_km:
+                    warnings.append(f"Неделя {n}: {km:g} км — заметно больше обычного "
+                                    f"объёма ({usual_km:g} км в неделю)")
+            elif km / base["km"] > GROWTH_LIMIT:
+                prev, before = base["week"], base["km"]
+                growth = _pct((km / before - 1) * 100)
+                if prev == n - 1:
+                    warnings.append(f"Неделя {n}: объём {before:g} → {km:g} км "
+                                    f"(+{growth} %) — рост больше 15 % за неделю")
+                else:
+                    ref = ("до разгрузки" if all(w["type"] == "load" for w in weeks[prev:n-1])
+                           else f"на неделе {prev}")
+                    warnings.append(f"Неделя {n}: {km:g} км — на {growth} % больше, чем {ref} ({before:g} км)")
+        if week["type"] != "load" and km > 0 and n not in partial:
+            base = week
     if assessment and assessment["weeks"] < assessment["min_weeks"]:
         warnings.append(f"До старта {assessment['weeks']} нед. — для {assessment['distance_km']:g} км "
                         f"разумно не меньше {assessment['min_weeks']}")
+    if usual_km is None and weeks:
+        warnings.append(f"Обычный объём неизвестен: первую неделю ({weeks[0]['km']:g} км) "
+                        "сравнить не с чем. Укажите его в профиле — тренер учтёт")
     return warnings
 
 
@@ -444,7 +456,8 @@ def draft_summary(brief, weeks, outline, warnings):
     first, last = weeks[0], weeks[-1]
     text = (f"План расписан по неделям: {len(weeks)} нед., {first['start']}–{last['end']}, "
             f"объём {min(kms):g}–{max(kms):g} км в неделю.")
-    if warnings:
-        text += f" Предупреждений: {len(warnings)} — они в карточке черновика."
+    count = len(outline.get("warnings") or []) + len(warnings)
+    if count:
+        text += f" Предупреждений: {count} — они в карточке черновика."
     return text + (" Проверьте черновик: план создаётся только по вашей команде — "
                    "«Создать план…» или правка в конструкторе.")

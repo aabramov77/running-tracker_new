@@ -279,6 +279,34 @@ def test_old_adjust_tab_is_gone_everywhere():
             assert leftover not in text, f"{leftover} остался в {path.name}"
 
 
+def test_ai_talk_dock_nodes():
+    html = INDEX.read_text(encoding="utf-8")
+    talk = _js_section(html, 'class="card ai-talk"', 'id="tab-')
+    dock = talk.split('id="ai-dock"')[1]
+    assert 'id="ai-log" tabindex="0"' in talk
+    for node in ("status", "alert", "step", "attached", "run", "input", "send"):
+        assert dock.count(f'id="ai-{node}"') == 1
+    for role in ("status", "alert"):
+        assert dock.count(f'role="{role}"') == 1
+    for node in ("run", "send"):
+        assert re.search(fr'id="ai-{node}"[^>]+aria-label="[^"]+"', dock)
+    assert 'id="ai-msg"' not in html and 'class="form-group ai-attach"' not in html
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "ai-msg" not in js and "AICOACH.failed =" in _fn(js, "aiNote")
+    assert "aiRenderDock(" in _fn(js, "aiRender")
+    assert _fn(js, "aiStep").count("aiDraftWarnings(") == 2  # вопрос и шаг черновика
+    for fn in ("aiDraftHtml", "aiDraftPreview"):
+        assert "aiDraftWarnings(" in _fn(js, fn)
+    for fn in ("aiBriefHtml", "aiOutlineHtml", "aiDraftHtml"):
+        assert "btn-primary" not in _fn(js, fn)
+
+
+def test_ai_draft_warnings_start_with_outline():
+    body = _fn(APP_JS.read_text(encoding="utf-8"), "aiDraftWarnings")
+    assert re.search(r"return\s*\[\s*\.\.\.\(d\.outline\?\.warnings\s*\|\|\s*\[\]\),"
+                     r"\s*\.\.\.\(d\.warnings\s*\|\|\s*\[\]\)\s*\]", body)
+
+
 def test_ai_coach_generated_handlers_exist():
     """Кнопки разборов и подсказок рисует app.js — проверка inline-обработчиков
     из index.html их не видит."""
@@ -353,7 +381,9 @@ def test_plan_builder_entry_points_are_wired():
     preview = _js_section(js, "async function saveDraftAsPlan(", "\n}\n")
     assert "collectPlanEdits()" in preview and "aiPostCreatePlan(" in preview
     ask = _js_section(js, "function aiCreatePlanAsk(", "\n}\n")
-    assert "confirm(" in ask and "activePlanId()" in ask
+    assert "confirm(" not in ask and "activePlanId()" in _fn(js, "aiStep")
+    assert "aiPostCreatePlan(" in _fn(js, "aiCreatePlan")
+    assert js.count("aiPostCreatePlan(") == 3  # объявление и две точки создания
     generate = _js_section(js, "async function aiGenerateWeeks(", "\n}\n")
     assert "confirm('Расписать план по неделям? Это займёт до минуты и одну попытку из дневного лимита.')" in generate
 
@@ -2407,7 +2437,7 @@ def test_ai_coach_shows_the_garmin_attribution():
     assert 'id="ai-title-badge"' in html
     assert "ai-title-badge" in _fn(js, "aiRender")
     # 6.4: правка app.js уходит с новой версией кэша (правило README.md)
-    assert 'src="app.js?v=72"' in html
+    assert 'src="app.js?v=73"' in html
 
 
 def test_ai_garmin_badge_leaves_a_space_and_can_be_suppressed():
