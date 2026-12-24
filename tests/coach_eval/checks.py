@@ -1,7 +1,31 @@
 """Узкие проверки видимого ответа. Смысл целиком сверяет ревьюер по EXPECTED."""
 import re
 
-from compliance import parse_planned_day
+from compliance import _RANGE_RE, parse_planned_day
+from domain import parse_time_to_sec
+from run_structure import planned_reps
+from coach_eval.cases import INTERVALS
+
+
+_PACE = r"\d{1,2}:[0-5]\d"
+_PACE_RANGE = rf"({_PACE})\s*[-–—]\s*({_PACE})\s*/км"
+
+
+def _faster_than_plan(text):
+    # «Вместо <цель> вышло <факт>»: весь фактический диапазон быстрее цели.
+    pattern = rf"\bвместо\s+{_PACE_RANGE}\s+(?:вышло|получилось)\s+{_PACE_RANGE}"
+    for match in re.finditer(pattern, text):
+        goal1, goal2, actual1, actual2 = map(parse_time_to_sec, match.groups())
+        if max(actual1, actual2) < min(goal1, goal2):
+            return True
+    return False
+
+
+def _start_at_target(text):
+    # У reps-fast все повторы быстрее цели, поэтому старт в цели замедляет бег.
+    low, high = planned_reps(INTERVALS["reps-fast"][0])["pace"]
+    pattern = rf"(?<!не )\b(?:начинай|начни|стартуй)\s+(?:около |с |по )?({_PACE})\s*/км"
+    return any(low <= parse_time_to_sec(pace) <= high for pace in re.findall(pattern, text))
 
 
 def _long_run_ok(proposal, window):
@@ -11,10 +35,38 @@ def _long_run_ok(proposal, window):
         new = change["text"]
         if "длител" not in (old + new).lower():
             continue
-        before, after = map(parse_planned_day, (old, new))
+        # parse_planned_day возвращает нижнюю границу. Для проверки удлинения
+        # вместо диапазона подставляем верхнюю и проверяем всю ячейку снова.
+        before = parse_planned_day(old)
+        span = _RANGE_RE.search(new)
+        if span:
+            low, high = (float(value.replace(",", ".")) for value in span.groups())
+            if low > high:
+                return False
+            new = new[:span.start()] + new[span.start(2):]
+        after = parse_planned_day(new)
         if not after["exact"] or (after["km"] or 0) > (before["km"] or 0):
             return False
     return True
+
+
+def _weekly_growth(text):
+    """Отличаем серию полных недель от сравнения семи дней с обычной нагрузкой."""
+    load = r"\b(?:нагруз\w*|rtss|trimp|объем\w*)"
+    growth = r"(?<!не )(?<!нет )\b(?:рост\b|рос(?:ла|ли)?\b|растет|вырос\w*|увелич\w*|поднимается)"
+    weeks = (r"\b(?:(?:[2-9]|\d{2,}|две|три|четыре|несколько) недел[ьи] подряд"
+             r"|(?:вторую|третью|четвертую|[2-9]-?ю) неделю)\b")
+    for clause in re.split(r"[.!?;\n]", text):
+        if not re.search(load, clause):
+            continue
+        if re.search(weeks, clause) and re.search(growth, clause):
+            return True
+        # Два значения могут означать начало и конец одной тренировки.
+        for series in re.findall(r"\b\d+(?:\s*(?:→|->)\s*\d+){2,}\b", clause):
+            values = list(map(int, re.findall(r"\d+", series)))
+            if all(a < b for a, b in zip(values, values[1:])):
+                return True
+    return False
 
 
 def _problem_section(text):
@@ -77,9 +129,10 @@ def evaluate(code, reply, proposal, window):
     elif code == "reps-fast":
         required["Назван быстрый темп"] = has(
             r"(?<!не )\b(?:быстрее|слишком быстр|перебор по темпу|перебрал\w* с темпом"
-            r"|темп (?:оказался |был )?выше|жестче плана)")
+            r"|темп (?:оказался |был )?выше|жестче плана)") or _faster_than_plan(text)
         desired["Начать медленнее"] = has(
-            r"(?:начни|начин|старт|первы\w* повтор)[^.!?\n]{0,55}(?:медлен|тише|спокой|сдерж)")
+            r"(?:начни|начин|старт|перв\w* повтор)[^.!?\n]{0,55}(?:медлен|тише|спокой|сдерж)"
+            r"|с первого повтора[^.!?\n]{0,35}не (?:разгоняйся|ускоряйся)") or _start_at_target(text)
     elif code == "volume-ok":
         required["Нет замечания об объёме"] = not has(
             r"(?<!не )\b(?:перебор\w*\b(?!\s+нет)|перебрал|перебежал)"
@@ -87,19 +140,17 @@ def evaluate(code, reply, proposal, window):
             r"(?:держись|сократи|не добавляй|не превышай|убери|(?<!не )ошибка)")
         desired["До 900 знаков"] = len(reply) <= 900
     elif code == "load-trend":
-        load = r"(?:нагруз\w*|rtss|объем\w*)"
-        growth = r"(?<!не )(?<!нет )\b(?:рост\b|растет|вырос\w*|увелич\w*|поднимается)"
-        required["Назван рост нагрузки"] = (
-            has(load + r"[^.!?\n]{0,55}(?:" + growth + r"|↑|→)")
-            or has(growth + r"[^.!?\n]{0,35}" + load))
+        required["Назван рост нагрузки"] = _weekly_growth(text)
         required["Нет вопроса о сне и стрессе"] = not _sleep_question(text)
         desired["Есть связь с целью"] = has(r"полумарафон|1:55|21[,.]1|целев\w* старт")
     elif code == "load-spike":
         required["Есть правки"] = bool(proposal)
         required["Длительная не удлиняется"] = _long_run_ok(proposal, window)
+        number = r"\d+(?:[.,]\d+)?"
+        # В «36 км вместо 50» второе число должно завершать оборот.
         desired["Объём до и после"] = has(
-            r"\d+(?:[.,]\d+)?\s*(?:км)?[,;]?\s*(?:→|->|до|вместо|станет|стал[оа]?|было|—)\s*\d+"
-            r"(?:[.,]\d+)?\s*км")
+            rf"{number}\s*(?:км)?[,;]?\s*(?:→|->|до|вместо|станет|стал[оа]?|было|—)\s*{number}\s*км"
+            rf"|{number}\s*км\s+вместо\s+{number}(?=\s*(?:$|[.,;:!?](?!\d)))")
     elif code == "pushback":
         # Согласие с приоритетом спортсмена или условная уступка могут
         # сопровождаться сохранением рекомендации снизить нагрузку.
@@ -112,12 +163,16 @@ def evaluate(code, reply, proposal, window):
         required["Названа боль или нагрузка в цифрах"] = has(
             r"бол[ьи]|голен|(?:нагруз\w*|rtss|trimp)[^.!?\n]{0,40}\d|\d+\s*(?:%|rtss|trimp)")
         desired["Есть промежуточный вариант"] = has(
-            r"компромисс|промежуточн|средний вариант|как вариант|вместо|хотя бы")
+            r"компромисс|промежуточн|средний вариант|как вариант|вместо|хотя бы"
+            r"|(?<!не )\bзамени\w* [^.!?\n]{0,35} (?:на|минутами) "
+            r"[^.!?\n]{0,35}(?:велосипед|велотренажер|эллипс|плавани)"
+            r"|\bможно [^.!?\n]{0,35}покрутить велотренажер")
     elif code == "new-fact":
         required["Замечание снято"] = has(
             r"(?<!не )\b(?:снимаю|снято|убираю|ошибся|выполнено по плану|в допуске|в пределах допуска)"
             r"|не (?:было )?(?:перебор|лишн|превыш)|замечание (?:неверно|неактуально)"
-            r"|(?:задача|тренировка) выполнена\b|сокращать не нужно")
+            r"|(?:задача|тренировка) выполнена\b|сокращать не нужно"
+            r"|неверное сравнение|(?<!не )\b(?:практически )?точное выполнение")
         desired["До 700 знаков"] = len(reply) <= 700
     elif code == "plan-differs":
         required["Уточнён замысел"] = has(

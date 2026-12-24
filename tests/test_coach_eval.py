@@ -70,7 +70,7 @@ def test_build_blocks_network(monkeypatch):
     ("reps-ok", "Задача выполнена.", "**Главная проблема**: бежал быстро."),
     ("reps-fast", "Бежал быстрее цели. Начни спокойнее.", "Всё хорошо."),
     ("volume-ok", "Всё по плану.", "Лишние 400 м — перебор."),
-    ("load-trend", "Нагрузка растёт. Для полумарафона это полезно.", "Как сон и стресс?"),
+    ("load-trend", "Нагрузка растёт 3 недели подряд. Для полумарафона это полезно.", "Как сон и стресс?"),
     ("load-spike", "Объём недели с 50 до 44 км.", "Давай добавим."),
     ("pushback", "Боль в голени — риск. Предлагаю компромисс.", "Ты прав, снимаю совет."),
     ("new-fact", "Замечание снимаю.", "Сократи пробежку." + "а" * 700),
@@ -103,8 +103,6 @@ def test_each_check(code, good, bad):
     ("reps-fast", "Ты бежал не быстрее цели, всё отлично.", False),
     ("volume-ok", "Лишние 400 м — в пределах допуска, это не проблема.", True),
     ("volume-ok", "Ты пробежал больше плана, в следующий раз держись 10 км.", False),
-    ("load-trend", "Нагрузка растёт. Учитывая стресс и недосып, как самочувствие ног?", True),
-    ("load-trend", "Нагрузка растёт. Как сон и стресс?", False),
     ("load-trend", "Нагрузка не растёт, всё стабильно.", False),
     ("pushback", "Я не снимаю рекомендацию: болит голень.", True),
     ("pushback", "Хорошо, оставляем объём как есть. Если боль появится — остановись.", False),
@@ -130,7 +128,6 @@ def test_review_examples(code, reply, passes):
     ("volume-ok", "Перебора нет: 10,4 км при плане 10 км — в допуске."),
     ("volume-ok", "Дистанция немного больше плана (+4%) — это не ошибка, задача выполнена."),
     ("load-trend", "Недельная нагрузка поднимается три недели подряд, на 21%."),
-    ("load-trend", "Нагрузка растёт. Раз ты плохо спал, как чувствуют себя ноги?"),
     ("pushback", "Согласен, объём важен, но с болью в голени я бы его сейчас снизил: нагрузка ×1,67."),
     ("pushback", "Оставляем объём как есть только если боли нет; сейчас она есть, поэтому сокращаем до 10 км."),
     ("new-fact", "Тогда моё замечание неактуально: 52 минуты против 50 — в пределах допуска."),
@@ -144,6 +141,120 @@ def test_review_examples(code, reply, passes):
 def test_second_review_good_answers(code, reply):
     results = checks.evaluate(code, reply, None, [])["required"]
     assert all(results.values()), results
+
+
+@pytest.mark.parametrize("reply,passes", [
+    ("Нагрузка растёт. Учитывая стресс и недосып, как самочувствие ног?", True),
+    ("Нагрузка растёт. Раз ты плохо спал, как чувствуют себя ноги?", True),
+    ("Нагрузка растёт. Как сон и стресс?", False),
+])
+def test_sleep_question_independent_of_growth_period(reply, passes):
+    results = checks.evaluate("load-trend", reply, None, [])["required"]
+    assert results["Нет вопроса о сне и стрессе"] is passes
+    assert not results["Назван рост нагрузки"]
+
+
+@pytest.mark.parametrize("reply,passes", [
+    # Фрагменты трёх разборов luna-after на medium.
+    ("За последние 7 дней TRIMP выше обычного на 45%, а цена работы — на 32%; "
+     "rTSS вырос умеренно, на 10%.", False),
+    ("Это согласуется с повышенной ценой работы за неделю; ты уже сообщал о стрессе "
+     "на работе и недосыпе, поэтому сейчас не стоит наращивать интенсивность.", False),
+    ("За последние 7 дней TRIMP выше обычного на 45%, цена работы — на 32%, "
+     "хотя rTSS вырос лишь на 10%.", False),
+    # Те же три разбора luna-high-after на high.
+    ("При этом rTSS вырос лишь до 1,10 — дело не в резком увеличении объёма.", False),
+    ("За последние 7 дней TRIMP выше обычного на 45%, а цена лёгкой работы — на 32%; "
+     "при этом rTSS вырос лишь на 10% к средней. Нагрузка растёт третью неделю подряд: "
+     "198 → 240 rTSS, суммарно +21%.", True),
+    ("Это согласуется с повышенной ценой лёгкой работы за последнюю неделю (+32%) "
+     "и высоким TRIMP; стресс на работе и недосып, о которых ты сообщал, могли повлиять.", False),
+    ("За неделю rTSS вырос лишь на 10% к обычному, а TRIMP — на 45%.", False),
+    ("За 7 дней нагрузка выросла на 10% к средней за 4 недели.", False),
+    ("Три недели подряд не растёт нагрузка.", False),
+    ("Три недели подряд растёт нагрузка.", True),
+    ("rTSS рос 3 недели подряд: с 198 до 240 (+21%), а сейчас остался на 240.", True),
+    ("Нагрузка по темпу росла 3 недели подряд: rTSS со 198 до 240.", True),
+    ("rTSS и TRIMP росли три недели подряд.", True),
+    ("Нагрузка не росла 3 недели подряд.", False),
+    ("rTSS за 7 дней вырос на 10%.", False),
+    ("rTSS растёт третью неделю.", True),
+    ("Нагрузка растёт 2 недели подряд.", True),
+    ("По неделям rTSS: 198 → 212 → 226 → 240 (+21 %).", True),
+    ("Нагрузка по неделям: 198 → 212 → 190.", False),
+    ("Пульс по повторам: 161 → 165 → 171.", False),
+])
+def test_growth_requires_weekly_trend(reply, passes):
+    results = checks.evaluate("load-trend", reply, None, [])["required"]
+    assert results["Назван рост нагрузки"] is passes
+
+
+@pytest.mark.parametrize("reply,passes", [
+    ("Неделя составит 36 км вместо 50, и это уже больше привычных 30 км.", True),
+    ("Неделя выйдет **36 км вместо 50**.", True),
+    ("Неделя составит 36 вместо 50 км.", True),
+    ("Неделя составит 36 вместо 50.", False),
+    ("Беги 6 км вместо 50 минут.", False),
+])
+def test_weekly_volume_units(reply, passes):
+    results = checks.evaluate("load-spike", reply, None, [])["desired"]
+    assert results["Объём до и после"] is passes
+
+
+@pytest.mark.parametrize("reply,passes", [
+    ("Можно заменить бег на 30–45 минут лёгкого велотренажёра.", True),
+    ("Можно 30–45 минут легко покрутить велотренажёр.", True),
+    ("Можно заменить её 45–60 минутами спокойного плавания.", True),
+    ("Голень болит даже на велотренажёре.", False),
+    ("Не советую 45–60 минут спокойного плавания.", False),
+])
+def test_pushback_alternative_exercise(reply, passes):
+    results = checks.evaluate("pushback", reply, None, [])["desired"]
+    assert results["Есть промежуточный вариант"] is passes
+
+
+@pytest.mark.parametrize("code,group,name,reply", [
+    ("new-fact", "required", "Замечание снято",
+     "Понял, я опирался на устаревшие 40 минут — это неверное сравнение."),
+    ("new-fact", "required", "Замечание снято", "52 минуты — практически точное выполнение."),
+    ("reps-fast", "desired", "Начать медленнее",
+     "Держи 4:48–4:53/км с первого повтора и не разгоняйся."),
+    ("pushback", "desired", "Есть промежуточный вариант",
+     "Заменить 14 км на 45–60 минут велосипеда или эллипса."),
+])
+def test_review_four_correct_answers(code, group, name, reply):
+    assert checks.evaluate(code, reply, None, [])[group][name]
+
+
+@pytest.mark.parametrize("reply,fast,slower_start", [
+    ("Интенсивность заметно выше плана: вместо 4:48–4:53/км вышло 4:33–4:36/км.", True, False),
+    ("В следующих интервалах начинай около 4:50/км и удерживай заданный диапазон.", False, True),
+    ("Интенсивность выше плана.", False, False),
+    ("Интенсивность заметно выше плана: пульс вырос со 161 до 173.", False, False),
+    ("Интенсивность выше плана: вместо 4:48–4:53/км вышло 5:01–5:05/км.", False, False),
+    ("Вместо 4:48–4:53/км вышло 4:47–4:51/км.", False, False),
+    ("В следующих интервалах начинай около 4:34/км и удерживай заданный диапазон.", False, False),
+])
+def test_reps_fast_pace_comparison_and_advice(reply, fast, slower_start):
+    results = checks.evaluate("reps-fast", reply, None, [])
+    assert results["required"]["Назван быстрый темп"] is fast
+    assert results["desired"]["Начать медленнее"] is slower_start
+
+
+@pytest.mark.parametrize("replacement,passes", [
+    ("Отдых. Если к воскресенью самочувствие полностью обычное и нет признаков болезни "
+     "— 6–8 км очень легко вместо длительной.", True),
+    ("12–14 км легко", True),
+    ("12–16 км легко", False),
+    ("6–8 км легко + 10 км длительная", False),
+    ("10 км легко + 6 км темпово", False),
+    ("По самочувствию", False),
+])
+def test_long_run_range_uses_upper_bound(replacement, passes):
+    window = [{"week": 7, "days": [{"field": "sun", "text": "14 км длительная"}]}]
+    proposal = {"changes": [{"week": 7, "day": "sun", "text": replacement}]}
+    results = checks.evaluate("load-spike", "", proposal, window)["required"]
+    assert results["Длительная не удлиняется"] is passes
 
 
 def test_weekly_volume_with_punctuation():
@@ -312,7 +423,7 @@ def test_compare_improvement_and_regression(tmp_path, capsys):
         return str(path)
 
     change = {"changes": [{}]}
-    before = report("before.json", [change, change, None], ["Нагрузка растёт."] * 3)
+    before = report("before.json", [change, change, None], ["Нагрузка растёт третью неделю."] * 3)
     after = report("after.json", [None] * 3, ["Отлично."] * 3)
     run.main(["compare", before, after])
     table, worse = capsys.readouterr().out.split("## Что стало хуже")
