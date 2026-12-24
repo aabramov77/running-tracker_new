@@ -249,6 +249,10 @@ window.fetch = async function (input, init) {
 function handleCredentialResponse(response) {
   idToken = response.credential;
   userSub = jwtSub(idToken);
+  planLoaded = false;             // #133: новый вход — свере план его первая загрузка
+  planSynced = null;
+  plansIndexOk = null;
+  planCheckBusy = false;          // сверка прежнего пользователя занятость не держит
   lastCredentialAt = Date.now();
   localStorage.setItem('g_id_token', idToken);
   localStorage.setItem(SIGNED_IN_BEFORE_KEY, '1');
@@ -258,6 +262,7 @@ function handleCredentialResponse(response) {
 
 function signOut() {
   idToken = null; userSub = null; currentRole = null;
+  planLoaded = false; planCheckBusy = false; planSynced = null; plansIndexOk = null;   // #133: сверка — следующему пользователю заново
   termsRevision = null;         // #111: экран принятия — следующему заново
   aiReset();                  // #46: разборы прежнего пользователя — не следующему
   LOAD = null;                // #66: и его нагрузка тоже
@@ -440,8 +445,10 @@ function applyProfileToHeader() {
   document.getElementById('header-subtitle').textContent = bits.join(' · ');
 }
 
-// Селектор планов над таблицей + выпадающий список в форме пробежки
-function renderPlanSelectors() {
+// Селектор планов над таблицей + выпадающий список в форме пробежки.
+// skipRaceForm — обновить селекторы, не трогая поля открытой формы гонки (#133):
+// введённое в них не стирается.
+function renderPlanSelectors(skipRaceForm) {
   const list = livePlans();
   const sel = document.getElementById('plan-select');
   if (sel) {
@@ -455,7 +462,7 @@ function renderPlanSelectors() {
     sel.style.display = list.length ? '' : 'none';
   }
   renderRunPlanSelect();
-  fillRaceForm();
+  if (!skipRaceForm) fillRaceForm();
   renderPlanHead();
 }
 
@@ -501,18 +508,28 @@ function readRaceFields(prefix) {
 function fillRaceForm() { fillRaceFields('p', ACTIVE_PLAN); }
 
 async function loadPlans() {
+  let ok = false;
   try {
     const res = await fetch(API_URL + 'plans', { headers: authHeaders() });
-    if (res.status === 401) { handleAuthError(); return; }
+    if (res.status === 401) { handleAuthError(); return false; }
     if (res.ok) {
       const idx = await res.json();
       PLANS = idx.plans || [];
       ACTIVE_PLAN = PLANS.find(p => p.id === idx.active_plan_id) || null;
+      ok = true;
     }
   } catch (e) {}
+  plansIndexOk = ok;
+  if (!ok) {
+    // Сбой реестра виден во всех местах, где loadPlans и loadPlan идут парой:
+    // без реестра активный план мог устареть (ревью 1, замечание 3).
+    planSynced = false;
+    setPlanFailedStatus();
+  }
   renderPlanSelectors();
   applyProfileToHeader();
   renderMetrics();
+  return ok;    // #133: неудача видна вызывающему
 }
 
 async function switchPlan(planId) {
@@ -560,7 +577,10 @@ function toggleRaceForm(show) {
   if (!card) return;
   const visible = show !== undefined ? show : card.style.display === 'none';
   if (visible) openPlanForm('edit');
-  else card.style.display = 'none';
+  else {
+    card.style.display = 'none';
+    checkPlanFresh();   // #133: форма закрыта — введённого больше нет, сверяем
+  }
 }
 
 async function saveRaceMeta() {
@@ -896,6 +916,10 @@ async function loadPlan() {
     // Бэкенд до #51 параметра не знает и отдаёт голый массив недель — без версии.
     const bare = Array.isArray(data);
     const weeks = bare ? data : (data || {}).weeks;
+    // Реестр не удался — «Синхронизировано» и снятие предупреждения не спешат:
+    // активный план мог устареть (ревью 1, замечание 3).
+    planSynced = plansIndexOk !== false;
+    if (planSynced) clearPlanWarning();
     if (Array.isArray(weeks)) {
       // [] — новый пользователь без плана (покажем пустое состояние + «Создать план»)
       rememberPlan(weeks, bare ? null : { plan_id: data.plan_id, version: data.version });
@@ -912,6 +936,223 @@ async function loadPlan() {
       document.getElementById('plan-body').innerHTML =
         `<tr><td colspan="${PLAN_COLSPAN}" style="text-align:center;opacity:.5">⚠ Нет данных плана</td></tr>`;
     }
+    planSynced = false;         // #133: сбой плана виден в строке состояния
+    setPlanFailedStatus();
+  } finally {
+    planLoaded = true;          // #133: сверять можно — первая загрузка закончилась
+  }
+}
+
+// ── Сверка плана при возврате (#133) ─────────────────────────────────────────
+// Возврат на страницу, открытие «Сегодня» и «Плана» и интервал в две минуты
+// сверяют план с сервером (решение 4). loadPlan и loadPlans остаются для
+// запуска и после собственных действий.
+// Первая загрузка плана закончилась: сверять раньше не с чем. signOut и новый
+// вход снимают флаг — следующему пользователю нужен свой ход.
+let planLoaded = false;
+let planCheckBusy = false;
+// Состояние плана для строки статуса (решение 5): null — ещё не знаем, true —
+// загружен или сверен, false — последний ход не удался. Ставят loadPlan
+// (успех и catch) и checkPlanFresh; отброшенная сверка состояние не меняет.
+let planSynced = null;
+// Последняя загрузка реестра планов: loadPlan без удачного реестра не пишет
+// «Синхронизировано» и не снимает предупреждение — активный план мог устареть
+// (ревью 1, замечание 3).
+let plansIndexOk = null;
+const PLAN_STALE_STATUS = '⚠ План не обновлён — показан сохранённый';
+
+// Загрузка пробежек зовёт её вместо прямого «✓ Синхронизировано…»: сбой плана
+// виден, пока его не снимет удачная сверка или загрузка.
+function setSyncStatus() {
+  const failed = planSynced === false;
+  setStatus(failed ? PLAN_STALE_STATUS : '✓ Синхронизировано с GCS', failed ? 'warn' : 'ok');
+}
+
+// Предупреждения о несохранённой пробежке важнее любого статуса плана
+// (ревью 1, замечание 4): «⚠ Сохранено локально…» и «⚠ Скрыто локально…»
+// ни одно сообщение сверки не затирает.
+function planStatusAllowed() {
+  const el = document.getElementById('api-status');
+  return !(el && /^⚠ (Сохранено|Скрыто) локально/.test(el.textContent));
+}
+
+// Сбой плана: поверх «✓ Синхронизировано…», но не поверх несохранённой пробежки.
+function setPlanFailedStatus() {
+  if (!planStatusAllowed()) return;
+  setStatus(PLAN_STALE_STATUS, 'warn');
+}
+
+// Успех снимает только предупреждение о плане (ревью 1, замечание 5): при
+// загруженных пробежках возвращается «✓ Синхронизировано…», без них
+// пробежки по-прежнему из кэша — «⚠ Нет связи» остаётся.
+function clearPlanWarning() {
+  const el = document.getElementById('api-status');
+  if (el && el.textContent === PLAN_STALE_STATUS) {
+    if (isOnline) setSyncStatus();
+    else setStatus('⚠ Нет связи — данные из кэша', 'warn');
+  }
+}
+
+// Что открыто — сверку откладываем (решение 3): введённое и версия, поверх
+// которой идёт правка, обновлением не трогаются. Форма гонки не блокирует:
+// обновить можно, поля формы не заполняя (решение 2).
+function planRefreshBlocked() {
+  if (planEditMode) return true;   // конструктор, предпросмотр файла и черновика
+  if (!dayEdit) return false;
+  if (document.getElementById('day-sheet-save').disabled) return true;   // сохранение идёт
+  // Сравнение по самому тексту, без trim: набранный пробел тоже ввод.
+  return document.getElementById('day-sheet-text').value !== dayEdit.was;
+}
+
+async function checkPlanFresh() {
+  // Решение 1, шаг 1: сверять нечего или нельзя.
+  if (!idToken || !planLoaded || document.hidden) return;
+  const tab = document.body.dataset.tab;
+  if (tab !== 'today' && tab !== 'plan') return;
+  if (planCheckBusy || planRefreshBlocked()) return;
+  planCheckBusy = true;
+  // Ответ сверки прежнего пользователя новому не нужен (ревью 1, замечание 6).
+  const oldSub = userSub;
+  try {
+    // Решение 6: страница пережила полночь — «Сегодня» показывает новый день
+    // даже без сети; план/факт, погода и нагрузка запрашиваются заново.
+    if (todayRendered && todayRendered !== localIso(new Date())) {
+      renderAll();
+      loadCompliance();
+      loadWeather();
+      loadTrainingLoad();
+    }
+    // Шаг 2: ссылки до запроса. loadPlans и rememberPlan присваивают новые
+    // значения, поэтому сравнение по ссылке замечает перечитывание плана.
+    const oldPlans = PLANS, oldBase = PLAN_BASE, oldPlanId = activePlanId();
+    // Успешных загрузок реестра до этого хода (ревью 1, замечание 5): после
+    // холодного старта без связи реестр пуст, и первая удачная сверка лишь
+    // показывает план — «✓ План обновлён» для неё ложное.
+    const oldIndexOk = plansIndexOk;
+    // Шаг 3: пара запросов с общим тайм-аутом 10 секунд. Он покрывает и чтение
+    // тел: оборванная на середине связь — тоже сбой сверки (ревью 1, замечание 1).
+    // Надписей «Загрузка…» нет.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);
+    const opts = { headers: authHeaders(), signal: ctrl.signal, cache: 'no-store' };
+    let plansRes, planRes, idx, data;
+    try {
+      [plansRes, planRes] = await Promise.all([
+        fetch(API_URL + 'plans', opts),
+        fetch(API_URL + 'plan?meta=1', opts),
+      ]);
+      if (userSub !== oldSub) return;   // выход или смена пользователя: ответ не наш
+      if (plansRes.status === 401 || planRes.status === 401) { handleAuthError(); return; }
+      if (!plansRes.ok || !planRes.ok) {
+        planSynced = false;             // решение 5: прежний план остаётся
+        setPlanFailedStatus();
+        return;
+      }
+      // Не-JSON и обрыв тела попадают в catch ниже — это сбой сверки,
+      // а не исключение в консоли (ревью 1, замечание 2).
+      [idx, data] = await Promise.all([plansRes.json(), planRes.json()]);
+    } catch (e) {
+      // Свой тайм-аут или сбой — предупреждение; ответ уже сменившегося
+      // пользователя состояние не трогает (ревью 1, замечание 6).
+      if (userSub === oldSub) {
+        planSynced = false;
+        setPlanFailedStatus();
+      }
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (userSub !== oldSub) return;
+    // Формы обоих тел проверяются до шага 5 (ревью 1, замечание 2): `{}` и
+    // `null` — это сбой сверки с предупреждением, а не тихий выход или сбой.
+    if (!idx || typeof idx !== 'object' || !Array.isArray(idx.plans)) {
+      planSynced = false;               // реестр не разобрать — сбой сверки
+      setPlanFailedStatus();
+      return;
+    }
+    const bare = Array.isArray(data);
+    if (!bare && (!data || typeof data !== 'object' || !Array.isArray(data.weeks))) {
+      planSynced = false;               // план без недель — сбой сверки
+      setPlanFailedStatus();
+      return;
+    }
+    // Шаг 5: за время запроса план перечитал кто-то другой или сохранилась
+    // своя правка — ответ устарел. Отброшенная сверка сбоем не считается.
+    if (PLANS !== oldPlans || PLAN_BASE !== oldBase || activePlanId() !== oldPlanId) return;
+    // Активный план сменили между двумя чтениями: следующая сверка возьмёт оба.
+    if (!bare && (idx.active_plan_id || null) !== (data.plan_id || null)) return;
+    // Шаг 6: пока шёл запрос, могли открыть конструктор или начать печатать.
+    if (planRefreshBlocked()) return;
+    // Шаг 7: сравнение и применение (решение 2). Изменение — другой список
+    // планов, другой активный план, другая версия или другие недели (недели
+    // сравниваем и при той же версии: «Отмена» в конструкторе оставляет в PLAN
+    // добавленные строки, сверка вернёт план с сервера).
+    const plansList = idx.plans;
+    const active = plansList.find(p => p.id === idx.active_plan_id) || null;
+    const weeks = bare ? data : data.weeks;
+    const base = bare ? null : { plan_id: data.plan_id, version: data.version };
+    // Версия меньше показанной у того же плана — устаревший ответ, отбрасываем целиком.
+    if (!bare && oldBase && data.plan_id === oldBase.plan_id
+        && typeof data.version === 'number' && typeof oldBase.version === 'number'
+        && data.version < oldBase.version) return;
+    const planSwitched = (active ? active.id : null) !== oldPlanId;
+    const plansChanged = planSwitched
+        || JSON.stringify(plansList) !== JSON.stringify(oldPlans);
+    const baseChanged = JSON.stringify(base) !== JSON.stringify(oldBase);
+    const changed = plansChanged || baseChanged
+        || JSON.stringify(weeks) !== JSON.stringify(PLAN);
+    if (!changed) {           // ничего не изменилось: PLAN, PLANS и DOM не трогаем
+      planSynced = true;      // сверка удалась — предупреждение о плане снимается
+      plansIndexOk = true;
+      clearPlanWarning();
+      return;
+    }
+    // Форма гонки открыта: обновить можно, поля формы не заполняя. Активным
+    // стал другой план — не применяем вовсе: форма сохранила бы данные в чужой план.
+    const card = document.getElementById('race-form-card');
+    if (card && card.style.display !== 'none' && planSwitched) {
+      if (planStatusAllowed()) setStatus('⚠ План изменился — закройте форму, чтобы его увидеть', 'warn');
+      return;
+    }
+    PLANS = plansList;
+    ACTIVE_PLAN = active;
+    // Порядок важен: ключ кэша недель зависит от активного плана.
+    rememberPlan(weeks, base);
+    if (planSwitched) {
+      COMPLIANCE = null;      // факт прежнего плана к новому не относится
+      WEATHER = null;         // и советы к его дням (#72)
+      if (dayEdit) closeDaySheet();   // лист был про прежний план
+    } else if (dayEdit) {
+      // Лист дня без изменений: заполняем заново тем, что стало в этом дне.
+      const row = PLAN[dayEdit.idx];
+      if (!row) closeDaySheet();      // недели с этим номером больше нет
+      else {
+        dayEdit.was = row[dayEdit.field] || '';
+        document.getElementById('day-sheet-text').value = dayEdit.was;
+        document.getElementById('day-sheet-title').textContent =
+          daySheetTitle(compliantWeeks(), dayEdit.idx, dayEdit.field, row.w ?? dayEdit.idx + 1);
+        document.getElementById('day-sheet-wx').innerHTML =
+          wxDetailHtml(dayWeather(compliantWeeks(), WEATHER, dayEdit.idx, dayEdit.field));
+      }
+    }
+    renderPlanSelectors(card && card.style.display !== 'none');   // поля открытой формы не заполняем
+    applyProfileToHeader();
+    renderAll();
+    loadCompliance();
+    loadWeather();
+    planSynced = true;
+    plansIndexOk = true;
+    clearPlanWarning();
+    // «✓ План обновлён» — только о настоящей правке: молчаливый возврат недель
+    // при той же версии после «Отмены» в конструкторе сообщений не пишет
+    // (решение 2, ревью 1, замечание 7), как и первый показ плана, пока реестр
+    // до этого хода не загружался (ревью 2, замечание 5). Несохранённая
+    // пробежка не затирается.
+    if (planStatusAllowed() && oldIndexOk === true
+        && (plansChanged || baseChanged)) setStatus('✓ План обновлён');
+  } finally {
+    // Выход не снимает занятость сверки нового пользователя (ревью 1, замечание 6).
+    if (userSub === oldSub) planCheckBusy = false;
   }
 }
 
@@ -1059,7 +1300,7 @@ async function loadRunsFromCloud() {
     runs = cloudRuns;
     localStorage.setItem(ck('running_tracker_runs'), JSON.stringify(runs));
     isOnline = true;
-    setStatus('✓ Синхронизировано с GCS');
+    setSyncStatus();    // #133: сбой плана не даёт писать «Синхронизировано»
     renderAll();
     loadCompliance();   // пробежки изменились — факт в таблице плана устарел
     loadTrainingLoad(); // и нагрузка (#66)
@@ -1864,6 +2105,7 @@ function closeDaySheet(event) {
   if (event && event.target !== document.getElementById('day-sheet')) return;
   document.getElementById('day-sheet').classList.remove('active');
   dayEdit = null;
+  checkPlanFresh();   // #133: лист закрыт — введённого больше нет, план сверяется снова
 }
 
 async function saveDayEdit() {
@@ -1902,10 +2144,15 @@ async function saveDayEdit() {
 }
 
 // ── Экран «Сегодня» (#48): главный на телефоне ──
+// Дата последней отрисовки «Сегодня» (#133): сверка сравнивает её с текущей,
+// чтобы страница, пережившая полночь, показала новый день.
+let todayRendered = null;
+
 function renderToday() {
   const el = document.getElementById('today-body');
   const now = new Date();
   const today = localIso(now);
+  todayRendered = today;
   const when = now.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
 
   const recent = runs.filter(r => !r.deleted)
@@ -2005,6 +2252,7 @@ function cancelPlanEdit() {
   planEditMode = false;
   document.getElementById('plan-save-bar').style.display = 'none';
   renderPlan();
+  checkPlanFresh();   // #133: конструктор закрыт — введённого больше нет, сверяем
 }
 
 // Считывает все поля строк (даты/акцент/тип/дни) обратно в PLAN
@@ -2232,6 +2480,7 @@ function finishImport() {
   planEditMode = false;
   document.getElementById('plan-save-bar').style.display = 'none';
   hideImportBar();
+  checkPlanFresh();   // #133: предпросмотр закрыт — сверяем снова
 }
 
 function cancelPlanImport() {
@@ -5945,6 +6194,7 @@ function showTab(name){
   if(name==='news')loadNews();
   if(name==='profile'){loadProfile(); loadLlmSettings(); loadMyCoach(); loadGarmin(); loadTelegram();}   // #32; loadLlmSettings сам пропустит не-админа; #107, #43
   if(name==='users')loadUsers();
+  if(name==='today'||name==='plan')checkPlanFresh();   // #133: открыли «Сегодня» или «План» — сверяем
   // #44: открытого спортсмена перерисовываем (график в скрытой вкладке не имел размера)
   if(name==='coach')openCoachTab();
   if(name==='help')setHelpReturn(null);   // #64: из меню «‹ Назад» не нужен; showHelp поставит свой
@@ -7472,12 +7722,19 @@ setInterval(() => {
   if (!coachTabVisible()) return;
   Object.keys(CHATS).forEach(key => chatPull(key));
 }, CHAT_POLL_MS);
-setInterval(() => { if (!document.hidden) refreshCoachBadge(); }, COACH_BADGE_MS);
+setInterval(() => {
+  if (!document.hidden) { refreshCoachBadge(); checkPlanFresh(); }   // #133: и сверка плана
+}, COACH_BADGE_MS);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   refreshCoachBadge();
   if (coachTabVisible()) Object.keys(CHATS).forEach(key => chatPull(key));
+  checkPlanFresh();             // #133: возврат на страницу
 });
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) checkPlanFresh();   // #133: iOS вернул страницу из кэша браузера
+});
+window.addEventListener('online', checkPlanFresh);   // #133: связь вернулась
 
 async function userAction(action, sub) {
   if (action === 'reject' && !confirm('Отклонить доступ этому пользователю?')) return;
