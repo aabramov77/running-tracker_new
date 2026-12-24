@@ -2437,7 +2437,7 @@ def test_ai_coach_shows_the_garmin_attribution():
     assert 'id="ai-title-badge"' in html
     assert "ai-title-badge" in _fn(js, "aiRender")
     # 6.4: правка app.js уходит с новой версией кэша (правило README.md)
-    assert 'src="app.js?v=73"' in html
+    assert 'src="app.js?v=74"' in html
 
 
 def test_ai_garmin_badge_leaves_a_space_and_can_be_suppressed():
@@ -2687,3 +2687,233 @@ def test_telegram_garmin_note_follows_the_flag_and_usernameless_status():
     assert body.index("t.garmin === false") < body.index("Пробежки из Garmin в ответах бота")
     assert "без имени пользователя" in body
     assert "Подключён: ${who}" in body
+
+
+# ── Сверка плана при возврате (#133) ─────────────────────────────────────────
+
+def test_plan_refresh_blocked_by_editors_and_typed_text():
+    """Решение 3: конструктор и предпросмотры (planEditMode), сохранение в листе
+    дня и изменённый текст в нём — сверку откладывают. Форма гонки не блокирует."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "planRefreshBlocked")
+    assert "if (planEditMode) return true;" in body
+    assert "day-sheet-save').disabled" in body
+    assert "day-sheet-text').value !== dayEdit.was" in body
+
+
+def test_check_plan_fresh_guards_before_requests():
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh")
+    # сверять нечего или нельзя: вход, первая загрузка, скрытая страница, вкладки, занятость
+    assert "if (!idToken || !planLoaded || document.hidden) return;" in body
+    assert "tab !== 'today' && tab !== 'plan'" in body
+    assert "if (planCheckBusy || planRefreshBlocked()) return;" in body
+
+
+def test_check_plan_fresh_rechecks_the_guard_after_the_answers():
+    """Решение 1, шаг 6: пока шли запросы, могли открыть конструктор или начать
+    печатать — запрет проверяют и до запроса, и после ответа."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh")
+    before, after = [m.start() for m in re.finditer(r"planRefreshBlocked\(\)", body)]
+    assert before < body.index("Promise.all") < after
+
+
+def test_check_plan_fresh_requests_are_paired_and_time_limited():
+    """Решение 1, шаг 3: оба запроса в одной паре с общим тайм-аутом 10 секунд
+    и без кэша браузера; надписи «Загрузка…» нет."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    assert "fetch(API_URL + 'plans', opts),\n        fetch(API_URL + 'plan?meta=1', opts)," in body
+    assert "cache: 'no-store'" in body
+    assert "setTimeout(() => ctrl.abort(), 10000)" in body
+    assert "clearTimeout(timer)" in body
+    # надписей о ходе сверки нет: до запросов ничего не выводится
+    assert "setStatus" not in body[:body.index("Promise.all")]
+
+
+def test_check_plan_fresh_discards_stale_answers():
+    """Решение 1, шаг 5: ответ отбрасывается, если за время запроса PLANS,
+    PLAN_BASE или активный план перечитал кто-то другой; отброшенная сверка
+    сбоем не считается."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh")
+    assert "const oldPlans = PLANS, oldBase = PLAN_BASE, oldPlanId = activePlanId();" in body
+    assert "if (PLANS !== oldPlans || PLAN_BASE !== oldBase || activePlanId() !== oldPlanId) return;" in body
+    # активный план сменили между двумя чтениями — сверка тоже не применяется
+    assert "(idx.active_plan_id || null) !== (data.plan_id || null)" in body
+    assert body.index("PLANS !== oldPlans") < body.index("planRefreshBlocked()", body.index("plan?meta=1"))
+
+
+def test_check_plan_fresh_auth_error_leads_to_login():
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh")
+    assert "if (plansRes.status === 401 || planRes.status === 401) { handleAuthError(); return; }" in body
+
+
+def test_plan_loaded_gate_follows_sessions():
+    """Первую загрузку отмечает loadPlan; новый вход и выход снимают отметку —
+    сверка следующего пользователя ждёт его собственную загрузку."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "planLoaded = true;" in _fn(js, "loadPlan")
+    assert "planLoaded = false;" in _fn(js, "handleCredentialResponse")
+    assert "planLoaded = false; planCheckBusy = false;" in _fn(js, "signOut")
+
+
+def test_check_plan_fresh_applies_only_real_changes():
+    """Решение 2: изменение — другой список планов, другой активный план, другая
+    версия или другие недели; недели сравнивают и при той же версии. Без
+    изменений PLAN, PLANS и DOM не трогаются."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    apply = body[body.index("const plansList ="):]
+    assert "JSON.stringify(plansList) !== JSON.stringify(oldPlans)" in apply
+    assert "JSON.stringify(weeks) !== JSON.stringify(PLAN)" in apply
+    assert "JSON.stringify(base) !== JSON.stringify(oldBase)" in apply
+    assert "if (!changed) {" in apply
+    # без изменений состояние спокойное: сверка удалась, предупреждение снято
+    no_change = apply[apply.index("if (!changed) {"):]
+    assert no_change.index("planSynced = true;") < no_change.index("clearPlanWarning();") \
+        < no_change.index("return;")
+    # версия меньше показанной у того же плана — устаревший ответ целиком
+    assert "data.version < oldBase.version" in apply
+    assert apply.index("data.version < oldBase.version") < apply.index("if (!changed) {")
+
+
+def test_check_plan_fresh_apply_order():
+    """Решение 2: сначала PLANS и ACTIVE_PLAN, затем rememberPlan — ключ кэша
+    недель зависит от активного плана. Другой активный план — факт и погода
+    прежнего плана сбрасываются до отрисовки."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    apply = body[body.index("PLANS = plansList;"):]
+    assert apply.index("PLANS = plansList;") < apply.index("ACTIVE_PLAN = active;") \
+        < apply.index("rememberPlan(weeks, base);")
+    reset = apply.index("COMPLIANCE = null;")
+    assert reset < apply.index("renderPlanSelectors(") < apply.index("renderAll();")
+    assert apply.index("WEATHER = null;") < reset + 100   # оба сброса до отрисовки
+    assert "loadCompliance();" in apply and "loadWeather();" in apply
+    # лист дня без изменений заполняется заново; дня нет — лист закрывается
+    assert "day-sheet-text" in apply and "closeDaySheet();" in apply
+
+
+def test_check_plan_fresh_keeps_the_race_form_intact():
+    """Решение 3, форма гонки: обновить можно, поля формы не заполняя; активным
+    стал другой план — не применять вовсе, показать предупреждение."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    apply = body[body.index("const plansList ="):]
+    assert "race-form-card" in apply
+    assert "⚠ План изменился — закройте форму, чтобы его увидеть" in apply
+    warn = apply.index("⚠ План изменился")
+    assert warn < apply.index("PLANS = plansList;")
+    assert "renderPlanSelectors(card && card.style.display !== 'none')" in apply
+    # состояние после применения
+    assert "setStatus('✓ План обновлён')" in apply
+
+
+def test_plan_selectors_can_skip_the_race_form():
+    """renderPlanSelectors умеет обновить селекторы, не заполняя поля открытой
+    формы гонки, — введённое в форме не стирается."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "renderPlanSelectors")
+    assert "skipRaceForm" in body.split("\n", 1)[0]
+    assert "if (!skipRaceForm) fillRaceForm();" in body
+
+
+def test_plan_refresh_triggers():
+    """Решение 4: возврат на страницу и возврат из кэша браузера (pageshow),
+    открытие «Сегодня» и «Плана», событие online и интервал в две минуты."""
+    js = APP_JS.read_text(encoding="utf-8")
+    tab = _fn(js, "showTab")
+    assert "if(name==='today'||name==='plan')checkPlanFresh();" in tab
+    interval = _js_section(js, "setInterval(() => {\n  if (!document.hidden) { refreshCoachBadge(); checkPlanFresh(); }",
+                           "}, COACH_BADGE_MS);")
+    assert "checkPlanFresh();" in interval
+    vis = _js_section(js, "document.addEventListener('visibilitychange', () => {", "});")
+    assert "checkPlanFresh();" in vis
+    pageshow = _js_section(js.replace("\r\n", "\n"), "window.addEventListener('pageshow'", "});")
+    assert "event.persisted" in pageshow and "checkPlanFresh();" in pageshow
+    assert "window.addEventListener('online', checkPlanFresh);" in js
+
+
+def test_day_sheet_blocks_the_check_while_text_differs_and_rechecks_on_close():
+    """Решение 3: изменённый текст в листе дня — сверки нет; лист закрыли —
+    план сверяется снова. Текст сравнивают без trim: набранный пробел тоже ввод."""
+    js = APP_JS.read_text(encoding="utf-8")
+    blocked = _fn(js, "planRefreshBlocked")
+    assert blocked.index("day-sheet-save').disabled") < blocked.index("day-sheet-text').value !== dayEdit.was")
+    assert "checkPlanFresh();" in _fn(js, "closeDaySheet")
+    # сохранение идёт — кнопка выключена, и это тоже запрет (решение 3)
+    assert "day-sheet-save').disabled" in blocked
+
+
+def test_plan_check_resumes_after_closing_editors_and_the_race_form():
+    """Решение 3: закрыли конструктор, предпросмотр файла или черновика и форму
+    гонки — план сверяется снова; открытыми — не трогается (planEditMode)."""
+    js = APP_JS.read_text(encoding="utf-8")
+    cancel = _fn(js, "cancelPlanEdit")
+    assert cancel.index("planEditMode = false;") < cancel.index("checkPlanFresh();")
+    finish = _fn(js, "finishImport")
+    assert finish.index("planEditMode = false;") < finish.index("checkPlanFresh();")
+    form = _fn(js, "toggleRaceForm")
+    assert form.index("card.style.display = 'none';") < form.index("checkPlanFresh();")
+
+
+def test_plan_sync_status_is_honest_about_the_plan():
+    """Решение 5: планSynced ставят loadPlan (успех и catch) и checkPlanFresh;
+    «✓ Синхронизировано с GCS» идёт через общую функцию, сбой плана виден и не
+    затирает несохранённую пробежку, успех снимает только предупреждение о плане."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "let planSynced = null;" in js
+    load = _fn(js, "loadPlan")
+    assert "planSynced = true;" in load and "clearPlanWarning();" in load
+    assert "planSynced = false;" in load and "setPlanFailedStatus();" in load
+    check = _fn(js, "checkPlanFresh")
+    assert check.count("planSynced = true;") == 2      # без изменений и с применением
+    assert check.count("planSynced = false;") == 2     # ошибка запроса и не-ok ответ
+    runs = _fn(js, "loadRunsFromCloud")
+    assert "setSyncStatus();" in runs and "✓ Синхронизировано" not in runs
+    sync = _fn(js, "setSyncStatus")
+    assert "planSynced === false" in sync and "PLAN_STALE_STATUS" in sync
+    fail = _fn(js, "setPlanFailedStatus")
+    assert "Сохранено|Скрыто" in fail                  # несохранённая пробежка важнее
+    clear = _fn(js, "clearPlanWarning")
+    assert "el.textContent === PLAN_STALE_STATUS" in clear
+    plans = _fn(js, "loadPlans")
+    assert "return false;" in plans and "return ok;" in plans
+    # выход сбрасывает состояние: следующему пользователю — своя сверка
+    assert "planSynced = null;" in _fn(js, "signOut")
+
+
+def test_plan_refresh_renders_the_new_day_first():
+    """Решение 6: страница пережила полночь — «Сегодня» показывает новый день
+    даже без сети; план/факт, погода и нагрузка запрашиваются заново. Проверка
+    идёт до условий про сеть, но после запретов решения 3."""
+    js = APP_JS.read_text(encoding="utf-8")
+    check = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    assert "let todayRendered = null;" in js
+    assert "todayRendered = today;" in _fn(js, "renderToday")
+    day_at = check.index("if (todayRendered && todayRendered !== localIso(new Date())) {")
+    day = check[day_at:check.index("// Шаг 2")]
+    for call in ("renderAll();", "loadCompliance();", "loadWeather();", "loadTrainingLoad();"):
+        assert call in day, call
+    assert check.index("planRefreshBlocked()) return;") < day_at < check.index("Promise.all")
+
+
+def test_plan_refresh_is_described_in_the_help():
+    """Раздел «Планы» рядом с «План успели изменить»: план обновляется сам при
+    возврате и открытии вкладки, что значит «⚠ План не обновлён» и что
+    перенесённую в часы тренировку меняют вручную."""
+    text = re.sub(r"<[^>]+>", " ", _help_html())
+    at = text.index("План обновляется сам")
+    fresh = text[at:text.index("Пробежки и старты", at)]   # первое вхождение — в оглавлении
+    for phrase in ("возвращаетесь на страницу", "«Сегодня» или «План»", "раз в две минуты",
+                   "✓ План обновлён", "⚠ План не обновлён — показан сохранённый",
+                   "в часах вручную"):
+        assert phrase in fresh, phrase
+    # положение — сразу после «План успели изменить», в том же разделе
+    stale = text.index("«План успели изменить»")
+    assert stale < at
+    # обращение на «вы», не на «ты»
+    assert "ты " not in fresh and " Ты " not in fresh
