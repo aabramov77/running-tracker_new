@@ -13,11 +13,12 @@ import json
 import logging
 import re
 import secrets as secrets_mod
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
-from compliance import (DEFAULT as UNDATED, anchor_source, planned_for_date, to_date,
-                        week_days, week_window)
+from compliance import (DEFAULT as UNDATED, anchor_source, parse_planned_day, planned_for_date,
+                        to_date, week_days, week_window)
 from config import AI_PLAN_CHUNK_WEEKS, AI_PLAN_PARALLEL
 from domain import (MEMORY_FACTS_MAX, MEMORY_KIND_LABELS, MEMORY_OPS_MAX, MEMORY_TEXT_MAX,
                     TYPE_LABELS)
@@ -410,7 +411,7 @@ def ai_focus_run_ids(thread, messages, run_id=None, window=AI_FOCUS_WINDOW):
     return ids[-AI_FOCUS_RUNS_MAX:]
 
 
-def build_run_focus(bucket, sub, run, ctx):
+def build_run_focus(bucket, sub, run, ctx, runs_per_day=None):
     """Подробные данные одной пробежки для разбора (форматирует llm_prompt)."""
     focus = {"run": run_for_model(run), "laps": [], "hr_drift_pct": None, "half_paces": None,
              "zones": [], "zones_manual": False,
@@ -453,6 +454,15 @@ def build_run_focus(bucket, sub, run, ctx):
         focus["planned"] = {"week": idx + 1, "day": field, "text": text,
                             "phase": weeks[idx].get("type"),
                             "accent": weeks[idx].get("accent", "")}
+        day = parse_planned_day(text)
+        recent = ctx.get("last_runs") or []
+        # На границе последних 14 вторая пробежка дня может остаться за окном.
+        count = (runs_per_day[run["date"]] if runs_per_day is not None else
+                 sum(r.get("date") == run["date"] for r in recent))
+        if (day["exact"] and day["km"] and not run.get("indoor")
+                and any(r.get("id") == run.get("id") for r in recent)
+                and count == 1):
+            focus["planned"]["km"] = day["km"]
     return focus
 
 
@@ -803,11 +813,15 @@ def build_ai_turn(bucket, sub, thread, messages, run=None, garmin_ok=True):
     ctx = build_llm_context(bucket, sub, garmin_ok=garmin_ok)
     if not garmin_ok:
         messages = without_garmin_replies(messages)
-    all_runs, _ = garmin_filtered_runs(read_runs(bucket, sub), garmin_ok)
-    own = {r.get("id"): r for r in all_runs if not r.get("deleted", False)}
+    active = [r for r in read_runs(bucket, sub) if not r.get("deleted")]
+    # Скрытая пробежка исключает сравнение с объёмом дня. Сам счётчик
+    # остаётся на сервере, в контекст и фокус попадают только разрешённые данные.
+    runs_per_day = Counter(r.get("date") for r in active)
+    visible, _ = garmin_filtered_runs(active, garmin_ok)
+    own = {r.get("id"): r for r in visible}
     focus_ids = [rid for rid in ai_focus_run_ids(thread, messages, run and run["id"])
                  if rid in own]       # скрытая после разбора пробежка выпадает молча
-    blocks = [format_run_focus(build_run_focus(bucket, sub, own[rid], ctx))
+    blocks = [format_run_focus(build_run_focus(bucket, sub, own[rid], ctx, runs_per_day))
               for rid in focus_ids]
     memory, memory_version = read_ai_memory(bucket, sub)
     summary = latest_thread_summary(messages)

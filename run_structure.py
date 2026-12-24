@@ -78,6 +78,10 @@ def planned_reps(text):
     return dict(count=int(match[1]), pace=pace, hr=hr)
 
 
+PACE_TOLERANCE_SEC = 5
+HR_TOLERANCE_BPM = 3
+
+
 def deviation(value, goal, metric):
     if not goal or value is None:
         return ""
@@ -86,9 +90,13 @@ def deviation(value, goal, metric):
         return "в цели"
     if metric == "pace":
         direction, unit = ("быстрее" if value < low else "медленнее"), "с/км"
+        tolerance = PACE_TOLERANCE_SEC
     else:
         direction, unit = ("ниже" if value < low else "выше"), "уд/мин"
-    return f"{direction} цели на {max(low-value, value-high)} {unit}"
+        tolerance = HR_TOLERANCE_BPM
+    delta = max(low - value, value - high)
+    prefix = "в допуске: " if delta <= tolerance else ""
+    return f"{prefix}{direction} цели на {delta} {unit}"
 
 
 def guess_type(details, date, dist, long_run_day, recent_runs):

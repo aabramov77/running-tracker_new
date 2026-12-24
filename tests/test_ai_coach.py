@@ -4,6 +4,7 @@
 проверяется то, что уходит провайдеру и что остаётся в хранилище после хода.
 """
 import json
+from collections import Counter
 
 import pytest
 
@@ -635,6 +636,72 @@ def test_run_block_puts_plan_laps_and_derived_figures_together(storage_module):
     assert "Время в пульсовых зонах (макс. пульс 190): Z1 восстановление — 0.3 мин (25%)" in text
 
 
+@pytest.mark.parametrize("cell,dist,expected", [
+    ("10 км легко", 10.4, "план 10 км, факт 10,4 км (+4 %, в допуске)"),
+    ("10 км легко", 13, "план 10 км, факт 13 км (+30 %)"),
+    ("5 км легко", 4, "план 5 км, факт 4 км (-20 %, в допуске)"),
+    ("15 км легко", 16.5, "план 15 км, факт 16,5 км (+10 %, в допуске)"),
+    ("15 км легко", 13, "план 15 км, факт 13 км (-13 %)"),
+    ("6 км легко + 4×20 с", 7.4, None),
+    ("10–12 км легко", 13, None),
+    ("40 мин легко", 7, None),
+])
+def test_day_volume(ai_coach_store_module, fake_bucket, cell, dist, expected):
+    import llm_prompt
+    run = dict(id=1, plan_id="a", date="2027-03-08", dist=dist)
+    ctx = dict(plan_id="a", plan_start=run["date"], plan_weeks=[dict(mon=cell)], last_runs=[run])
+    focus = ai_coach_store_module.build_run_focus(fake_bucket, SUB, run, ctx)
+    lines = llm_prompt.format_run_focus(focus).splitlines()
+    if expected:
+        pos = next(i for i, line in enumerate(lines) if line.startswith("По плану"))
+        assert lines[pos + 1] == "Объём дня: " + expected
+    else:
+        assert not any(line.startswith("Объём дня:") for line in lines)
+
+
+@pytest.mark.parametrize("case", ["treadmill", "other", "unplanned", "old", "split", "boundary"])
+def test_no_day_volume(ai_coach_store_module, fake_bucket, case):
+    import llm_prompt
+    run = dict(id=1, plan_id="a", date="2027-03-08", dist=8)
+    other = dict(run, id=2, dist=6)
+    later = [dict(id=i, date="2027-03-09") for i in range(3, 17)]
+    if case in ("treadmill", "other"):
+        run["indoor"] = case
+    if case == "unplanned":
+        run["plan_id"] = None
+    active = {"old": later + [run], "split": [run, other],
+              "boundary": later[:13] + [run, other]}.get(case, [run])
+    ctx = dict(plan_id="a", plan_start=run["date"], plan_weeks=[dict(mon="14 км легко")],
+               last_runs=active[:14])
+    for selected in ([run, other] if case in ("split", "boundary") else [run]):
+        counts = Counter(r["date"] for r in active)
+        focus = ai_coach_store_module.build_run_focus(fake_bucket, SUB, selected, ctx, counts)
+        assert "Объём дня:" not in llm_prompt.format_run_focus(focus)
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_day_volume_with_filtered_garmin_run(storage_module, ai_coach_store_module,
+                                             fake_bucket, deleted):
+    day = "2027-03-08"
+    plan = storage_module.create_plan(fake_bucket, SUB, {"plan_start": day})
+    storage_module.save_plan_weeks(fake_bucket, SUB, plan["id"], [
+        dict(w=1, start="08.03.2027", mon="10 км легко")])
+    manual = dict(id=1, plan_id=plan["id"], date=day, dist=5, type="easy")
+    hidden = dict(manual, id=2, source="garmin", dist=5.2, deleted=deleted,
+                  notes="Закрытая заметка с часов")
+    put_json(fake_bucket, f"users/{SUB}/runs.json", [manual, hidden])
+    turn = ai_coach_store_module.build_ai_turn(fake_bucket, SUB, {"run_id": 1}, [],
+                                               garmin_ok=False)
+    assert "«10 км легко»" in turn["system"]
+    assert [r["id"] for r in turn["ctx"]["last_runs"]] == [1]
+    assert turn["focus_run_ids"] == [1] and not turn["garmin_data"]
+    assert hidden["notes"] not in turn["system"] and "5.2 км" not in turn["system"]
+    if deleted:
+        assert "Объём дня: план 10 км, факт 5 км (-50 %)" in turn["system"]
+    else:
+        assert "Объём дня:" not in turn["system"]
+
+
 @pytest.mark.parametrize("kind,sport", [("interval", 0), ("strides", 0), ("treadmill", 1),
                                         ("interval", 45)])
 def test_watch_focus(ai_coach_store_module, fake_bucket, fit_module, kind, sport):
@@ -664,7 +731,14 @@ def test_watch_focus(ai_coach_store_module, fake_bucket, fit_module, kind, sport
             assert "В помещении" in text and "полотна" not in text
     else:
         assert "повторов 4 из 4" in text and "по кругам 4:30 → 4:40" in text
-        assert text.count("быстрее цели на 3 с/км") == text.count("в цели") == 4
+        assert text.count("темп 4:35/км (в допуске: быстрее цели на 3 с/км)") == 4
+        assert text.count("пульс 167/175 (в цели)") == 4
+        for lap in focus["laps"]:
+            if lap.get("role") == "work":
+                lap.update(duration_sec=266 * lap["dist_km"], avg_hr=173)
+        fast = llm_prompt.format_run_focus(focus)
+        assert fast.count("темп 4:26/км (быстрее цели на 12 с/км)") == 4
+        assert fast.count("выше цели на 5 уд/мин") == 4 and "в допуске" not in fast
         for cell in ("4×2 км, пауза 2:30", "2×2 км по 5:33–5:36 / 2 мин + 4×200 м"):
             focus["planned"]["text"] = cell
             text = llm_prompt.format_run_focus(focus)
@@ -1169,6 +1243,34 @@ def test_instructions_carry_the_coaching_rules_with_either_format(storage_module
             assert rule in text, rule
 
 
+@pytest.mark.parametrize("with_proposals", [True, False])
+def test_review_rules(with_proposals):
+    import llm_prompt
+    text = llm_prompt.coach_chat_instructions(with_proposals)
+    for rule in ("выполнена ли задача дня", "по пульсу и усилию",
+                 "«В допуске» в данных значит «выполнено»", "5 с/км", "3 удара", "10% по объёму",
+                 "Проблему называй, только если она есть", "нагрузка растёт несколько недель",
+                 "свяжи её с целью", "назови расхождение", "так ли было задумано",
+                 "План, который остаётся прежним, не пересказывай", "не больше одного за ответ",
+                 "в прошлых разборах или это есть в памяти", "не говорил — спроси один раз",
+                 "пересмотри вывод", "Нового факта нет — перепроверь", "промежуточный вариант",
+                 "Решает спортсмен", "Обычно до 1200 знаков"):
+        assert rule in text, rule
+    for rule in ("Сам предлагай правки только при явном риске", "вместе со вторым признаком",
+                 "один признак — не повод для правок", "сначала спроси, правки не предлагай",
+                 "сначала убирай интенсивность", "объём недели до и после правок"):
+        assert (rule in text) == with_proposals, rule
+    assert "для ближайших 3–7 дней" not in text and "пропущена ключевая тренировка" not in text
+
+
+def test_review_instruction_boundaries():
+    import llm_prompt
+    assert len(llm_prompt.coach_chat_instructions(True)) <= 11300
+    builder = llm_prompt.plan_builder_instructions()
+    assert "не говорил — спроси один раз" in builder
+    assert "Когда спортсмен не согласен" not in builder and "Обычно до 1200" not in builder
+
+
 def test_data_block_orders_context_plan_window_and_chosen_runs(storage_module):
     import llm_prompt
     data = llm_prompt.coach_chat_data("КОНТЕКСТ", ["БЛОК-1", "БЛОК-2"], "ОКНО ПЛАНА")
@@ -1588,6 +1690,36 @@ def test_load_block_states_lower_bounds_and_missing_history(storage_module):
     assert "по 3 пробежкам с файлом часов пока оценка по средним" in text
     assert "2026-09-01" not in text                          # только 4 полные недели и текущая
     assert len(lines) <= 10
+
+
+@pytest.mark.parametrize("values,expected", [
+    ([240, 262, 285, 310], "3 недели подряд: 240 → 262 → 285 → 310 (+29 %)"),
+    ([270, 240, 262, 285], "2 недели подряд: 240 → 262 → 285 (+19 %)"),
+    ([240, 262, 285, 210], None),
+    ([180, 200, 210, 250], None),  # ровно 5 %
+    ([240, 230, 220, 260], None),  # второй рост только на неполной неделе
+    ([240, 262, None, 310], None),
+    ([240, 262, 0, 310], None),
+])
+@pytest.mark.parametrize("external", [True, False])
+def test_load_growth(values, expected, external):
+    import llm_prompt
+    load = _load()
+    if not external:
+        load["external"]["method"] = None
+        load["rolling"]["ext"] = None
+    for week, value in zip(load["weeks"], [190, *values, 500]):
+        axis = _axis(value) if value is not None else None
+        week["ext"] = axis if external else None
+        week["int"] = _axis(300) if external else axis
+    text = "\n".join(llm_prompt.format_load_block(load))
+    if expected:
+        label = "rTSS" if external else "TRIMP"
+        assert f"{label} растёт {expected}" in text
+        assert text.index("текущая, неполная") < text.index("растёт") < text.index("последние 7 дней")
+        load["weeks"][-3]["ext" if external else "int"]["unknown"] = 1
+        text = "\n".join(llm_prompt.format_load_block(load))
+    assert "растёт" not in text
 
 
 def test_load_block_says_which_axis_is_unavailable(storage_module):
