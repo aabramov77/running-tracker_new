@@ -546,6 +546,7 @@ python -m pytest -q     # 1269 тестов
 
 - Тесты не требуют доступа к GCP: `tests/conftest.py` подменяет
   google-cloud-модули и даёт in-memory `FakeBucket`.
+- [Контрольные разборы ИИ-тренера](docs/coach-eval/README.md): сравнение инструкций и моделей на вымышленных тренировках.
 - Хук `.githooks/post-commit` прогоняет pytest после каждого коммита.
 - Для ручного глубокого прогона есть субагент `deep-tester`
   (`.claude/agents/deep-tester.md`).

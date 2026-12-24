@@ -45,11 +45,26 @@ def test_goal(text, expected):
     assert planned_reps(text) == (dict(zip(("count","pace","hr"), expected)) if expected else None)
 
 
-def test_deviation():
-    assert deviation(278, (278,282), "pace") == "в цели"
-    assert deviation(275, (278,282), "pace") == "быстрее цели на 3 с/км"
-    assert deviation(283, (278,282), "pace") == "медленнее цели на 1 с/км"
-    assert deviation(170, (162,168), "hr") == "выше цели на 2 уд/мин"
+@pytest.mark.parametrize("value,expected", [
+    (278, "в цели"), (280, "в цели"), (282, "в цели"),
+    (277, "в допуске: быстрее цели на 1 с/км"),
+    (273, "в допуске: быстрее цели на 5 с/км"),
+    (272, "быстрее цели на 6 с/км"),
+    (283, "в допуске: медленнее цели на 1 с/км"),
+    (287, "в допуске: медленнее цели на 5 с/км"),
+    (288, "медленнее цели на 6 с/км"),
+])
+def test_pace_deviation(value, expected):
+    assert deviation(value, (278, 282), "pace") == expected
+
+
+@pytest.mark.parametrize("value,expected", [
+    (165, "в цели"),
+    (159, "в допуске: ниже цели на 3 уд/мин"), (158, "ниже цели на 4 уд/мин"),
+    (171, "в допуске: выше цели на 3 уд/мин"), (172, "выше цели на 4 уд/мин"),
+])
+def test_hr_deviation(value, expected):
+    assert deviation(value, (162, 168), "hr") == expected
 
 
 def test_long_run():
