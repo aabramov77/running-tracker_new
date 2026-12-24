@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'unsafe-inline'; frame-src 'self'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Макет B — короткий лист и экран переноса (#134, #132)</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../../../style.css">
+<style>
+/* ═══ Новое: это добавится в style.css ═══ */
+
+/* Лист дня: шапка и кнопка на месте, прокручивается середина */
+.day-sheet { display: flex; flex-direction: column; overflow: hidden; font-size: 14px; }
+.day-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex: none; }
+.day-date { font-size: 14px; color: var(--text-muted); }
+.day-x { min-width: 36px; min-height: 36px; font-size: 16px; }
+.day-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 0 -20px; padding: 4px 20px 12px; }
+.day-foot { flex: none; display: flex; gap: 8px; flex-wrap: wrap; margin: 0 -20px; padding: 12px 20px 0; border-top: 1px solid var(--border); }
+.day-foot .btn-sm { min-height: 36px; font-size: 14px; }
+.day-text { margin: 4px 0 0; font-size: 20px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.day-text.long { font-size: 16px; line-height: 1.45; }
+.day-sheet .kind { font-size: 12px; padding: 2px 8px; }
+.day-fact { margin-top: 8px; }
+.day-fact b { font-family: 'DM Mono', monospace; font-weight: 500; }
+.day-note { margin-top: 8px; color: var(--text-muted); }
+.day-sheet .ai-state { margin: 12px 0 0; }
+.day-sheet .wx-detail { margin: 12px 0 0; }
+.day-edit { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; margin: 0 -20px; padding: 8px 20px 4px; }
+.day-edit > * { flex: none; }
+.day-edit textarea { border: 1px solid var(--text-muted); }
+.day-edit textarea::placeholder { color: var(--text-muted); opacity: 1; }
+.day-edit .hint { margin: 0; }
+.day-edit .ai-state { margin: 0; }
+.day-edit-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.day-sheet .btn-primary { background: var(--c-action); }
+
+/* Строка-вход: на листе дня и на «Сегодня» */
+.gm-open { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 56px; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--text-muted); border-radius: 12px; background: var(--bg-card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.gm-open b { display: block; font-weight: 600; }
+.gm-open small { display: block; font-size: 13px; }
+
+/* Экран переноса: поле редактора Garmin — строка */
+.gx-back { min-height: 36px; padding: 0 8px 0 0; border: none; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.gx-title { font-size: 16px; font-weight: 600; }
+.gx-src { margin-top: 4px; color: var(--text-muted); overflow-wrap: anywhere; }
+.gm-ask { margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: var(--bg-metric); font-size: 13px; }
+.gx-steps, .gx-steps ol { list-style: none; display: grid; gap: 8px; }
+.gx-steps { margin-top: 12px; }
+.gx-step { padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.gx-step:has(:checked) { background: var(--bg-metric); }
+.gx-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.gx-name { font-size: 16px; font-weight: 600; }
+.gx-done { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.gx-done input { width: 20px; height: 20px; accent-color: var(--c-action); }
+.gx-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px; padding: 6px 0; border-top: 1px solid var(--border); }
+.gx-row > span:first-child { color: var(--text-muted); }
+.gx-row b { font-weight: 500; text-align: right; }
+.gx-rep { padding: 10px 0 0 10px; border-left: 3px solid var(--text-muted); }
+.gx-rep ol { margin-top: 8px; }
+.gm-none { padding: 0 8px; border: 1px dashed var(--text-muted); border-radius: 20px; font-size: 13px; }
+.gm-note { margin-top: 4px; font-size: 13px; }
+.gm-tip { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: var(--k-long-bg); color: var(--k-long-fg); font-size: 13px; line-height: 1.4; }
+.gm-tip b { font-weight: 600; }
+.gm-how { margin-top: 12px; font-size: 13px; color: var(--text-muted); }
+.gm-opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.gm-opt { min-height: 36px; padding: 6px 14px; border: 1px solid var(--text-muted); border-radius: 8px; background: var(--bg-card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.gm-opt[aria-pressed="true"] { border: 2px solid var(--text); font-weight: 600; }
+.gm-opt[aria-pressed="true"]::before { content: '✓ '; }
+
+/* Фокус виден везде, где новое */
+.day-sheet :is(button, textarea, input, a, .day-scroll):focus-visible, .gm-open:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.day-sheet .day-scroll:focus-visible { outline-offset: -2px; }
+.today-hero .gm-open:focus-visible { outline-color: var(--c-accent-dark); }
+
+/* Тёмная тема: нынешний приглушённый даёт 4,31 и 3,88 — внутри листа он светлее */
+@media (prefers-color-scheme: dark) { .day-sheet { --text-muted: #a8a69e; } }
+
+@media (max-width: 600px) {
+  .day-x { min-width: 44px; min-height: 44px; }
+  .gx-back { min-height: 44px; }
+  .day-foot .btn-sm, .day-edit .btn-sm { flex: 1 1 auto; min-height: 44px; font-size: 14px; }
+  .day-edit .btn-primary { flex: 1 1 auto; }
+  .gm-opt, .gx-done { min-height: 44px; }
+  /* День недели — кнопка: открывается с клавиатуры */
+  button.pw-day { width: calc(100% + 16px); border: 0; border-bottom: 0.5px solid var(--border); background: none; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+  button.pw-day:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+  button.pw-day .pw-wx { display: block; }
+}
+</style>
+<style>
+/* Только макет: в приложение не идёт */
+[hidden] { display: none !important; }
+.mk-kb { display: none; }
+@media (max-width: 600px) {
+  body.kb .mk-kb { position: fixed; left: 0; right: 0; bottom: 0; height: 336px; z-index: 120; display: flex; align-items: center; justify-content: center; background: #5f5f5b; color: #fff; }
+  body.kb .run-detail-overlay { bottom: 336px; }
+  body.kb .run-detail-card { max-height: calc(100% - 8px); }
+}
+</style>
+</head>
+<body data-tab="plan">
+<div class="app">
+  <header class="header">
+    <div>
+      <h1>Демо-полумарафон</h1>
+      <p class="subtitle">✓ Синхронизировано с GCS</p>
+      <p id="header-subtitle" class="subtitle">Цель: 1:45:00 · план 14 недель · Анна Демидова</p>
+    </div>
+    <button class="btn-sm" id="signout-btn" style="font-size:11px">Выйти</button>
+  </header>
+  <nav class="nav">
+    <button class="nav-btn active">План</button><button class="nav-btn">+ Пробежка</button><button class="nav-btn">Журнал</button><button class="nav-btn">Аналитика</button><button class="nav-btn">🤖 ИИ-тренер</button><button class="nav-btn">🏅 Старты</button><button class="nav-btn">📰 Новости</button><button class="nav-btn">👤 Профиль</button><button class="nav-btn">❓ Справка</button>
+  </nav>
+
+  <!-- «Сегодня» (телефон) -->
+  <div class="tab" id="tab-today">
+    <div class="card today-hero">
+      <div class="today-when">чт, 24 декабря · неделя 6 из 14</div>
+      <div class="today-title">9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка</div>
+      <div class="wx-detail"><div class="wx-head">☁ Пасмурно · в 18:00 −3° <span>(ощущается −7°)</span></div><div class="wx-venue">🏃 На улице</div></div>
+      <button class="gm-open" data-go="full+steps"><span><b>Как настроить в Garmin</b><small>Этапы по порядку</small></span><span aria-hidden="true">›</span></button>
+      <div class="today-actions"><button class="btn-primary">Записать</button><button class="btn-sm">Спросить ИИ</button></div>
+    </div>
+    <div class="card"><div class="week-header"><div class="card-title" style="margin:0">Неделя</div><div class="pw-km">6.2 / ≥34 км</div></div>
+      <div class="week-strip"><div class="ws-day done"><span class="ws-dot">✓</span>Пн</div><div class="ws-day rest"><span class="ws-dot"></span>Вт</div><div class="ws-day rest"><span class="ws-dot"></span>Ср</div><div class="ws-day today"><span class="ws-dot"></span>Чт</div><div class="ws-day"><span class="ws-dot"></span>Пт</div><div class="ws-day rest"><span class="ws-dot"></span>Сб</div><div class="ws-day"><span class="ws-dot"></span>Вс</div></div></div>
+  </div>
+
+  <!-- «План» -->
+  <div class="tab active" id="tab-plan">
+    <div class="card">
+      <div class="plan-top"><div class="plan-title-wrap"><h2 class="plan-title">Демо-полумарафон</h2><div class="plan-subtitle">Полумарафон 21 февраля · цель 1:45:00</div></div><div class="plan-actions"><button class="btn-sm plan-new-btn">+ Новый план</button><button class="btn-sm plan-menu-btn" aria-label="Действия с планом">⋯</button></div></div>
+      <div class="plan-stats"><span class="plan-stat">Неделя <b>6</b> из 14</span><span class="plan-stat">До старта <b>59</b> дней</span></div>
+      <div class="plan-week">
+        <div data-week="6">
+          <div class="pw-head"><button class="btn-sm" aria-label="Предыдущая неделя">‹</button><div class="pw-title">Неделя 6 <span>из 14</span><div class="pw-dates">21.12 – 27.12</div></div><button class="btn-sm" aria-label="Следующая неделя">›</button></div>
+          <div class="pw-days">
+            <button class="pw-day" data-go="done"><span class="pw-dow">Пн<span>21.12</span></span><span class="pw-text"><span class="kind kind-easy">Лёгкий</span>6 км лёгкий</span><span class="pw-fact"><span class="pd-fact pd-done">✓ 6.2</span></span></button>
+            <button class="pw-day" data-go="rest"><span class="pw-dow">Вт<span>22.12</span></span><span class="pw-text">отдых</span></button>
+            <button class="pw-day" data-go="empty"><span class="pw-dow">Ср<span>23.12</span></span><span class="pw-text"><span class="pw-rest">—</span></span></button>
+            <button class="pw-day today" data-go="full"><span class="pw-dow">Чт<span>24.12</span></span><span class="pw-text"><span class="kind js-kind">Интервалы</span><span class="js-thu"></span></span></button>
+            <button class="pw-day" data-go="easy"><span class="pw-dow">Пт<span>25.12</span></span><span class="pw-text"><span class="kind kind-easy">Лёгкий</span>5 км восстановительный<span class="pw-wx">☁ −3° · 🏃 На улице</span></span></button>
+            <button class="pw-day" data-go="rest"><span class="pw-dow">Сб<span>26.12</span></span><span class="pw-text">отдых</span></button>
+            <button class="pw-day" data-go="range"><span class="pw-dow">Вс<span>27.12</span></span><span class="pw-text"><span class="kind kind-long">Длительная</span>14–16 км длительная<span class="pw-wx">☁ −3° · 🏃 На улице</span></span></button>
+          </div>
+        </div>
+        <div data-week="7">
+          <div class="pw-head"><button class="btn-sm" aria-label="Предыдущая неделя">‹</button><div class="pw-title">Неделя 7 <span>из 14</span><div class="pw-dates">28.12 – 03.01</div></div><button class="btn-sm" aria-label="Следующая неделя">›</button></div>
+          <div class="pw-days">
+            <button class="pw-day" data-go="easy"><span class="pw-dow">Пн<span>28.12</span></span><span class="pw-text"><span class="kind kind-easy">Лёгкий</span>6 км лёгкий</span></button>
+            <button class="pw-day" data-go="rest"><span class="pw-dow">Вт<span>29.12</span></span><span class="pw-text">отдых</span></button>
+            <button class="pw-day" data-go="gaps"><span class="pw-dow">Ср<span>30.12</span></span><span class="pw-text"><span class="kind kind-intervals">Интервалы</span>Интервалы 6×800 м</span></button>
+            <button class="pw-day" data-go="rest"><span class="pw-dow">Чт<span>31.12</span></span><span class="pw-text">отдых</span></button>
+            <button class="pw-day" data-go="variant"><span class="pw-dow">Пт<span>01.01</span></span><span class="pw-text"><span class="kind kind-easy">Лёгкий</span>40 мин легко (Б: 3×3 км в темпе)</span></button>
+            <button class="pw-day" data-go="rest"><span class="pw-dow">Сб<span>02.01</span></span><span class="pw-text">отдых</span></button>
+            <button class="pw-day" data-go="long"><span class="pw-dow">Вс<span>03.01</span></span><span class="pw-text"><span class="kind kind-long">Длительная</span>16 км длительная: первые 8 км спокойно, пульс до 145, затем 2×2 км…</span></button>
+          </div>
+        </div>
+      </div>
+      <div class="plan-table-wrap"><table class="plan">
+        <thead><tr><th class="pc-week">Неделя</th><th class="pc-phase">Фаза</th><th class="pc-km">Км</th><th>Пн</th><th>Вт</th><th>Ср</th><th>Чт</th><th>Пт</th><th>Сб</th><th>Вс</th></tr></thead>
+        <tbody>
+          <tr class="pt-past"><td colspan="10"><button class="pt-past-btn" aria-expanded="false"><span class="pt-chev" aria-hidden="true">›</span><span class="pt-what">Недели 1–5 пройдены</span><span class="pt-km">141 из 148 км · 95%</span><span class="pt-act">Показать</span></button></td></tr>
+          <tr class="current-week"><td class="pc-week"><div class="wk-n">6</div><div class="wk-dates">21.12–27.12</div><span class="wk-now">сейчас</span></td><td class="pc-phase"><span class="badge badge-dev">Развитие</span></td><td class="pc-km"><div class="km-main">6.2</div><div class="km-sub">из ≥34</div></td>
+            <td class="pd-cell"><button class="pd" data-go="done"><span class="kind kind-easy">Лёгкий</span><span class="pd-text">6 км лёгкий</span><span class="pd-fact pd-done">✓ 6.2</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="rest"><span class="pd-text pd-rest">отдых</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="empty"><span class="pd-text pd-rest">отдых</span></button></td>
+            <td class="pd-cell"><button class="pd today" data-go="full"><span class="kind js-kind">Интервалы</span><span class="pd-text js-thu"></span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="easy"><span class="kind kind-easy">Лёгкий</span><span class="pd-text">5 км восстановительный</span><span class="pd-wx">☁ −3°</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="rest"><span class="pd-text pd-rest">отдых</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="range"><span class="kind kind-long">Длительная</span><span class="pd-text">14–16 км длительная</span><span class="pd-wx">☁ −3°</span></button></td></tr>
+          <tr><td class="pc-week"><div class="wk-n">7</div><div class="wk-dates">28.12–03.01</div></td><td class="pc-phase"><span class="badge badge-dev">Развитие</span></td><td class="pc-km"><div class="km-main">≥22</div><div class="km-sub">по плану</div></td>
+            <td class="pd-cell"><button class="pd" data-go="easy"><span class="kind kind-easy">Лёгкий</span><span class="pd-text">6 км лёгкий</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="rest"><span class="pd-text pd-rest">отдых</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="gaps"><span class="kind kind-intervals">Интервалы</span><span class="pd-text">Интервалы 6×800 м</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="rest"><span class="pd-text pd-rest">отдых</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="variant"><span class="kind kind-easy">Лёгкий</span><span class="pd-text">40 мин легко (Б: 3×3 км в темпе)</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="rest"><span class="pd-text pd-rest">отдых</span></button></td>
+            <td class="pd-cell"><button class="pd" data-go="long"><span class="kind kind-long">Длительная</span><span class="pd-text">16 км длительная: 8 км спокойно, 2×2 км…</span></button></td></tr>
+        </tbody></table></div>
+    </div>
+  </div>
+</div>
+<nav class="tabbar">
+  <button class="tabbar-btn" id="tb-today" data-go="today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>Сегодня</button>
+  <button class="tabbar-btn" id="tb-plan" data-go="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>План</button>
+  <button class="tabbar-btn tabbar-add" aria-label="Новая запись"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></button>
+  <button class="tabbar-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Прогресс</button>
+  <button class="tabbar-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Ещё</button>
+</nav>
+
+<!-- ═══ Лист дня ═══ -->
+<div id="day-sheet" class="run-detail-overlay">
+  <div class="run-detail-card day-sheet" role="dialog" aria-modal="true" aria-labelledby="day-title">
+    <div class="day-head">
+      <button class="gx-back" id="back" data-level="steps">‹ День</button>
+      <div class="day-date" id="day-title"><span data-in="edit saving stale save-error">Правка: </span><span data-in="done">Пн, 21 декабря · неделя 6</span><span data-in="rest">Вт, 22 декабря · неделя 6</span><span data-in="empty">Ср, 23 декабря · неделя 6</span><span data-in="full updated saved edit saving stale save-error">Чт, 24 декабря · неделя 6</span><span data-in="easy">Пт, 25 декабря · неделя 6</span><span data-in="range range-picked">Вс, 27 декабря · неделя 6</span><span data-in="gaps">Ср, 30 декабря · неделя 7</span><span data-in="variant variant-picked">Пт, 1 января · неделя 7</span><span data-in="long">Вс, 3 января · неделя 7</span></div>
+      <button class="btn-sm day-x" data-go="plan" aria-label="Закрыть">✕</button>
+    </div>
+
+    <!-- Уровень 1: что бежать -->
+    <div class="day-scroll" tabindex="0" role="region" aria-labelledby="day-title" data-level="day">
+      <span class="kind kind-intervals" data-in="full gaps">Интервалы</span><span class="kind kind-easy" data-in="easy updated saved done variant variant-picked">Лёгкий</span><span class="kind kind-long" data-in="range range-picked long">Длительная</span>
+      <h2 class="day-text" data-in="full">9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка</h2>
+      <h2 class="day-text" data-in="gaps">Интервалы 6×800 м</h2>
+      <h2 class="day-text" data-in="easy">5 км восстановительный</h2>
+      <h2 class="day-text" data-in="rest empty">Отдых</h2>
+      <h2 class="day-text" data-in="range range-picked">14–16 км длительная</h2>
+      <h2 class="day-text" data-in="variant variant-picked">40 мин легко (Б: 3×3 км в темпе)</h2>
+      <h2 class="day-text" data-in="done updated">6 км лёгкий</h2>
+      <h2 class="day-text" data-in="saved">7 км легко, без отрезков</h2>
+      <h2 class="day-text long" data-in="long">16 км длительная: первые 8 км спокойно, пульс до 145, затем 2×2 км в темпе полумарафона через 1 км трусцой, последние 2 км заминка. Если ахилл напомнит о себе — остановиться и написать мне</h2>
+      <p class="day-note" data-in="empty">В плане на этот день ничего не записано.</p>
+      <p class="day-fact" data-in="done"><span class="pd-done">✓ Сделано:</span> <b>6.2 км</b> · в плане 6 км</p>
+      <div role="status">
+        <div class="ai-state warn" data-in="updated"><span aria-hidden="true">⚠</span><div><b>План изменился, пока день был открыт</b>Показан новый текст. Если вы уже перенесли тренировку в Garmin, исправьте её и там.</div></div>
+        <div class="ai-state done" data-in="saved"><span aria-hidden="true">✓</span><div><b>Сохранено</b>Прежний текст остался в истории плана.</div></div>
+      </div>
+      <button class="gm-open" id="open-steps" data-in="full gaps range range-picked variant variant-picked long"><span><b>Как настроить в Garmin</b>
+        <small data-in="full">Уточнить: длина заминки, отдых трусцой или стоя</small>
+        <small data-in="gaps variant-picked">Уточнить: темп, отдых, разминка, заминка</small>
+        <small data-in="long">Уточнить: темп полумарафона, нижняя граница пульса</small>
+        <small data-in="range range-picked">Нужно выбрать: 14 или 16 км</small>
+        <small data-in="variant">Нужно выбрать: в плане два варианта</small></span><span aria-hidden="true">›</span></button>
+      <div class="wx-detail" data-not="done rest empty"><div class="wx-head">☁ Пасмурно · в 18:00 −3° <span>(ощущается −7°)</span></div><div class="wx-meta">днём −5°…−2° · ветер 4 м/с</div><div class="wx-venue">🏃 На улице</div><div class="wx-zones"><div><span>Голова</span>Шапка</div><div><span>Верх</span>Термобельё и куртка от ветра</div><div><span>Низ</span>Тёплые тайтсы</div><div><span>Руки</span>Перчатки</div></div><div class="wx-src">Прогноз: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></div></div>
+    </div>
+    <div class="day-foot" data-level="day"><button class="btn-sm" data-go="edit"><span data-not="rest empty">Изменить тренировку</span><span data-in="rest empty">Вписать тренировку</span></button></div>
+
+    <!-- Уровень 2: перенос в редактор Garmin Connect -->
+    <div class="day-scroll" tabindex="0" role="region" aria-labelledby="gx-title" data-level="steps">
+      <h2 class="gx-title" id="gx-title">Как настроить в Garmin</h2>
+      <p class="gx-src">В плане: <span data-in="full">9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка</span><span data-in="gaps">Интервалы 6×800 м</span><span data-in="range range-picked">14–16 км длительная</span><span data-in="variant variant-picked">40 мин легко (Б: 3×3 км в темпе)</span><span data-in="long">16 км длительная: первые 8 км спокойно, пульс до 145, затем 2×2 км в темпе полумарафона через 1 км трусцой, последние 2 км заминка…</span></p>
+      <p class="gm-ask" data-in="full"><b>Уточните у тренера:</b> длину заминки и отдых — трусцой или стоя. Или впишите сами в текст дня.</p>
+      <p class="gm-ask" data-in="gaps variant-picked"><b>Уточните у тренера:</b> темп, отдых, разминку и заминку. Или впишите сами в текст дня.</p>
+      <p class="gm-ask" data-in="long"><b>Уточните у тренера:</b> темп полумарафона в цифрах и нижнюю границу пульса. Или впишите сами в текст дня.</p>
+
+      <div data-in="range range-picked" style="margin-top:12px">
+        <p><b>В плане от 14 до 16 км.</b> Какое расстояние поставить в часы?</p>
+        <div class="gm-opts"><button class="gm-opt" data-go="range-picked+steps" data-km="14">14 км</button><button class="gm-opt" data-go="range-picked+steps+16" data-km="16">16 км</button></div>
+        <p class="gm-note">Выбор нужен только для этапов ниже. План не изменится.</p>
+      </div>
+      <div data-in="variant variant-picked" style="margin-top:12px">
+        <p><b>В плане два варианта.</b> Какой бежите?</p>
+        <div class="gm-opts"><button class="gm-opt" id="opt-main" data-go="variant+steps+main">40 мин легко</button><button class="gm-opt" data-go="variant-picked+steps" data-pressed="variant-picked">Б: 3×3 км в темпе</button></div>
+        <p class="gm-note">Выбор нужен только для этапов ниже. План не изменится.</p>
+        <p class="gm-ask" id="main-note">Это простой бег одним отрезком. Отдельные этапы в часах не нужны.</p>
+      </div>
+
+      <ol class="gx-steps" data-in="full gaps variant-picked long range-picked">
+        <li class="gx-step" data-in="full gaps variant-picked"><div class="gx-head"><span class="gx-name">Разминка</span><label class="gx-done"><input type="checkbox" aria-label="Разминка перенесена">Готово</label></div>
+          <div data-in="full"><div class="gx-row"><span>Расстояние</span><b>2 км</b></div><div class="gx-row"><span>Цель</span><span class="gm-none">не указано</span></div></div>
+          <div data-in="gaps variant-picked"><div class="gx-row"><span>Продолжительность</span><span class="gm-none">не указано</span></div><div class="gx-row"><span>Цель</span><span class="gm-none">не указано</span></div>
+            <p class="gm-tip"><b>Совет приложения:</b> продолжительность «До нажатия кнопки Lap» — закончите разминку, когда будете готовы.</p></div></li>
+        <li class="gx-step" data-in="long range-picked"><div class="gx-head"><span class="gx-name">Бег</span><label class="gx-done"><input type="checkbox" aria-label="Бег перенесён">Готово</label></div>
+          <div data-in="long"><div class="gx-row"><span>Расстояние</span><b>8 км</b></div><div class="gx-row"><span>Настраиваемая частота пульса</span><b>до 145</b></div><div class="gx-row"><span>Нижняя граница</span><span class="gm-none">не указано</span></div></div>
+          <div data-in="range-picked"><div class="gx-row"><span>Расстояние</span><b><span id="km">14 км</span> (ваш выбор)</b></div><div class="gx-row"><span>Цель</span><span class="gm-none">не указано</span></div></div></li>
+        <li class="gx-rep" data-in="full gaps variant-picked long"><span class="gx-name">Повтор: <span data-in="full">5 раз</span><span data-in="gaps">6 раз</span><span data-in="variant-picked">3 раза</span><span data-in="long">2 раза</span></span>
+          <ol>
+            <li class="gx-step"><div class="gx-head"><span class="gx-name">Бег</span><label class="gx-done"><input type="checkbox" aria-label="Бег в повторе перенесён">Готово</label></div>
+              <div class="gx-row"><span>Расстояние</span><b data-in="full">1 км</b><b data-in="gaps">800 м</b><b data-in="variant-picked">3 км</b><b data-in="long">2 км</b></div>
+              <div class="gx-row"><span>Темп</span><b data-in="full">4:30 мин/км</b><span class="gm-none" data-in="gaps variant-picked long">не указано</span></div>
+              <p class="gm-note" data-in="variant-picked">В плане сказано «в темпе», без цифр.</p><p class="gm-note" data-in="long">В плане сказано «в темпе полумарафона», без цифр.</p>
+              <p class="gm-tip" data-in="full"><b>Совет приложения:</b> темп в Garmin задают двумя границами. Поставьте 4:25–4:35, это ±5 с/км.</p></li>
+            <li class="gx-step"><div class="gx-head"><span class="gx-name">Восстановление<span data-in="full gaps variant-picked"> или отдых</span></span><label class="gx-done"><input type="checkbox" aria-label="Восстановление перенесено">Готово</label></div>
+              <div class="gx-row" data-in="full"><span>Время</span><b>2:00</b></div><div class="gx-row" data-in="gaps variant-picked"><span>Продолжительность</span><span class="gm-none">не указано</span></div><div class="gx-row" data-in="long"><span>Расстояние</span><b>1 км</b></div>
+              <p class="gm-note" data-in="full">В плане не сказано, трусцой или стоя. Трусцой — выберите «Восстановление», стоя — «Отдых».</p></li>
+          </ol>
+          <p class="gm-note">После последнего отрезка часы дадут ещё один отдых, потом заминку. В настройках повтора его можно пропустить, но не все часы это учитывают.</p></li>
+        <li class="gx-step" data-in="full gaps variant-picked long"><div class="gx-head"><span class="gx-name">Заминка</span><label class="gx-done"><input type="checkbox" aria-label="Заминка перенесена">Готово</label></div>
+          <div class="gx-row" data-in="long"><span>Расстояние</span><b>2 км</b></div><div class="gx-row" data-in="full gaps variant-picked"><span>Продолжительность</span><span class="gm-none">не указано</span></div><div class="gx-row"><span>Цель</span><span class="gm-none">не указано</span></div>
+          <p class="gm-tip" data-in="full gaps variant-picked"><b>Совет приложения:</b> продолжительность «До нажатия кнопки Lap» — закончите заминку, когда будете готовы.</p></li>
+      </ol>
+      <p class="gm-how">Этапы переносят вручную: Garmin Connect → «Тренировки» → «Создать тренировку» → «Бег». На часы приложение ничего не отправляет.</p>
+    </div>
+
+    <!-- Правка -->
+    <div class="day-edit" data-in="edit saving stale save-error">
+      <div role="alert">
+        <div class="ai-state warn" data-in="stale"><span aria-hidden="true">⚠</span><div><b>План изменился: сейчас здесь «6 км лёгкий»</b>Ваш текст на месте. Сохраните ещё раз, чтобы заменить. Подробнее — в «❓ Справке», раздел «Планы».</div></div>
+        <div class="ai-state error" data-in="save-error"><span aria-hidden="true">⚠</span><div><b>Не удалось сохранить</b>Нет связи с сервером. Ваш текст на месте — попробуйте ещё раз.</div></div>
+      </div>
+      <div class="form-group"><label for="day-input">Тренировка по плану</label><textarea id="day-input" rows="3" placeholder="Например: 8 км легко. Пусто — отдых"></textarea></div>
+      <p class="hint">Сохранение создаёт новую версию плана, прежняя остаётся в истории.</p>
+      <div class="day-edit-actions"><button class="btn-primary" id="save" data-go="saved">Сохранить</button><button class="btn-sm" id="cancel" data-go="full">Отмена</button></div>
+    </div>
+  </div>
+</div>
+<div class="mk-kb">клавиатура телефона, 336 px (условно)</div>
+<script>
+/* Только макет: переключает состояния по якорю, например #full, #full+steps или #edit+kb */
+var THU = { updated: '6 км лёгкий', stale: '6 км лёгкий', saved: '7 км легко, без отрезков' };
+var FULL = '9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка';
+var EDIT = ['edit', 'saving', 'stale', 'save-error'];
+var CARD = ['full', 'gaps', 'range', 'range-picked', 'variant', 'variant-picked', 'long'];
+function all(q) { return [].slice.call(document.querySelectorAll(q)); }
+function has(el, key, s) { return el.dataset[key].split(' ').indexOf(s) >= 0; }
+function apply() {
+  var parts = (location.hash.slice(1) || 'full').split('+'), s = parts[0];
+  var steps = parts.indexOf('steps') > 0 && CARD.indexOf(s) >= 0, edit = EDIT.indexOf(s) >= 0;
+  var narrow = innerWidth <= 600, today = s === 'today' && narrow, open = s !== 'plan' && s !== 'today';
+  document.body.dataset.tab = today ? 'today' : 'plan';
+  document.body.classList.toggle('kb', parts.indexOf('kb') > 0);
+  document.getElementById('tab-today').classList.toggle('active', today);
+  document.getElementById('tab-plan').classList.toggle('active', !today);
+  document.getElementById('tb-today').classList.toggle('active', today);
+  document.getElementById('tb-plan').classList.toggle('active', !today);
+  all('[data-in]').forEach(function (e) { e.hidden = !has(e, 'in', s); });
+  all('[data-not]').forEach(function (e) { e.hidden = has(e, 'not', s); });
+  all('[data-level]').forEach(function (e) { e.hidden = edit || (e.dataset.level === 'steps') !== steps; });
+  all('[data-pressed]').forEach(function (e) { e.setAttribute('aria-pressed', e.dataset.pressed === s); });
+  var main = s === 'variant' && parts.indexOf('main') > 0;
+  document.getElementById('opt-main').setAttribute('aria-pressed', main);
+  document.getElementById('main-note').hidden = !main;
+  var km = parts.indexOf('16') > 0 ? '16' : '14';
+  document.getElementById('km').textContent = km + ' км';
+  all('[data-km]').forEach(function (e) { e.setAttribute('aria-pressed', s === 'range-picked' && e.dataset.km === km); });
+  document.getElementById('back').dataset.go = s;
+  document.getElementById('open-steps').dataset.go = s + '+steps';
+  document.getElementById('cancel').dataset.go = s === 'stale' ? 'updated' : 'full';
+  var week = ['gaps', 'variant', 'variant-picked', 'long'].indexOf(s) < 0 ? '6' : '7';
+  all('[data-week]').forEach(function (e) { e.hidden = e.dataset.week !== week; });
+  all('.js-thu').forEach(function (e) { e.textContent = THU[s] || FULL; });
+  all('.js-kind').forEach(function (e) { e.textContent = THU[s] ? 'Лёгкий' : 'Интервалы'; e.className = 'kind js-kind kind-' + (THU[s] ? 'easy' : 'intervals'); });
+  document.getElementById('day-input').value = s === 'edit' ? FULL : THU.saved;
+  var save = document.getElementById('save');
+  save.disabled = s === 'saving'; save.textContent = s === 'saving' ? 'Сохранение…' : 'Сохранить';
+  document.getElementById('day-sheet').classList.toggle('active', open);
+  all('.app, .tabbar').forEach(function (e) { e.inert = open; });      /* фокус не уходит под лист */
+}
+var opener = null;
+addEventListener('click', function (ev) {
+  if (ev.target.id === 'day-sheet') { go('plan'); return; }
+  var b = ev.target.closest('[data-go]');
+  if (!b) return;
+  if (!b.closest('#day-sheet')) opener = b;
+  go(b.dataset.go);
+});
+addEventListener('keydown', function (ev) {
+  if (ev.key === 'Escape' && document.querySelector('#day-sheet.active')) go('plan');
+});
+function go(s) {
+  history.pushState(null, '', '#' + s); apply();
+  var to = EDIT.indexOf(s) >= 0 ? document.getElementById('day-input')
+    : s === 'plan' ? opener : s === 'today' ? null
+    : document.querySelector(s.indexOf('+steps') > 0 ? '#back' : '.day-x');
+  if (to) to.focus();
+}
+addEventListener('hashchange', apply);
+addEventListener('popstate', apply);
+addEventListener('resize', apply);
+apply();
+</script>
+</body>
+</html>
