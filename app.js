@@ -1825,7 +1825,9 @@ const LONG_RUN_KM = 16;
 function workoutKind(text) {
   const full = String(text ?? '').toLowerCase().replace(/ё/g, 'е')
     .replace(/\s+/g, ' ').trim().replace(/(\d)\s*[xх*]\s*(\d)/g, '$1×$2')
-    .replace(/темп[а-я]*\s+(гонки|старта|забега|соревновани[йя])/g, 'темп');
+    // «В темпе гонки» — средняя работа, не старт: «гонка» вырезается, а
+    // «темпе» остаётся, чтобы тип по правилу ниже был steady (#134).
+    .replace(/темп[а-я]*\s+(гонки|старта|забега|соревновани[йя])/g, 'темпе');
   // Старт ищем во всём тексте, как starts.is_start_day.
   if (/(?<![а-я])(старт|забег|соревнование|гонка|полумарафон|марафон)(?![а-я])/.test(full)) return 'race';
   const outside = full.replace(/\([^()]*\)/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1860,6 +1862,337 @@ function workoutKind(text) {
   }
   return null;
 }
+
+// ── Разбор текста дня на этапы (#134, design решения 1–3) ────────────────────
+// Чистая функция: без DOM и глобального состояния (решение 1). Согласие с
+// run_structure.planned_reps на сервере держит общий тест (решение 8).
+// Главное правило (решение 3): каждый фрагмент текста должен быть опознан,
+// иначе текст целиком не разбирается — молча отброшенное «если нога не болит»
+// опаснее отказа.
+
+const WORKOUT_PACE_MIN = 150;   // 2:30/км — те же границы, что у planned_reps
+const WORKOUT_PACE_MAX = 540;   // 9:00/км
+
+const _W_PACE = '\\d{1,2}:[0-5]\\d';
+const _W_NONE = { status: 'none' };
+const _W_UNPARSED = { status: 'unparsed' };
+// Слова без данных пропускаются (решение 3); «отдых» вида не называет.
+const _W_SKIP_RE = /(интервал[а-я]*|фартлек[а-я]*|темпов[а-я]*|длительн[а-я]*|длинн[а-я]*|долг[а-я]*|средн[а-я]*|ускорени[а-я]*|легк[а-я]*|восстановительн[а-я]*|спокойн[а-я]*|ровно|трусц[а-я]*|стоя|бег[а-я]*)/g;
+
+// Нормализация текста: как в workoutKind, но «в темпе гонки» не сворачивается —
+// темп словами нужен карточке цитатой.
+function _wNormForSteps(text) {
+  return String(text ?? '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ')
+    .trim().replace(/(\d)\s*[xх*]\s*(\d)/g, '$1×$2');
+}
+
+function _wPaceSec(str) {
+  const [m, s] = str.split(':').map(Number);
+  const v = m * 60 + s;
+  return v >= WORKOUT_PACE_MIN && v <= WORKOUT_PACE_MAX ? v : null;
+}
+
+function _wNum(v) { return parseFloat(String(v).replace(',', '.')); }
+
+// Общий объём в начале, если дальше есть серия: «9 км:», «10 км (3×2 км…)»,
+// «14–16 км: 3×3 км…» — не этап (решение 3).
+function _wStripVolume(s) {
+  const m = s.match(/^\d+(?:[.,]\d+)?(?:\s*[-–—]\s*\d+(?:[.,]\d+)?)?\s*(?:км|km)(?![а-яa-z])\s*(?=[:(])/);
+  if (!m) return s;
+  const rest = s.slice(m[0].length).trim();
+  const wrapped = rest.match(/^\((.*)\)$/);
+  return (wrapped ? wrapped[1] : rest.replace(/^:\s*/, '')).trim();
+}
+
+// Разделители фрагментов — «,», «+», «;»; скобки не разрезаем: «(пульс 162–168)»
+// остаётся рядом с серией.
+function _wSplit(s) {
+  const out = [];
+  let cur = '', depth = 0;
+  for (const ch of s) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0 && ',;+'.includes(ch)) { out.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  return out.map(f => f.trim()).filter(Boolean);
+}
+
+// «трусц…» в отдыхе → recovery, «стоя» → rest, иначе pause (решение 3).
+function _wRestType(s) {
+  return /трусц/.test(s) ? 'recovery' : /стоя/.test(s) ? 'rest' : 'pause';
+}
+
+function _wBroken(parts) {
+  return parts.broken || /[а-яa-z0-9]/.test(parts.residue);
+}
+
+/** Цель, цитата темпа и отдых из куска текста. Всё неопознанное уходит в
+ *  residue; цифры или буквы в нём — фрагмент не опознан. */
+function _wStepParts(s, extraSkip) {
+  const out = { pace: null, hr: null, quote: null, rest: null, residue: '' };
+  let residue = s;
+  // Отдых в хвосте: «через 2:00», «пауза 2:30», «отдых 90 с», «/ 2 мин»,
+  // «через 400 м трусцой». Границы слов — через а-я: \b кириллицу не видит.
+  const restStart = residue.match(
+    /(?<![а-яa-z])(?:через|пауза|отдых)(?![а-я])\s*[:]?\s*|\s+\/\s*|(?<![а-я])трусц[а-я]*\s+/);
+  if (restStart) {
+    out.rest = { content: residue.slice(restStart.index + restStart[0].length).trim() };
+    residue = residue.slice(0, restStart.index);
+  }
+  // Темп: «по 4:30», «по 4:30–4:35», «в темпе 4:55». Границы — как у
+  // planned_reps: «8×400 м по 1:30» — время отрезка, не темп → не разобран.
+  const pace = residue.match(
+    /(?<![а-я])(?:по|в темпе)\s+(\d{1,2}:[0-5]\d)(?:\s*[-–—]\s*(\d{1,2}:[0-5]\d))?/);
+  if (pace) {
+    const a = _wPaceSec(pace[1]);
+    const b = pace[2] ? _wPaceSec(pace[2]) : null;
+    if (a == null || (pace[2] && b == null)) return { ...out, broken: true };
+    out.pace = [Math.min(a, b ?? a), Math.max(a, b ?? a)];
+    residue = residue.replace(pace[0], ' ');
+  }
+  // Темп словами: цифр нет, показывается цитатой.
+  const quote = residue.match(
+    /(?<![а-я])в темпе(?!\s*\d{1,2}:)(?:\s+(?:гонк|старт|забег|марафонск|полумарафонск|соревновательн|сво)[а-я]*)?|(?<![а-я])в (?:марафонск|полумарафонск|гоночн|соревновательн|сво)[а-я]* темпе(?!\s*\d{1,2}:)|(?<![а-я])порог(?![а-я])/);
+  if (quote) {
+    out.quote = quote[0].trim();
+    residue = residue.replace(quote[0], ' ');
+  }
+  // Пульс: «пульс 162–168», «ЧСС 162-168», «пульс до 145», «(166–172)».
+  const hr = residue.match(
+    /(?<![а-я])(?:пульс|чсс)(?![а-я])\s*[:]?\s*(?:до\s*)?(\d{2,3})(?:\s*[-–—]\s*(\d{2,3}))?|\(\s*(\d{2,3})\s*[-–—]\s*(\d{2,3})\s*\)/);
+  if (hr) {
+    const has = hr[2] != null || hr[4] != null;
+    const a = +(hr[1] ?? hr[3]);
+    const b = has ? +(hr[2] ?? hr[4]) : null;
+    if (a < 60 || a > 220 || (b != null && (b < 60 || b > 220))) return { ...out, broken: true };
+    out.hr = has ? [Math.min(a, b), Math.max(a, b)] : [null, a];
+    residue = residue.replace(hr[0], ' ');
+  }
+  // Длина: километры, минуты, метры, секунды.
+  const km = residue.match(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(?:км|km)(?![а-яa-z])/);
+  const minutes = residue.match(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(?:мин|min)(?![а-я])/);
+  const meters = residue.match(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*м(?![а-я])/);
+  const secs = residue.match(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(?:с|сек|sec)(?![а-яa-z])/);
+  const taken = km ?? minutes ?? meters ?? secs;
+  if (taken) {
+    const v = _wNum(taken[1]);
+    out.duration = km ? { m: Math.round(v * 1000) }
+      : minutes ? { sec: Math.round(v * 60) }
+      : meters ? { m: Math.round(v) } : { sec: Math.round(v) };
+    residue = residue.replace(taken[0], ' ');
+  }
+  residue = residue.replace(_W_SKIP_RE, ' ');
+  if (extraSkip) residue = residue.replace(extraSkip, ' ');
+  out.residue = residue;
+  return out;
+}
+
+// Отдых серии: «через 400 м трусцой», «/ 2 мин», «пауза 2:00», «трусца 2:30».
+// Время в «через 2:00» — это не темп, границы не проверяем.
+function _wRestFromContent(content) {
+  const type = _wRestType(content);
+  const trimmed = content.trim().replace(/^трусц[а-я]*\s+/, '').trim();
+  const time = /^\d{1,2}:[0-5]\d$/.test(trimmed)
+    ? { sec: trimmed.split(':').reduce((a, v) => a * 60 + +v, 0) } : null;
+  // «трусца 2:30» — слово вида отдыха, а не вложенный отдых.
+  const parts = time ? { residue: '' } : _wStepParts(trimmed);
+  if (_wBroken(parts)) return null;
+  const duration = parts.duration ?? time;
+  if (!duration) return null;
+  return { type, duration, target: { pace: null, hr: null }, quote: null };
+}
+
+// Отдых целым фрагментом после серии.
+function _wRestStep(frag) {
+  const content = frag.replace(
+    /(?<![а-яa-z])(?:через|пауза|отдых)(?![а-я])\s*[:]?\s*|^\s*\/\s*|(?<![а-я])трусц[а-я]*\s+/, '');
+  return _wRestFromContent(content);
+}
+
+// Отрезок без названия рядом с серией, разминка и заминка.
+function _wStageStep(frag) {
+  const type = /размин|разм\.|разогрев/.test(frag) ? 'warmup'
+    : /заммин|замин/.test(frag) ? 'cooldown' : 'run';
+  // Название этапа само по себе не остаток: «3 км разм.» — тёплый этап с длиной.
+  const parts = _wStepParts(frag,
+    /разминк[а-я]*|размин\.|разм\.|разогрев[а-я]*|замминк[а-я]*|заминк[а-я]*|замин\./g);
+  if (_wBroken(parts)) return null;
+  // Бег без длины не опознать: «интервалы», «если нога не болит» — отказ.
+  if (type === 'run' && !parts.duration) return null;
+  if (parts.rest) return null;    // отдых без серии некуда приложить
+  return {
+    type, duration: parts.duration ?? null,
+    target: { pace: parts.pace, hr: parts.hr }, quote: parts.quote,
+  };
+}
+
+// Серия «5×1 км», «6×800 м», «3×7 мин», «10×45 с» + цель и отдых рядом.
+function _wSeriesStep(frag) {
+  const m = frag.match(/(?:^|[^(\d.,а-я])(\d+)\s*×\s*(\d+(?:[.,]\d+)?)(\s*[-–—]\s*(\d+(?:[.,]\d+)?))?\s*(км|km|мин|min|сек|sec|м|с)?/);
+  if (!m || m[4]) return null;    // диапазон числа повторов или длины — не угадываем
+  if (!m[5]) return null;         // «8×400» без единицы — не угадываем
+  const tail = frag.slice(m.index + m[0].length);
+  if (/^[а-я0-9×]/.test(tail)) return null;   // единица — часть другого слова
+  const value = _wNum(m[2]);
+  const duration = m[5] === 'км' || m[5] === 'km' ? { m: Math.round(value * 1000) }
+    : m[5] === 'м' ? { m: Math.round(value) }
+    : { sec: Math.round(value * (/^с/.test(m[5]) ? 1 : 60)) };
+  const before = frag.slice(0, m.index);
+  const after = _wStepParts(tail);
+  if (_wBroken(after)) return null;
+  if (/[а-яa-z0-9]/.test(before.replace(_W_SKIP_RE, ' ').replace(/[\s()—–.\/:;,*-]/g, ''))) return null;
+  const run = { type: 'run', duration, target: { pace: after.pace, hr: after.hr }, quote: after.quote };
+  const rep = { type: 'repeat', count: +m[1], steps: [run], hasRest: !!after.rest };
+  if (after.rest) rep.steps.push(_wRestFromContent(after.rest.content));
+  return rep;
+}
+
+// Только сведения о пульсе — «пульс 162–168», «ЧСС 162-168», «(166–172)».
+function _wIsHrOnly(frag) {
+  return /^(?:\(?\s*)?(?:пульс|чсс)(?![а-я])/.test(frag)
+    || /^\(\s*\d{2,3}\s*[-–—]\s*\d{2,3}\s*\)$/.test(frag);
+}
+
+function _wAttachHr(step, frag) {
+  const parts = _wStepParts(frag);
+  if (_wBroken(parts) || !parts.hr) return false;
+  step.target = { ...step.target, hr: parts.hr };
+  return true;
+}
+
+function _wMissingSteps(steps, haveWarm, haveCool, steady) {
+  const list = { 'темп': false, 'отдых': false, 'разминка': false, 'заминка': false };
+  for (const s of steps) {
+    if (s.type === 'repeat') {
+      const run = s.steps[0];
+      // Ускорения короче 400 м бегутся без цели — темп у тренера не просим.
+      const stride = run.duration && run.duration.m != null && run.duration.m < 400;
+      if (!stride && !run.target.pace) list['темп'] = true;
+      const rest = s.steps[s.steps.length - 1];
+      if (!s.hasRest || (rest && rest.type === 'pause')) list['отдых'] = true;
+    }
+    // Цитата темпа цифр не закрывает: «в темпе гонки» — цифры уточняются.
+    if (s.type === 'run' && steady && !s.target.pace) list['темп'] = true;
+    if (s.type === 'warmup' && !s.duration) list['разминка'] = true;
+    if (s.type === 'cooldown' && !s.duration) list['заминка'] = true;
+  }
+  if (!haveWarm) list['разминка'] = true;
+  if (!haveCool) list['заминка'] = true;
+  return ['темп', 'отдых', 'разминка', 'заминка'].filter(w => list[w]);
+}
+
+// Правила 3: серия N×M или тип «интервалы» → разбор по фрагментам.
+function _wParseSeriesWorkout(full) {
+  const body = _wStripVolume(full);
+  const frags = _wSplit(body);
+  const steps = [];
+  let lastRepeat = null;
+  let warmup = false, cooldown = false;
+  for (const frag of frags) {
+    if (/^(?:через|пауза|отдых)(?![а-я])|^\s*\//.test(frag) || /^трусц[а-я]*\s+\d/.test(frag)) {
+      // Отдых относится к серии, после которой стоит (решение 3).
+      if (!lastRepeat) return _W_UNPARSED;
+      const rest = _wRestStep(frag);
+      if (!rest) return _W_UNPARSED;
+      lastRepeat.steps.push(rest);
+      lastRepeat.hasRest = true;
+      continue;
+    }
+    if (_wIsHrOnly(frag)) {
+      if (!lastRepeat) return _W_UNPARSED;
+      if (!_wAttachHr(lastRepeat.steps[0], frag)) return _W_UNPARSED;
+      continue;
+    }
+    const rep = _wSeriesStep(frag);
+    if (rep) { steps.push(rep); lastRepeat = rep; continue; }
+    const stage = _wStageStep(frag);
+    if (!stage) return _W_UNPARSED;
+    if (stage.type === 'warmup') warmup = true;
+    if (stage.type === 'cooldown') cooldown = true;
+    steps.push(stage);
+  }
+  if (!steps.some(s => s.type === 'repeat')) return _W_UNPARSED;
+  // Разминка и заминка без длины в тексте — этапы «не указано» (решение 2).
+  if (!warmup) steps.unshift({ type: 'warmup', duration: null, target: { pace: null, hr: null }, quote: null });
+  if (!cooldown) steps.push({ type: 'cooldown', duration: null, target: { pace: null, hr: null }, quote: null });
+  return { status: 'steps', steps, missing: _wMissingSteps(steps, warmup, cooldown, false) };
+}
+
+// Правила 4–5: один отрезок; диапазон расстояния — выбор человека.
+function _wParseSingleWorkout(full, kind, forceStage) {
+  const range = full.match(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)\s*(?:км|km)(?![а-яa-z])/);
+  if (range) {
+    const options = [range[1], range[2]].map(num => ({
+      label: num.replace('.', ',') + ' км',
+      result: _wParseSingleWorkout(full.replace(range[0], num + ' км'), kind, true),
+    }));
+    if (options.some(o => o.result.status === 'choice')) return _W_UNPARSED;
+    return { status: 'choice', kind: 'range', options };
+  }
+  const frags = _wSplit(full);
+  const steps = [];
+  let runs = 0, warmup = false, cooldown = false;
+  let run = null;
+  for (const frag of frags) {
+    if (_wIsHrOnly(frag)) {
+      if (!run) return _W_UNPARSED;
+      if (!_wAttachHr(run, frag)) return _W_UNPARSED;
+      continue;
+    }
+    const stage = _wStageStep(frag);
+    if (!stage) return _W_UNPARSED;
+    if (stage.type === 'run') { runs++; run = stage; }
+    if (stage.type === 'warmup') warmup = true;
+    if (stage.type === 'cooldown') cooldown = true;
+    steps.push(stage);
+  }
+  if (runs !== 1) return _W_UNPARSED;
+  // Одно расстояние без цели и других фрагментов — карточки нет (правило 5),
+  // если человек сам не выбрал этот вариант.
+  if (kind === 'long' && steps.length === 1 && !run.target.pace && !run.target.hr
+      && !run.quote && !forceStage) return _W_NONE;
+  return { status: 'steps', steps, missing: _wMissingSteps(steps, warmup, cooldown, kind === 'steady') };
+}
+
+/** Разбор текста дня на этапы (design, решение 2). Контракт — таблица
+ *  примеров в tests/test_frontend_sanity.py (задача 1.1). */
+function workoutSteps(text) {
+  const full = _wNormForSteps(text);
+  if (!full || workoutKind(text) === 'race') return _W_NONE;
+  // Правило 2: запасной вариант «Б: …» — выбирает человек.
+  const variant = full.match(/\(\s*б\s*:\s*(.+?)\)\s*$|(?:^|[,;+]\s*)б\s*:\s*(.+)$/);
+  if (variant) {
+    const main = full.slice(0, variant.index).trim().replace(/[(,;+]$/, '').trim();
+    const body = (variant[1] ?? variant[2]).trim();
+    const options = [
+      { label: main || 'основной вариант', result: _wParseBody(main) },
+      { label: 'Б: ' + body, result: _wParseBody(body) },
+    ];
+    if (options.some(o => o.result.status === 'choice')) return _W_UNPARSED;
+    return { status: 'choice', kind: 'variant', options };
+  }
+  const kind = workoutKind(text);
+  if (/\d\s*×\s*\d/.test(full) || kind === 'intervals') return _wParseSeriesWorkout(full);
+  if (kind === 'steady' || kind === 'long') return _wParseSingleWorkout(full, kind);
+  // Правило 6: остальное (лёгкий, нераспознанный тип) — карточки нет.
+  return _W_NONE;
+}
+
+// Разбор одного текста без запасного варианта: вложенный выбор запрещён
+// (решение 2) — неоднозначность внутри варианта даёт отказ.
+function _wParseBody(text) {
+  const full = _wNormForSteps(text);
+  if (!full || workoutKind(text) === 'race') return _W_NONE;
+  if (/\(\s*б\s*:\s*(.+?)\)\s*$|(?:^|[,;+]\s*)б\s*:\s*(.+)$/.test(full)) return _W_UNPARSED;
+  const kind = workoutKind(text);
+  if (/\d\s*×\s*\d/.test(full) || kind === 'intervals') return _wParseSeriesWorkout(full);
+  if (kind === 'steady' || kind === 'long') return _wParseSingleWorkout(full, kind);
+  return _W_NONE;
+}
+
+// ── /Разбор текста дня на этапы (#134) ───────────────────────────────────────
 
 // Отметка факта у дня — значком и словом (#94). Только у прошедших и текущей
 // недели: у будущих факта быть не может, и прочерки там читались бы как

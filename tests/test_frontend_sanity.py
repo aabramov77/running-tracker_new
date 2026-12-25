@@ -2012,6 +2012,192 @@ def test_workout_kind_rules():
     assert not wrong, wrong
 
 
+# ── Разбор текста дня на этапы (#134) ────────────────────────────────────────
+
+def _steps_js():
+    js = APP_JS.read_text(encoding="utf-8")
+    consts = ("const WORKOUT_KINDS = "
+              + re.search(r"const WORKOUT_KINDS = (\[.*?\]);", js).group(1) + ";\n"
+              + re.search(r"const LONG_RUN_KM = \d+;", js).group(0) + ";")
+    section = _js_section(js, "// ── Разбор текста дня на этапы (#134",
+                          "// ── /Разбор текста дня на этапы (#134)")
+    return consts + "\n" + _fn(js, "workoutKind") + "\n}\n" + section
+
+
+def _warmup():
+    return {"type": "warmup", "duration": None, "target": {"pace": None, "hr": None}, "quote": None}
+
+
+def _cooldown():
+    return {"type": "cooldown", "duration": None, "target": {"pace": None, "hr": None}, "quote": None}
+
+
+def _run(m=None, sec=None, pace=None, hr=None, quote=None):
+    return {"type": "run",
+            "duration": ({"m": m} if m is not None else {"sec": sec} if sec is not None else None),
+            "target": {"pace": pace, "hr": hr}, "quote": quote}
+
+
+def _rest(sec=None, m=None, kind="pause"):
+    return {"type": kind,
+            "duration": ({"sec": sec} if sec is not None else {"m": m} if m is not None else None),
+            "target": {"pace": None, "hr": None}, "quote": None}
+
+
+def _rep(count, steps, has_rest):
+    return {"type": "repeat", "count": count, "hasRest": has_rest, "steps": steps}
+
+
+# Текст → результат workoutSteps (design, решения 2–3). Сценарии спеки
+# garmin-workout-card и каждая строка таблицы решения 3; контракт задачи 1.1.
+WORKOUT_STEPS_CASES = [
+    # — none: пусто, отдых, небеговой день, старт, лёгкий, простой длительный
+    ("отдых", {"status": "none"}),
+    ("", {"status": "none"}),
+    ("ОФП 40 мин", {"status": "none"}),
+    ("СТАРТ 10 км", {"status": "none"}),
+    ("6–8 км легко", {"status": "none"}),
+    ("16 км длительный", {"status": "none"}),
+    # — сценарии карточки: интервалы
+    ("Интервалы 6×800 м", {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
+                           "steps": [_warmup(), _rep(6, [_run(m=800)], False), _cooldown()]}),
+    # полная интервальная тренировка; отдых «через» — вид не указан
+    ("9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка",
+     {"status": "steps", "missing": ["отдых", "заминка"],
+      "steps": [{"type": "warmup", "duration": {"m": 2000}, "target": {"pace": None, "hr": None}, "quote": None},
+                _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120)], True),
+                _cooldown()]}),
+    # — простой бег и лёгкий день — карточки нет
+    ("5 км восстановительный", {"status": "none"}),
+    # — темповый одним отрезком; разминка и заминка в плане не указаны
+    ("Темповый 8 км в темпе 4:55",
+     {"status": "steps", "missing": ["разминка", "заминка"], "steps": [_run(m=8000, pace=[295, 295])]}),
+    # — темп диапазоном и пульс у серии
+    ("4×2 км по 4:38–4:42 (пульс 162–168), пауза 2:00",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(4, [_run(m=2000, pace=[278, 282], hr=[162, 168]), _rest(sec=120)], True),
+                _cooldown()]}),
+    # — вид отдыха указан: «Восстановление», вопроса о виде нет
+    ("4×1000 м по 4:20 / трусца 2:30",
+     {"status": "steps", "missing": ["разминка", "заминка"],
+      "steps": [_warmup(), _rep(4, [_run(m=1000, pace=[260, 260]), _rest(sec=150, kind="recovery")], True),
+                _cooldown()]}),
+    # — неоднозначный текст выбирает человек
+    ("14–16 км длительная",
+     {"status": "choice", "kind": "range", "options": [
+         {"label": "14 км", "result": {"status": "steps", "missing": ["разминка", "заминка"],
+                                       "steps": [_run(m=14000)]}},
+         {"label": "16 км", "result": {"status": "steps", "missing": ["разминка", "заминка"],
+                                       "steps": [_run(m=16000)]}}]}),
+    ("40 мин легко (Б: 3×3 км в темпе)",
+     {"status": "choice", "kind": "variant", "options": [
+         {"label": "40 мин легко", "result": {"status": "none"}},
+         {"label": "Б: 3×3 км в темпе",
+          "result": {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
+                     "steps": [_warmup(), _rep(3, [_run(m=3000, quote="в темпе")], False), _cooldown()]}}]}),
+    # — текст не разобран целиком
+    ("Пирамида 1+2+3+2+1 км", {"status": "unparsed"}),
+    ("5×1 км по 4:30, если нога не болит", {"status": "unparsed"}),
+    # — «по 1:30» это время отрезка, не темп; серия без единицы
+    ("8×400 м по 1:30", {"status": "unparsed"}),
+    ("8×400", {"status": "unparsed"}),
+    # — «последние N км» не угадываем
+    ("20 км, последние 4 км до 5:10", {"status": "unparsed"}),
+    # — строки таблицы решения 3
+    ("5×1 км по 4:30",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270])], False), _cooldown()]}),
+    ("10 км (3×2 км по 5:00)",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(3, [_run(m=2000, pace=[300, 300])], False), _cooldown()]}),
+    ("3 км разм., 6×800 м",
+     {"status": "steps", "missing": ["темп", "отдых", "заминка"],
+      "steps": [{"type": "warmup", "duration": {"m": 3000}, "target": {"pace": None, "hr": None}, "quote": None},
+                _rep(6, [_run(m=800)], False), _cooldown()]}),
+    ("5×1 км, заминка 10 мин",
+     {"status": "steps", "missing": ["темп", "отдых", "разминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000)], False),
+                {"type": "cooldown", "duration": {"sec": 600}, "target": {"pace": None, "hr": None}, "quote": None}]}),
+    ("4 км трусцой + 6×100 м",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _run(m=4000), _rep(6, [_run(m=100)], False), _cooldown()]}),
+    ("5×1 км по 4:30, пульс 162–168",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270], hr=[162, 168])], False), _cooldown()]}),
+    ("3×2 км, ЧСС 162-168",
+     {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(3, [_run(m=2000, hr=[162, 168])], False), _cooldown()]}),
+    ("5×1 км по 4:30, отдых 90 с",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=90)], True), _cooldown()]}),
+    ("5×1 км по 4:30 через 400 м трусцой",
+     {"status": "steps", "missing": ["разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]), _rest(m=400, kind="recovery")], True),
+                _cooldown()]}),
+    ("8 км в темпе гонки",
+     {"status": "steps", "missing": ["темп", "разминка", "заминка"],
+      "steps": [_run(m=8000, quote="в темпе гонки")]}),
+    ("12 км в марафонском темпе",
+     {"status": "steps", "missing": ["темп", "разминка", "заминка"],
+      "steps": [_run(m=12000, quote="в марафонском темпе")]}),
+    ("6 км порог",
+     {"status": "steps", "missing": ["темп", "разминка", "заминка"],
+      "steps": [_run(m=6000, quote="порог")]}),
+    # несколько серий подряд; отдых относится к своей серии
+    ("5×1 км по 4:30 через 2:00, 3×2 км по 4:40, пауза 90 с",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(),
+                _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120)], True),
+                _rep(3, [_run(m=2000, pace=[280, 280]), _rest(sec=90)], True),
+                _cooldown()]}),
+    # общий объём диапазоном при серии — не этап; разминки в тексте нет
+    ("14–16 км: 3×3 км по 4:40, 2 км заминка",
+     {"status": "steps", "missing": ["отдых", "разминка"],
+      "steps": [_warmup(), _rep(3, [_run(m=3000, pace=[280, 280])], False),
+                {"type": "cooldown", "duration": {"m": 2000}, "target": {"pace": None, "hr": None}, "quote": None}]}),
+]
+
+
+def test_workout_steps_examples():
+    """Задача 1.1: контракт workoutSteps — таблица примеров в Node."""
+    import json
+    texts = [t for t, _ in WORKOUT_STEPS_CASES]
+    got = _run_js(_steps_js() + "\nconst cases = "
+                  + json.dumps(texts, ensure_ascii=False)
+                  + ";\nconsole.log(JSON.stringify(cases.map(workoutSteps)));")
+    wrong = []
+    for (text, expected), actual in zip(WORKOUT_STEPS_CASES, got):
+        if actual != expected:
+            wrong.append((text, expected, actual))
+    assert not wrong, wrong[:3]
+
+
+def test_workout_steps_agree_with_planned_reps():
+    """Задача 1.2 (решение 8): карточка и разбор ИИ-тренера читают один план
+    одинаково — число повторов, границы темпа и пульса."""
+    import json
+    import run_structure
+    texts = [
+        "5×1 км по 4:30", "6×800 м по 4:40",
+        "4×2 км по 4:38–4:42 (пульс 162–168), пауза 2:00",
+        "10×45 с", "3×7 мин по 4:10", "5×1 км по 4:30 через 2:00",
+        "4×1000 м по 4:20 / трусца 2:30", "5×1 км по 4:30, пульс 162–168",
+        "3×2 км, ЧСС 162-168", "Интервалы 6×800 м",
+        "9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка",
+    ]
+    got = _run_js(_steps_js() + "\nconst cases = " + json.dumps(texts, ensure_ascii=False)
+                  + ";\nconsole.log(JSON.stringify(cases.map(workoutSteps)));")
+    assert len(texts) >= 8
+    for text, data in zip(texts, got):
+        reps = run_structure.planned_reps(text)
+        assert reps, f"в примере нет одной серии: {text}"
+        rep = next(s for s in data["steps"] if s["type"] == "repeat")
+        assert rep["count"] == reps["count"], text
+        run_step = rep["steps"][0]
+        assert (run_step["target"]["pace"] or [None, None]) == list(reps["pace"] or [None, None]), text
+        assert (run_step["target"]["hr"] or [None, None]) == list(reps["hr"] or [None, None]), text
+
+
 def test_plan_table_handlers_are_passed_by_name():
     """Таблицу спортсмена и тренера рисует один planViewRowsHtml (#94):
     обработчики дня и свёрнутых недель приходят по имени, внутри не зашиты."""
