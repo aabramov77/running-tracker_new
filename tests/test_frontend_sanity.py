@@ -2210,6 +2210,20 @@ def test_day_sheet_fact_and_garmin_note():
     assert "daySheetFactHtml(dayEdit.idx, dayEdit.field)" in _fn(js, "renderDaySheet")
 
 
+def test_day_sheet_weather_modes():
+    """#134 (2.3): с карточкой погода свёрнута в строку, без карточки — целиком,
+    у прошедшего дня погоды нет."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "renderDaySheet")
+    assert "daySheetCard(" in body
+    assert body.index("const card = daySheetCard(") < body.index('<details class="day-wx">')
+    assert "dayWeather(compliantWeeks(), WEATHER," in body
+    assert "past" in body and body.index("const past =") < body.index("if (forecast && !past)")
+    card = _fn(js, "daySheetCard")
+    assert "workoutSteps(" in card
+    assert "day.status === 'done' || day.date < localIso(new Date())" in card
+
+
 def test_day_sheet_opens_for_reading():
     """#134: нажатие на день открывает чтение; правка — отдельной кнопкой,
     «Отмена» возвращает к чтению и сверяет план (#133)."""

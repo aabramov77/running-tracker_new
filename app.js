@@ -2477,11 +2477,36 @@ function renderDaySheet() {
   const isRest = !text.trim() || /^отдых(?![а-я])/.test(_wNormForSteps(text));
   document.getElementById('day-sheet-edit-btn').textContent =
     isRest ? 'Вписать тренировку' : 'Изменить тренировку';
+  // Прошедшему дню погода не нужна — настраивать уже нечего (спека 2.2).
+  const day = ((compliantWeeks() || [])[dayEdit.idx] || {}).days?.find(d => d.field === dayEdit.field);
+  const past = !!day && day.date < localIso(new Date());
+  const forecast = dayWeather(compliantWeeks(), WEATHER, dayEdit.idx, dayEdit.field);
+  // С карточкой погода свёрнута в строку (спека weather-advice), без — целиком.
+  const card = daySheetCard(text, dayEdit.idx, dayEdit.field);
+  let wx = '';
+  if (forecast && !past) {
+    const short = `${escapeHtml(forecast.weather.icon)} ${wxDeg(forecast.weather.at_run.t)}`
+      + (forecast.venue ? `, ${escapeHtml(forecast.venue.label)}` : '');
+    wx = card
+      ? `<details class="day-wx"><summary>Погода и одежда: ${short}</summary>${wxDetailHtml(forecast)}</details>`
+      : `<div class="day-wx">${wxDetailHtml(forecast)}</div>`;
+  }
   document.getElementById('day-scroll').innerHTML =
     workoutKindHtml(text)
     + `<h2 class="day-text${text.length > 60 ? ' long' : ''}">${escapeHtml(text) || 'Отдых'}</h2>`
     + daySheetFactHtml(dayEdit.idx, dayEdit.field)
-    + `<div id="day-sheet-wx">${wxDetailHtml(dayWeather(compliantWeeks(), WEATHER, dayEdit.idx, dayEdit.field))}</div>`;
+    + `<div id="day-sheet-wx">${wx}</div>`;
+}
+
+// Когда в листе есть карточка «Как настроить в Garmin» (спека
+// garmin-workout-card, задача 3.3): будущие дни и сегодня до пробежки,
+// у прошедшего и выполненного — нет; у плана без дат день неизвестен.
+function daySheetCard(text, idx, field) {
+  const result = workoutSteps(text);
+  if (result.status === 'none') return null;
+  const day = ((compliantWeeks() || [])[idx] || {}).days?.find(d => d.field === field);
+  if (day && (day.status === 'done' || day.date < localIso(new Date()))) return null;
+  return result;
 }
 
 // Факт у прошедшего дня листа (спека «Факт в листе прошедшего дня»):
