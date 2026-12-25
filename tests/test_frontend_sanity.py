@@ -992,23 +992,28 @@ def test_day_edit_writes_a_new_plan_version_and_leaves_staleness_to_the_server()
     """Правка дня на телефоне — та же версионная запись плана, что и из
     конструктора. Версию сверяет сервер (#51): изменившийся план — это
     plan_stale, после которого лист показывает, что теперь стоит в этом дне.
-    #134: после записи лист не закрывается — сначала сверка с dayEdit, затем
-    перечитывание, снова сверка, и только чтение с «✓ Сохранено»."""
+    #134: после записи лист не закрывается, а перечитывание идёт и при
+    закрытом листе — иначе «План» остался бы со старым текстом (ревью 1,
+    замечание 9)."""
     html = INDEX.read_text(encoding="utf-8")
     assert 'id="day-sheet"' in html and 'onclick="saveDayEdit()"' in html
     js = APP_JS.read_text(encoding="utf-8")
     body = _js_section(js, "async function saveDayEdit() {", "\n}\n")
     assert "planEditMode" in body, "открытый конструктор записал бы план без этой правки"
-    write, reload, stale = (body.index(s) for s in (
-        "await postPlanWeeks(", "await loadPlan();         //", "e.code === 'plan_stale'"))
-    assert write < reload < stale
-    assert "edit.was = " in body[stale:], "после отказа лист должен знать новое содержимое дня"
-    # лист, закрытый во время запроса, заново не открывается (решение 5):
-    # проверки стоят до перечитывания и после него; третья — в plan_stale
-    assert body.count("if (dayEdit !== edit) return;") >= 2
-    first = body.index("if (dayEdit !== edit) return;")
-    again = body.index("if (dayEdit !== edit) return;", reload)
-    assert first < reload < again
+    assert "edit.mode !== 'edit'" in body[:body.index("const text =")], \
+        "вне режима правки сохранение ничего не пишет (ревью 1, замечание 1)"
+    write, reload = (body.index(s) for s in (
+        "await postPlanWeeks(", "await loadPlan();         //"))
+    assert write < reload, "запись до перечитывания"
+    # лист, закрытый во время запроса: перечитывание всё равно идёт,
+    # а ошибка сохранения не пропадает молча (ревью 1, замечание 9)
+    assert "if (dayEdit !== edit) return;" in body[reload:]
+    assert "if (dayEdit !== edit) {" in body and \
+        body.index("if (dayEdit !== edit) {") > body.index("catch (e)")
+    assert "setStatus('⚠ Правка дня не сохранилась: '" in body
+    assert "e.code === 'plan_stale'" in body[reload:] or "e.code === 'plan_stale'" in body
+    assert "edit.was = " in body[body.index("e.code === 'plan_stale'"):], \
+        "после отказа лист должен знать новое содержимое дня"
     # без изменений — чтение и новая версии нет
     assert "toDayRead()" in body[:write] and "closeDaySheet()" not in body[:write]
     # на запись уходит копия недель с одной ячейкой; локальный PLAN не трогаем
@@ -1971,6 +1976,7 @@ WORKOUT_KIND_CASES = [
     ("(10 км легко)", "easy"),
     ("16 км длительный, последние 3 км в темпе М", "long"),
     ("3×1 км в темпе гонки", "intervals"),
+    ("10 км в темпе гонки", "steady"),
     ("4 км трусцой + 6×100 м", "easy"),
     ("ОФП 40 мин", None),
     ("6×1 км по 4:30", "intervals"),
@@ -2077,7 +2083,7 @@ WORKOUT_STEPS_CASES = [
                            "steps": [_warmup(), _rep(6, [_run(m=800)], False), _cooldown()]}),
     # полная интервальная тренировка; отдых «через» — вид не указан
     ("9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка",
-     {"status": "steps", "missing": ["отдых", "заминка"],
+     {"status": "steps", "missing": ["вид отдыха", "заминка"],
       "steps": [{"type": "warmup", "duration": {"m": 2000}, "target": {"pace": None, "hr": None}, "quote": None},
                 _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120)], True),
                 _cooldown()]}),
@@ -2088,7 +2094,7 @@ WORKOUT_STEPS_CASES = [
      {"status": "steps", "missing": ["разминка", "заминка"], "steps": [_run(m=8000, pace=[295, 295])]}),
     # — темп диапазоном и пульс у серии
     ("4×2 км по 4:38–4:42 (пульс 162–168), пауза 2:00",
-     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+     {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
       "steps": [_warmup(), _rep(4, [_run(m=2000, pace=[278, 282], hr=[162, 168]), _rest(sec=120)], True),
                 _cooldown()]}),
     # — вид отдыха указан: «Восстановление», вопроса о виде нет
@@ -2099,9 +2105,9 @@ WORKOUT_STEPS_CASES = [
     # — неоднозначный текст выбирает человек
     ("14–16 км длительная",
      {"status": "choice", "kind": "range", "options": [
-         {"label": "14 км", "result": {"status": "steps", "missing": ["разминка", "заминка"],
+         {"label": "14 км", "result": {"status": "steps", "missing": [],
                                        "steps": [_run(m=14000)]}},
-         {"label": "16 км", "result": {"status": "steps", "missing": ["разминка", "заминка"],
+         {"label": "16 км", "result": {"status": "steps", "missing": [],
                                        "steps": [_run(m=16000)]}}]}),
     ("40 мин легко (Б: 3×3 км в темпе)",
      {"status": "choice", "kind": "variant", "options": [
@@ -2118,6 +2124,55 @@ WORKOUT_STEPS_CASES = [
     # — «последние N км» не угадываем
     ("20 км, последние 4 км до 5:10", {"status": "unparsed"}),
     # — строки таблицы решения 3
+    # — ревью 1, замечание 4: отдых в скобках, время с видом, повтор маркера
+    ("5×1 км по 4:30 (через 2:00)",
+     {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120)], True),
+                _cooldown()]}),
+    ("5×1 км по 4:30, через день", {"status": "unparsed"}),
+    ("5×1 км по 4:30, через 2–3 мин", {"status": "unparsed"}),
+    ("5×1 км по 4:30 через 2:00 трусцой",
+     {"status": "steps", "missing": ["разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120, kind="recovery")], True),
+                _cooldown()]}),
+    ("5×1 км по 4:30, отдых 2:00 стоя",
+     {"status": "steps", "missing": ["разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120, kind="rest")], True),
+                _cooldown()]}),
+    ("5×400 м по 4:00–4:08 / пауза 400 м трусца",
+     {"status": "steps", "missing": ["разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=400, pace=[240, 248]), _rest(m=400, kind="recovery")], True),
+                _cooldown()]}),
+    ("5×1 км по 4:30, трусцой 2 мин",
+     {"status": "steps", "missing": ["разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120, kind="recovery")], True),
+                _cooldown()]}),
+    # — ревью 1, замечание 5: цель разминки, одиночный пульс, длина без округления
+    ("разминка 2 км по 6:00, 6×800 м",
+     {"status": "steps", "missing": ["темп", "отдых", "заминка"],
+      "steps": [{"type": "warmup", "duration": {"m": 2000},
+                 "target": {"pace": [360, 360], "hr": None}, "quote": None},
+                _rep(6, [_run(m=800)], False), _cooldown()]}),
+    ("6×1 км пульс 165",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(6, [_run(m=1000, hr=[165, 165])], False), _cooldown()]}),
+    ("3×1250 м",
+     {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(3, [_run(m=1250)], False), _cooldown()]}),
+    # — ревью 1, замечание 6: пульс — тоже цель; у длительной разминку не просят
+    ("4×1000 м, пульс 163–169",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(4, [_run(m=1000, hr=[163, 169])], False), _cooldown()]}),
+    ("14–16 км длительная, пульс до 145",
+     {"status": "choice", "kind": "range", "options": [
+         {"label": "14 км", "result": {"status": "steps", "missing": [],
+                                       "steps": [_run(m=14000, hr=[None, 145])]}},
+         {"label": "16 км", "result": {"status": "steps", "missing": [],
+                                       "steps": [_run(m=16000, hr=[None, 145])]}}]}),
+    ("10 км в темпе гонки",
+     {"status": "steps", "missing": ["темп", "разминка", "заминка"],
+      "steps": [_run(m=10000, quote="в темпе гонки")]}),
+    # — «через день» после интервалов и «20 км, последние» уже выше
     ("5×1 км по 4:30",
      {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
       "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270])], False), _cooldown()]}),
@@ -2133,16 +2188,16 @@ WORKOUT_STEPS_CASES = [
       "steps": [_warmup(), _rep(5, [_run(m=1000)], False),
                 {"type": "cooldown", "duration": {"sec": 600}, "target": {"pace": None, "hr": None}, "quote": None}]}),
     ("4 км трусцой + 6×100 м",
-     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+     {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
       "steps": [_warmup(), _run(m=4000), _rep(6, [_run(m=100)], False), _cooldown()]}),
     ("5×1 км по 4:30, пульс 162–168",
      {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
       "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270], hr=[162, 168])], False), _cooldown()]}),
     ("3×2 км, ЧСС 162-168",
-     {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
       "steps": [_warmup(), _rep(3, [_run(m=2000, hr=[162, 168])], False), _cooldown()]}),
     ("5×1 км по 4:30, отдых 90 с",
-     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+     {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
       "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=90)], True), _cooldown()]}),
     ("5×1 км по 4:30 через 400 м трусцой",
      {"status": "steps", "missing": ["разминка", "заминка"],
@@ -2159,7 +2214,7 @@ WORKOUT_STEPS_CASES = [
       "steps": [_run(m=6000, quote="порог")]}),
     # несколько серий подряд; отдых относится к своей серии
     ("5×1 км по 4:30 через 2:00, 3×2 км по 4:40, пауза 90 с",
-     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+     {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
       "steps": [_warmup(),
                 _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120)], True),
                 _rep(3, [_run(m=2000, pace=[280, 280]), _rest(sec=90)], True),
@@ -2222,10 +2277,21 @@ def test_garmin_card_html_examples():
     gaps = _card_html("Интервалы 6×800 м")
     for piece in ("Повтор: 6 раз", "800 м", "темп, отдых", "не указано"):
         assert piece in gaps, piece
+    # у бега без цели строка «Темп», у разминки и заминки — «Цель» (макет)
+    assert ">Темп</span><span class=\"gm-none\">не указано</span>" in gaps
     # темп диапазоном — совета о ±5 с/км нет
     ranged = _card_html("4×2 км по 4:38–4:42 (пульс 162–168), пауза 2:00")
     assert "4:38–4:42 мин/км" in ranged and "Совет приложения: темп" not in ranged
     assert "162–168" in ranged
+    # цель разминки показывается, если она в плане (ревью 1, замечание 5)
+    warm = _card_html("разминка 2 км по 6:00, 6×800 м")
+    assert ">Темп</span><b>6:00 мин/км" in warm
+    # длина не округляется: 1250 м остаётся метрами (ревью 1, замечание 5)
+    meters = _card_html("3×1250 м")
+    assert "1250 м" in meters and "1.3 км" not in meters
+    # одиночный пульс — точное значение, а не «до» (ревью 1, замечание 5)
+    hr = _card_html("6×1 км пульс 165")
+    assert ">165<" in hr and "до 165" not in hr
     # нераспознанный текст — честный отказ без этапов
     broken = _card_html("Пирамида 1+2+3+2+1 км")
     assert "разобрать не удалось" in broken and "gm-steps" not in broken
@@ -2237,8 +2303,13 @@ def test_garmin_card_html_examples():
     assert "14 км" in picked and "ваш выбор" in picked and "gm-steps" in picked
     variant = _card_html("40 мин легко (Б: 3×3 км в темпе)", chosen=1)
     assert "Б: 3×3 км в темпе" in variant and "в темпе" in variant
+    # у выбранного варианта есть и просьба уточнить (ревью 1, замечание 6)
+    assert "Уточните у тренера" in variant
     simple = _card_html("40 мин легко (Б: 3×3 км в темпе)", chosen=0)
     assert "Отдельные этапы в часах не нужны" in simple
+    # у длительной с пульсом нет просьбы про разминку и заминку (ревью 1, зам. 6)
+    long_hr = _card_html("14–16 км длительная, пульс до 145", chosen=0)
+    assert "до 145" in long_hr and "Уточните у тренера" not in long_hr
     # текст плана экранируется: выбор несёт текст дня как есть в атрибуты нельзя
     injected = _card_html("40 мин легко (Б: <img onerror=x src=y>)", chosen=1)
     assert "<img" not in injected and "&lt;img" in injected
@@ -2321,7 +2392,8 @@ def test_day_sheet_opens_for_reading():
     open_fn = _fn(js, "openDaySheet")
     assert "planEditMode" in open_fn        # конструктор открыт — дни не открываются
     assert "mode: 'read'" in open_fn and "renderDaySheet();" in open_fn
-    assert "day-sheet-text" not in open_fn, "чтение не должно заполнять поле правки"
+    # поле правки не помнит прежний день (ревью 1, замечание 2)
+    assert "day-sheet-text').value = dayEdit.was;" in open_fn
     edit_fn = _fn(js, "openDayEdit")
     assert edit_fn.index("dayEdit.mode = 'edit';") < edit_fn.index("day-sheet-text').value = dayEdit.was")
     read = _fn(js, "toDayRead")
@@ -2376,6 +2448,39 @@ def test_day_sheet_help_describes_reading_and_the_card():
     # идентификатор якоря уникален и связан с разделом «Планы»
     html = INDEX.read_text(encoding="utf-8")
     assert html.count('id="help-day-sheet"') == 1
+
+
+def test_review_one_fixes_in_the_day_sheet():
+    """Ревью 1: форма правки скрыта в чтении, лист открывается всегда в чтении,
+    в правке видно только шапку и форму, focus и перерисовки по решению 6."""
+    js = APP_JS.read_text(encoding="utf-8")
+    # замечание 1: атрибут hidden не перекрывается flex, сохранение защищено
+    css = STYLE.read_text(encoding="utf-8")
+    assert ".day-edit[hidden] { display: none; }" in css
+    save = _fn(js, "saveDayEdit")
+    assert "edit.mode !== 'edit'" in save
+    # замечание 2: лист всегда открывается в чтении, поле не помнит прежний день
+    assert "day-sheet-text').value = dayEdit.was;" in _fn(js, "openDaySheet")
+    assert "showDayReadDom();" in _fn(js, "openDaySheet") and "showDayReadDom();" in _fn(js, "toDayRead")
+    # замечание 3: в правке видно только шапку и форму
+    assert "day-scroll').style.display = 'none';" in _fn(js, "openDayEdit")
+    assert "showDayReadDom();" in _fn(js, "toDayRead")
+    # замечание 12: сообщения — блоками .ai-state, пропущено нейтрально
+    assert "'ai-state '" in _fn(js, "dayNote")
+    assert "day-missed" in _fn(js, "daySheetFactHtml")
+    # замечание 10: чужая правка другого дня лист не перерисовывает
+    refresh = _fn(js, "refreshDaySheet")
+    assert "text !== dayEdit.renderedText" in refresh
+    assert "refreshDaySheet();" in _fn(js, "loadCompliance")
+    assert "refreshDaySheet();" in _fn(js, "loadWeather")
+    assert "dayEdit.renderedText = text;" in _fn(js, "renderDaySheet")
+    # замечание 8: фокус после выбора и возврат на день таблицы той же недели
+    assert "opts[index]" in _fn(js, "setGarminChoice")
+    rows = _js_section(js, "function planViewRowsHtml(", "\n}\n")
+    assert 'data-day="${f}" data-week="${escapeHtml(r.w ?? i + 1)}"' in rows
+    close = _fn(js, "closeDaySheet")
+    assert '.pd[data-day="${field}"][data-week="${week}"]' in close
+    assert "offsetParent !== null" in close
 
 
 def test_day_sheet_lifts_over_the_keyboard():

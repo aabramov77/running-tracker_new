@@ -844,11 +844,13 @@ table.pb-table td:last-child { text-align: right; }
 .day-fact { margin-top: 8px; }
 .day-fact b { font-family: 'DM Mono', monospace; font-weight: 500; }
 .day-note { margin-top: 8px; color: var(--text-muted); }
+.day-missed { color: var(--text-muted); }   /* пропущенный день — нейтрально (ревью 1, замечание 12) */
 .day-sheet .ai-state { margin: 12px 0 0; }
 .day-wx { margin-top: 12px; }
 .day-wx summary { padding: 8px 0; cursor: pointer; }
 .day-wx .wx-detail { margin: 0; }
 .day-edit { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; margin: 0 -20px; padding: 8px 20px 4px; }
+.day-edit[hidden] { display: none; }   /* атрибут hidden не перекрывается flex (ревью 1, замечание 1) */
 .day-edit > * { flex: none; }
 .day-edit textarea { border: 1px solid var(--text-muted); }
 .day-edit textarea::placeholder { color: var(--text-muted); opacity: 1; }
