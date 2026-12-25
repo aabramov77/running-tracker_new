@@ -1546,7 +1546,7 @@ async function loadCompliance() {
     COMPLIANCE = null;
   }
   renderPlan();
-  refreshDaySheet();   // #134: лист читает план/факт — если текст дня изменился
+  renderDaySheet();   // #134: открытый лист читает план/факт (решение 4)
   if (document.getElementById('tab-stats').classList.contains('active')) renderCharts();
 }
 
@@ -1588,7 +1588,7 @@ async function loadWeather() {
     WEATHER = null;
   }
   renderPlan();
-  refreshDaySheet();   // #134: лист читает погоду — если текст дня изменился
+  renderDaySheet();   // #134: открытый лист читает погоду (решение 4)
 }
 
 // Дни прогноза по дате; пусто, если прогноза нет.
@@ -1916,14 +1916,17 @@ function _wStripVolume(s) {
 }
 
 // Разделители фрагментов — «,», «+», «;»; скобки не разрезаем: «(пульс 162–168)»
-// остаётся рядом с серией.
+// остаётся рядом с серией. Запятая между цифрами — десятичная, не граница
+// (ревью 2, замечание 15): «10,5 км», «5×1,5 км».
 function _wSplit(s) {
   const out = [];
   let cur = '', depth = 0;
-  for (const ch of s) {
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
     if (ch === '(') depth++;
     else if (ch === ')') depth = Math.max(0, depth - 1);
-    if (depth === 0 && ',;+'.includes(ch)) { out.push(cur); cur = ''; continue; }
+    const decimal = ch === ',' && /\d$/.test(cur) && i + 1 < s.length && /\d/.test(s[i + 1]);
+    if (depth === 0 && !decimal && ',;+'.includes(ch)) { out.push(cur); cur = ''; continue; }
     cur += ch;
   }
   out.push(cur);
@@ -1977,14 +1980,13 @@ function _wStepParts(s, extraSkip) {
     /(?<![а-я])(?:пульс|чсс)(?![а-я])\s*[:]?\s*(до\s+)?(\d{2,3})(?:\s*[-–—]\s*(\d{2,3}))?|\(\s*(до\s+)?(\d{2,3})\s*[-–—]\s*(\d{2,3})\s*\)/);
   if (hr) {
     // «до 145» — только верхняя граница; одиночный пульс без «до» — точное
-    // значение, а не верхняя граница (ревью 1, замечание 5).
+    // значение, а не верхняя граница (ревью 1, замечание 5). «до 140–150» —
+    // верхняя граница B, нижняя не выдумывается (ревью 2, замечание 5).
     const up = !!(hr[1] || hr[4]);
     const a = +(hr[2] ?? hr[5]);
     const b = (hr[3] ?? hr[6]) != null ? +(hr[3] ?? hr[6]) : null;
     if (a < 60 || a > 220 || (b != null && (b < 60 || b > 220))) return { ...out, broken: true };
-    // Одиночный пульс без «до» — точное значение, а не верхняя граница
-    // (ревью 1, замечание 5).
-    out.hr = up ? [null, a] : b != null ? [Math.min(a, b), Math.max(a, b)] : [a, a];
+    out.hr = up ? [null, b ?? a] : b != null ? [Math.min(a, b), Math.max(a, b)] : [a, a];
     residue = residue.replace(hr[0], ' ');
   }
   // Длина: километры, минуты, метры, секунды.
@@ -2007,10 +2009,10 @@ function _wStepParts(s, extraSkip) {
 }
 
 // Отдых серии: «через 400 м трусцой», «/ 2 мин», «пауза 2:00», «трусца 2:30»,
-// «через 2:00 трусцой», «отдых 2:00 стоя». Маркер вида может повторяться
+// «через 2:00 трусцой», «отдых 2:00 стоя», «через 400 м по 6:00» (цель отдыха
+// не теряется — ревью 2, замечание 14). Маркер вида может повторяться
 // («/ пауза …»). Время в «через 2:00» — это не темп, границы не проверяем.
 function _wRestFromContent(content) {
-  const type = _wRestType(content);
   let trimmed = content.trim();
   while (1) {   // «/ пауза 400 м трусца» — маркер отдыха повторно
     const again = trimmed.match(
@@ -2018,16 +2020,28 @@ function _wRestFromContent(content) {
     if (!again) break;
     trimmed = trimmed.slice(again[0].length).trim();
   }
+  // «за 2:30» — время отдыха, вырезаем до разбора, чтобы остаток был опознан.
+  const behind = trimmed.match(/(?<![а-я])за\s+(\d{1,2}:[0-5]\d)(?![\d:])/);
+  if (behind) trimmed = trimmed.replace(behind[0], ' ').trim();
   // Время и вид рядом: «2:00 трусцой» — время отдыха и его вид.
   const timeMatch = trimmed.match(/^(\d{1,2}:[0-5]\d)(?![\d:])/);
   const time = timeMatch
     ? { sec: timeMatch[1].split(':').reduce((a, v) => a * 60 + +v, 0) } : null;
-  const tail = time ? trimmed.slice(timeMatch[0].length) : trimmed;
-  const parts = time ? { residue: tail.replace(_W_SKIP_RE, ' ') } : _wStepParts(trimmed);
+  const parts = time ? { residue: trimmed.slice(timeMatch[0].length).replace(_W_SKIP_RE, ' ') }
+    : _wStepParts(trimmed);
   if (_wBroken(parts)) return null;
-  const duration = parts.duration ?? time;
+  // «трусцой за 2:30» при указанном расстоянии: в Garmin восстановление
+  // задаётся либо расстоянием, либо временем — не угадываем (решение 3).
+  if (behind && parts.duration) return null;
+  const duration = parts.duration
+    ?? (behind ? { sec: behind[1].split(':').reduce((a, v) => a * 60 + +v, 0) }
+               : time);
   if (!duration) return null;
-  return { type, duration, target: { pace: null, hr: null }, quote: null };
+  return {
+    type: null, duration,
+    target: { pace: parts.pace ?? null, hr: parts.hr ?? null },
+    quote: parts.quote ?? null,
+  };
 }
 
 // Отдых целым фрагментом после серии; вид — по всему фрагменту, «трусцой 2
@@ -2075,10 +2089,10 @@ function _wSeriesStep(frag) {
   const rep = { type: 'repeat', count: +m[1], steps: [run], hasRest: !!after.rest };
   if (after.rest) {
     // Непонятый отдых — весь текст не разобран (ревью 1, замечание 4):
-    // этап с null в карточке не показываем.
+    // этап с null в карточке не показываем. Вид — из того же хвоста.
     const rest = _wRestFromContent(after.rest.content);
     if (!rest) return null;
-    rep.steps.push(rest);
+    rep.steps.push({ ...rest, type: _wRestType(after.rest.content) });
   }
   return rep;
 }
@@ -2456,21 +2470,29 @@ function planWeekHtml(plan, weeks, cw, idx, { onStep, onToday, onDay, onView, we
 // ── Правка одного дня (#48): конструктора на телефоне нет, день правится в листе ──
 let dayEdit = null;   // { idx, field, was } — открытая ячейка и её текст на момент открытия
 
-// Сообщение в листе дня или у тренера: блок состояния, как в разделе
-// «ИИ-тренер» (решение 5, ревью 1, замечание 12). kind — '' | 'error' | 'warn'.
-function dayNote(text, isError = false, id = 'day-sheet-msg', kind) {
-  const el = document.getElementById(id);
+// Сообщение в листе дня — блок состояния, как в разделе «ИИ-тренер»
+// (решение 5, ревью 1, замечание 12). kind — '' | 'error' | 'warn' | 'done'.
+function daySheetNote(text, kind) {
+  const el = document.getElementById('day-sheet-msg');
   if (!el) return;
   if (!text) {
     el.textContent = '';
     el.style.display = 'none';
     return;
   }
-  const state = kind || (isError ? 'error' : 'done');
-  el.className = 'ai-state ' + state;
-  el.innerHTML = `<span aria-hidden="true">${state === 'error' ? '⚠' : '✓'}</span>`
+  el.className = 'ai-state ' + kind;
+  el.innerHTML = `<span aria-hidden="true">${kind === 'done' ? '✓' : '⚠'}</span>`
     + `<div>${escapeHtml(text)}</div>`;
   el.style.display = '';
+}
+
+// Сообщение в листе тренера — как до #134: текст и цвет (ревью 2, замеч. 16).
+function dayNote(text, isError = false, id = 'day-sheet-msg') {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = isError ? 'var(--c-danger)' : '';
+  el.style.display = text ? 'inline' : 'none';
 }
 
 // Заголовок листа дня (#94): день недели, дата, если план датирован, и неделя —
@@ -2589,6 +2611,11 @@ function renderDaySheet() {
   const text = r ? (r[dayEdit.field] || '') : '';
   const scroll = document.getElementById('day-scroll');
   const top = scroll.scrollTop;   // перерисовка не уводит прокрутку (решение 6)
+  // Раскрытая погода и фокус внутри листа тоже сохраняются (ревью 2, замеч. 10).
+  const openDetails = [...scroll.querySelectorAll('details')].map(d => d.open);
+  const focusedIn = scroll.contains(document.activeElement)
+    ? (document.activeElement === scroll ? scroll
+       : (document.activeElement.textContent || null)) : null;
   document.getElementById('day-sheet-title').textContent =
     daySheetTitle(compliantWeeks(), dayEdit.idx, dayEdit.field, r ? (r.w ?? dayEdit.idx + 1) : dayEdit.idx + 1);
   // Карточка берётся по тексту, который показан в листе (решение 2).
@@ -2617,19 +2644,20 @@ function renderDaySheet() {
     + daySheetStatusHtml()
     + (card ? garminCardHtml(card, dayEdit.choice) : '')
     + `<div id="day-sheet-wx">${wx}</div>`;
+  // Перерисовка не разрушает чтение (решение 4, ревью 2, замечание 10):
+  // прокрутка, раскрытая погода и фокус внутри листа сохраняются.
   scroll.scrollTop = top;
-  // Что уже нарисовано: чужая правка другого дня лист не перерисовывает
-  // (решение 6, ревью 1, замечание 10).
-  dayEdit.renderedText = text;
-}
-
-// Перерисовать лист чтения, только если текст дня изменился: раскрытая
-// погода, прокрутка и фокус переживают перерисовку (ревью 1, замечание 10).
-function refreshDaySheet() {
-  if (!dayEdit || dayEdit.mode !== 'read') return;
-  const r = PLAN && PLAN[dayEdit.idx] ? PLAN[dayEdit.idx] : null;
-  const text = r ? (r[dayEdit.field] || '') : '';
-  if (text !== dayEdit.renderedText) renderDaySheet();
+  [...scroll.querySelectorAll('details')].forEach((d, i) => {
+    if (openDetails[i] !== undefined) d.open = openDetails[i];
+  });
+  if (focusedIn) {
+    if (focusedIn === scroll) scroll.focus();
+    else {
+      const back = [...scroll.querySelectorAll('summary')]
+        .find(s => s.textContent === focusedIn);
+      back?.focus();
+    }
+  }
 }
 
 // Сообщения чтения (решения 5 и 6): «✓ Сохранено» после записи и предупреждение
@@ -2670,9 +2698,11 @@ const GM_NAMES = { warmup: 'Разминка', run: 'Бег', recovery: 'Вос�
 const GM_STRIDE_M = 400;
 
 function gmFmtM(m) {
-  // В километры — только целые: 1250 м не превращается в «1.3 км»
-  // (ревью 1, замечание 5).
-  return m % 1000 === 0 ? `${m / 1000} км` : `${Math.round(m)} м`;
+  // В километры — только точные значения не меньше километра
+  // (10500 → 10,5 км; 1250 м не округляется до «1.3 км»; 800 м — метрами).
+  return m >= 1000 && m % 100 === 0
+    ? `${Number((m / 1000).toFixed(1)).toString().replace('.', ',')} км`
+    : `${Math.round(m)} м`;
 }
 
 function gmFmtSec(sec) {
@@ -2721,7 +2751,9 @@ function gmTargetHtml(step) {
       rows.push(`<div class="gm-row"><span>Нижняя граница</span><span class="gm-none">не указано</span></div>`);
     }
   }
-  if (!step.target.pace && !step.quote && !step.target.hr) {
+  // «Темп/Цель: не указано» — у беговых этапов; у отдыха пустой цели не бывает.
+  const mayAskTarget = step.type === 'run' || step.type === 'warmup' || step.type === 'cooldown';
+  if (mayAskTarget && !step.target.pace && !step.quote && !step.target.hr) {
     rows.push(`<div class="gm-row"><span>${step.type === 'run' ? 'Темп' : 'Цель'}</span>`
       + `<span class="gm-none">не указано</span></div>`);
   }
@@ -2748,6 +2780,10 @@ function gmStageStepHtml(s, chosenMark) {
     }
   } else {   // recovery | rest | pause
     rows.push(gmDurationRow(s));
+    // Цель отдыха — если она есть в плане (ревью 2, замечание 14).
+    const target = gmTargetHtml(s);
+    rows.push(target.rows);
+    extra += target.note + target.tip;
     if (s.type === 'pause') {
       extra += '<p class="gm-note">В плане не сказано, трусцой или стоя. '
         + 'Трусцой — выберите «Восстановление», стоя — «Отдых».</p>';
@@ -2875,7 +2911,7 @@ async function saveDayEdit() {
   const edit = dayEdit;
   if (!edit) return;
   // Иначе сохранение открытого конструктора записало бы план без этой правки.
-  if (planEditMode) { dayNote('Сначала сохраните или отмените правку плана', true); return; }
+  if (planEditMode) { daySheetNote('Сначала сохраните или отмените правку плана', 'error'); return; }
   // Вне правки писать нечего: в чтении кнопки сохранения нет на экране,
   // а случайный вызов не затирает день (ревью 1, замечание 1).
   if (edit.mode !== 'edit') return;
@@ -2912,11 +2948,11 @@ async function saveDayEdit() {
       const row = activePlanId() === planId ? PLAN[edit.idx] : null;
       if (!row) { closeDaySheet(); alert(e.message + PLAN_STALE_HELP); return; }
       edit.was = row[edit.field] || '';
-      dayNote(`План изменился: сейчас здесь «${edit.was || 'пусто'}». Сохраните ещё раз, чтобы заменить.` + PLAN_STALE_HELP,
+      daySheetNote(`План изменился: сейчас здесь «${edit.was || 'пусто'}». Сохраните ещё раз, чтобы заменить.` + PLAN_STALE_HELP,
         false, 'day-sheet-msg', 'warn');
       return;
     }
-    dayNote('Не удалось сохранить: ' + e.message, true);
+    daySheetNote('Не удалось сохранить: ' + e.message, 'error');
   } finally {
     btn.disabled = false; btn.textContent = 'Сохранить';
   }

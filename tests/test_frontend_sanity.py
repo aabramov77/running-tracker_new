@@ -2058,10 +2058,10 @@ def _run(m=None, sec=None, pace=None, hr=None, quote=None):
             "target": {"pace": pace, "hr": hr}, "quote": quote}
 
 
-def _rest(sec=None, m=None, kind="pause"):
+def _rest(sec=None, m=None, kind="pause", pace=None, hr=None, quote=None):
     return {"type": kind,
             "duration": ({"sec": sec} if sec is not None else {"m": m} if m is not None else None),
-            "target": {"pace": None, "hr": None}, "quote": None}
+            "target": {"pace": pace, "hr": hr}, "quote": quote}
 
 
 def _rep(count, steps, has_rest):
@@ -2121,6 +2121,33 @@ WORKOUT_STEPS_CASES = [
     # — «по 1:30» это время отрезка, не темп; серия без единицы
     ("8×400 м по 1:30", {"status": "unparsed"}),
     ("8×400", {"status": "unparsed"}),
+    # — ревью 2, замечание 14: цель отдыха не теряется
+    ("5×1 км по 4:30 через 400 м по 6:00",
+     {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]),
+                _rest(m=400, kind="pause", pace=[360, 360])], True), _cooldown()]}),
+    ("5×1 км по 4:30 через 400 м пульс до 120",
+     {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]),
+                _rest(m=400, kind="pause", hr=[None, 120])], True), _cooldown()]}),
+    # расстояние и «за 2:30» — в Garmin восстановление задаётся чем-то одним
+    ("5×1 км по 4:30 через 400 м трусцой за 2:30", {"status": "unparsed"}),
+    # — ревью 2, замечание 15: запятая — десятичный разделитель
+    ("10,5 км средний",
+     {"status": "steps", "missing": ["темп", "разминка", "заминка"],
+      "steps": [_run(m=10500)]}),    ("темповый 7,5 км по 4:50",
+     {"status": "steps", "missing": ["разминка", "заминка"],
+      "steps": [_run(m=7500, pace=[290, 290])]}),
+    ("5×1,5 км по 4:30",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1500, pace=[270, 270])], False), _cooldown()]}),
+    # — ревью 2, замечание 5: «до A–B» — верхняя граница B
+    ("5×1 км пульс до 140–150",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, hr=[None, 150])], False), _cooldown()]}),
+    ("5×1 км (до 150–160)",
+     {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, hr=[None, 160])], False), _cooldown()]}),
     # — «последние N км» не угадываем
     ("20 км, последние 4 км до 5:10", {"status": "unparsed"}),
     # — строки таблицы решения 3
@@ -2450,9 +2477,10 @@ def test_day_sheet_help_describes_reading_and_the_card():
     assert html.count('id="help-day-sheet"') == 1
 
 
-def test_review_one_fixes_in_the_day_sheet():
-    """Ревью 1: форма правки скрыта в чтении, лист открывается всегда в чтении,
-    в правке видно только шапку и форму, focus и перерисовки по решению 6."""
+def test_review_one_and_two_fixes_in_the_day_sheet():
+    """Ревью 1 и 2: форма правки скрыта в чтении, лист открывается всегда в
+    чтении, в правке видно только шапку и форму; сообщения — блоками .ai-state;
+    перерисовка загрузками сохраняет прокрутку, раскрытую погоду и фокус."""
     js = APP_JS.read_text(encoding="utf-8")
     # замечание 1: атрибут hidden не перекрывается flex, сохранение защищено
     css = STYLE.read_text(encoding="utf-8")
@@ -2465,15 +2493,20 @@ def test_review_one_fixes_in_the_day_sheet():
     # замечание 3: в правке видно только шапку и форму
     assert "day-scroll').style.display = 'none';" in _fn(js, "openDayEdit")
     assert "showDayReadDom();" in _fn(js, "toDayRead")
-    # замечание 12: сообщения — блоками .ai-state, пропущено нейтрально
-    assert "'ai-state '" in _fn(js, "dayNote")
+    # замечание 12: сообщения спортсмена — блоками .ai-state, у тренера — прежние
+    assert "'ai-state '" in _fn(js, "daySheetNote")
+    assert "'ai-state '" not in _fn(js, "dayNote")
     assert "day-missed" in _fn(js, "daySheetFactHtml")
-    # замечание 10: чужая правка другого дня лист не перерисовывает
-    refresh = _fn(js, "refreshDaySheet")
-    assert "text !== dayEdit.renderedText" in refresh
-    assert "refreshDaySheet();" in _fn(js, "loadCompliance")
-    assert "refreshDaySheet();" in _fn(js, "loadWeather")
-    assert "dayEdit.renderedText = text;" in _fn(js, "renderDaySheet")
+    # замечание 12 (ревью 2): у предупреждения значок «⚠», у успеха «✓»
+    assert "kind === 'done' ? '✓' : '⚠'" in _fn(js, "daySheetNote")
+    # замечание 10 (ревью 2): загрузки перерисовывают открытый лист,
+    # перерисовка сохраняет прокрутку, раскрытую погоду и фокус
+    sheet = _fn(js, "renderDaySheet")
+    assert "const openDetails = " in sheet and "const focusedIn = " in sheet
+    assert sheet.index("scroll.scrollTop = top;") < sheet.index("d.open = openDetails[i]")
+    assert sheet.index("d.open = openDetails[i]") < sheet.index("scroll.focus();")
+    assert "renderDaySheet();" in _fn(js, "loadCompliance")
+    assert "renderDaySheet();" in _fn(js, "loadWeather")
     # замечание 8: фокус после выбора и возврат на день таблицы той же недели
     assert "opts[index]" in _fn(js, "setGarminChoice")
     rows = _js_section(js, "function planViewRowsHtml(", "\n}\n")
