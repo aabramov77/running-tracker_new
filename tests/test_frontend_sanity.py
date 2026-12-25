@@ -2332,6 +2332,48 @@ def test_day_sheet_opens_for_reading():
     assert 'onclick="saveDayEdit()"' in html   # прежняя запись на месте
 
 
+def test_today_opens_the_day_sheet():
+    """#134 (4.1): строка «Подробнее о тренировке» — вход в лист сегодняшнего
+    дня; подпись про Garmin — только когда есть карточка."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "renderToday")
+    assert "today-open" in body and "Подробнее о тренировке" in body
+    assert body.index("daySheetCard(PLAN[cw][field]") < body.index("Этапы и настройка в Garmin")
+    fn = _fn(js, "openTodaySheet")
+    assert "getCurrentWeek()" in fn and "from: 'today'" in fn and "mode: 'read'" in fn
+
+
+def test_day_list_and_sheet_are_keyboard_reachable():
+    """#134 (4.2): день списка — кнопка с data-day; лист закрывает Esc; пока
+    лист открыт, экран и нижняя панель inert; фокус возвращается на день."""
+    js = APP_JS.read_text(encoding="utf-8")
+    rows = _js_section(js, "function planWeekHtml(", "\n}\n")
+    assert "handler ? 'button' : 'div'" in rows and 'data-day="${f}"' in rows
+    assert "wxShortHtml(forecast)" in rows
+    assert "span class=" in _fn(js, "wxShortHtml")
+    assert "setDaySheetInert(true);" in _fn(js, "openDaySheet")
+    inert = _fn(js, "setDaySheetInert")
+    assert "'.app, .tabbar'" in inert and "el.inert = on" in inert
+    close = _fn(js, "closeDaySheet")
+    assert close.index("setDaySheetInert(false);") < close.index("checkPlanFresh();")
+    assert 'pw-day[data-day="${field}"]' in close and ".focus?.()" in close
+    esc = re.search(r"document\.addEventListener\('keydown', \(e\) => \{[^}]*\}", js, re.S)
+    assert esc and "e.key !== 'Escape'" in esc.group(0) and "closeDaySheet();" in esc.group(0)
+
+
+def test_day_sheet_lifts_over_the_keyboard():
+    """#134 (4.3): высота экранной клавиатуры — из visualViewport, как у
+    aiKeyboard; лист поднимается только в режиме правки."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "dayKeyboard")
+    assert "visualViewport" in body and "day-sheet-text" in body
+    assert "dayEdit.mode === 'edit'" in body
+    assert "addEventListener('resize', dayKeyboard)" in js
+    assert "addEventListener('focus', dayKeyboard)" in js
+    css = STYLE.read_text(encoding="utf-8")
+    assert "body.day-typing .day-sheet { margin-bottom: var(--day-kb, 0px); }" in css
+
+
 def test_plan_table_handlers_are_passed_by_name():
     """Таблицу спортсмена и тренера рисует один planViewRowsHtml (#94):
     обработчики дня и свёрнутых недель приходят по имени, внутри не зашиты."""

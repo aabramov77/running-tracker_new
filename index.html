@@ -1627,32 +1627,6 @@
     </div>
   </div>
 
-  <!-- Лист дня: чтение и правка (#134, #48) -->
-  <div id="day-sheet" class="run-detail-overlay" onclick="closeDaySheet(event)">
-    <div class="run-detail-card day-sheet" role="dialog" aria-modal="true" aria-labelledby="day-sheet-title">
-      <div class="day-head">
-        <div class="day-date" id="day-sheet-title"></div>
-        <button class="btn-sm day-x" onclick="closeDaySheet()" aria-label="Закрыть">✕</button>
-      </div>
-      <div class="day-scroll" id="day-scroll" tabindex="0" role="region" aria-labelledby="day-sheet-title"></div>
-      <div class="day-foot" id="day-foot">
-        <button class="btn-sm" id="day-sheet-edit-btn" onclick="openDayEdit()">Изменить тренировку</button>
-      </div>
-      <div class="day-edit" id="day-edit-block" hidden>
-        <div id="day-sheet-msg" role="alert"></div>
-        <div class="form-group">
-          <label for="day-sheet-text">Тренировка по плану</label>
-          <textarea id="day-sheet-text" rows="3" placeholder="Например: 8 км легко. Пусто — отдых"></textarea>
-        </div>
-        <p class="hint">Сохранение создаёт новую версию плана, прежняя остаётся в истории.</p>
-        <div class="day-edit-actions">
-          <button class="btn-primary" id="day-sheet-save" onclick="saveDayEdit()">Сохранить</button>
-          <button class="btn-sm" onclick="cancelDayEdit()">Отмена</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- Тренер правит один день плана спортсмена (#62) -->
   <div id="coach-day-sheet" class="run-detail-overlay" onclick="coachCloseDay(event)">
     <div class="run-detail-card">
@@ -1691,6 +1665,32 @@
   </div>
 
 </div>
+
+  <!-- Лист дня: чтение и правка (#134, #48) -->
+  <div id="day-sheet" class="run-detail-overlay" onclick="closeDaySheet(event)">
+    <div class="run-detail-card day-sheet" role="dialog" aria-modal="true" aria-labelledby="day-sheet-title">
+      <div class="day-head">
+        <div class="day-date" id="day-sheet-title"></div>
+        <button class="btn-sm day-x" onclick="closeDaySheet()" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="day-scroll" id="day-scroll" tabindex="0" role="region" aria-labelledby="day-sheet-title"></div>
+      <div class="day-foot" id="day-foot">
+        <button class="btn-sm" id="day-sheet-edit-btn" onclick="openDayEdit()">Изменить тренировку</button>
+      </div>
+      <div class="day-edit" id="day-edit-block" hidden>
+        <div id="day-sheet-msg" role="alert"></div>
+        <div class="form-group">
+          <label for="day-sheet-text">Тренировка по плану</label>
+          <textarea id="day-sheet-text" rows="3" placeholder="Например: 8 км легко. Пусто — отдых"></textarea>
+        </div>
+        <p class="hint">Сохранение создаёт новую версию плана, прежняя остаётся в истории.</p>
+        <div class="day-edit-actions">
+          <button class="btn-primary" id="day-sheet-save" onclick="saveDayEdit()">Сохранить</button>
+          <button class="btn-sm" onclick="cancelDayEdit()">Отмена</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
 <!-- Нижняя панель (#48): видна только на узком экране -->
 <nav class="tabbar" id="tabbar">

@@ -904,6 +904,8 @@ table.pb-table td:last-child { text-align: right; }
   .day-foot .btn-sm, .day-edit .btn-sm { flex: 1 1 auto; min-height: 44px; font-size: 14px; }
   .day-edit .btn-primary { flex: 1 1 auto; }
   .day-wx summary { padding: 12px 0; }
+  /* Лист поднимается над экранной клавиатурой (#134, задача 4.3) */
+  body.day-typing .day-sheet { margin-bottom: var(--day-kb, 0px); }
 }
 
 .more-row {
@@ -1052,6 +1054,10 @@ table.pb-table td:last-child { text-align: right; }
   }
   .pw-day[onclick] { cursor: pointer; }      /* у тренера без права правки дни не открываются (#62) */
   .pw-day:last-child { border-bottom: none; }
+  /* День — кнопка: открывается с клавиатуры (#134) */
+  button.pw-day { width: calc(100% + 16px); border: 0; border-bottom: 0.5px solid var(--border); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  button.pw-day:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+  button.pw-day .pw-wx { display: block; }
   .pw-day.today {
     background: var(--c-accent-light); color: var(--c-accent-dark);
     border-radius: 8px; border-bottom-color: transparent;

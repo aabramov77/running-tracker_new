@@ -1623,13 +1623,14 @@ function wxVenueHtml(day) {
 }
 
 // Кратко — в строке дня недели на телефоне; подробности в листе дня.
+// span, потому что строка дня — кнопка (внутри только строчные элементы, #134).
 function wxShortHtml(day) {
   if (!day) return '';
   const parts = [`${escapeHtml(day.weather.icon)} ${wxDeg(day.weather.at_run.t)}`];
   const venue = wxVenueHtml(day);
   if (venue) parts.push(venue);
   else if (day.why) parts.push(escapeHtml(day.why));
-  return `<div class="pw-wx wx-${escapeHtml(day.level)}">${parts.join(' · ')}</div>`;
+  return `<span class="pw-wx wx-${escapeHtml(day.level)}">${parts.join(' · ')}</span>`;
 }
 
 // Кратко — в ячейке дня таблицы плана (#94): значок и температура, место —
@@ -2384,13 +2385,16 @@ function planWeekHtml(plan, weeks, cw, idx, { onStep, onToday, onDay, onView, we
     const date = day ? `${day.date.slice(8)}.${day.date.slice(5, 7)}` : '';
     const forecast = day ? wx[day.date] : null;
     const handler = onDay ? onDay : (forecast && onView);
+    // День, который можно открыть — кнопка: открывается и с клавиатуры (#134).
+    // Внутри кнопки только строчные элементы; нажать нельзя — прежний div.
+    const tag = handler ? 'button' : 'div';
     const open = handler ? ` onclick="${handler}(${idx},'${f}')"` : '';
     // Сегодняшний и будущие дни текущей недели не пропущены — это решает dayFactHtml
-    return `<div class="pw-day${day && day.date === today ? ' today' : ''}"${open}>
-        <div class="pw-dow">${label[f]}<span>${escapeHtml(date)}</span></div>
-        <div class="pw-text">${workoutKindHtml(r[f])}${escapeHtml(r[f] || '') || '<span class="pw-rest">—</span>'}${wxShortHtml(forecast)}</div>
-        <div class="pw-fact">${dayFactHtml(day, past)}</div>
-      </div>`;
+    return `<${tag} class="pw-day${day && day.date === today ? ' today' : ''}"${open} data-day="${f}">
+        <span class="pw-dow">${label[f]}<span>${escapeHtml(date)}</span></span>
+        <span class="pw-text">${workoutKindHtml(r[f])}${escapeHtml(r[f] || '') || '<span class="pw-rest">—</span>'}${wxShortHtml(forecast)}</span>
+        <span class="pw-fact">${dayFactHtml(day, past)}</span>
+      </${tag}>`;
   }).join('');
 
   return `
@@ -2438,14 +2442,53 @@ function openDaySheet(idx, field) {
   dayEdit = { idx, field, was: r[field] || '', mode: 'read', choice: null, notice: null, saved: false };
   renderDaySheet();
   document.getElementById('day-sheet').classList.add('active');
+  setDaySheetInert(true);   // остальное приложение фокус не получает (решение 7)
+  document.querySelector('#day-sheet .day-x').focus();
+}
+
+// Вход в лист дня с «Сегодня» (4.1): после закрытия остаёмся на «Сегодня».
+function openTodaySheet() {
+  const field = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date().getDay()];
+  const cw = getCurrentWeek();
+  if (!PLAN || !PLAN[cw] || !PLAN[cw][field]) return;
+  if (planEditMode) return;
+  const r = PLAN[cw];
+  dayEdit = { idx: cw, field, was: r[field] || '', mode: 'read', choice: null,
+              notice: null, saved: false, from: 'today' };
+  renderDaySheet();
+  document.getElementById('day-sheet').classList.add('active');
+  setDaySheetInert(true);
+  document.querySelector('#day-sheet .day-x').focus();
 }
 
 function closeDaySheet(event) {
   if (event && event.target !== document.getElementById('day-sheet')) return;
-  document.getElementById('day-sheet').classList.remove('active');
+  const sheet = document.getElementById('day-sheet');
+  if (!sheet.classList.contains('active')) return;
+  const field = dayEdit?.field, from = dayEdit?.from;
+  sheet.classList.remove('active');
+  setDaySheetInert(false);
   dayEdit = null;
+  // Фокус возвращается туда, откуда лист открыли (решение 7): вход с
+  // «Сегодня» — на строку входа, из списка — на день по data-day (ищется
+  // заново, не по ссылке), не найден — активная вкладка.
+  const day = from !== 'today' && field
+    && document.querySelector(`#plan-week .pw-day[data-day="${field}"]`);
+  (day || (from === 'today' && document.getElementById('today-open-btn'))
+    || document.querySelector('.nav-btn.active, .tabbar-btn.active'))?.focus?.();
   checkPlanFresh();   // #133: лист закрыт — введённого больше нет, план сверяется снова
 }
+
+// Пока лист открыт, экран и нижняя панель фокус не получают (решение 7).
+function setDaySheetInert(on) {
+  document.querySelectorAll('.app, .tabbar').forEach(el => { el.inert = on; });
+}
+
+// Esc закрывает лист в любом режиме, введённое теряется — как нажатие мимо.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !dayEdit) return;
+  closeDaySheet();
+});
 
 // «Изменить тренировку»: тот же лист переключается на правку (решение 4).
 function openDayEdit() {
@@ -2800,11 +2843,12 @@ function renderToday() {
 
   // Погода на сегодня (#72) — в любой ветке, где для плана есть прогноз
   const wxToday = wxDetailHtml(weatherByDate(WEATHER)[today]);
-  const hero = (meta, title, sub, actions) => `<div class="card today-hero">
+  const hero = (meta, title, sub, actions, openHtml = '') => `<div class="card today-hero">
       <div class="today-when">${meta}</div>
       <div class="today-title">${title}</div>
       ${sub ? `<div class="today-sub">${sub}</div>` : ''}
       ${wxToday}
+      ${openHtml}
       <div class="today-actions">${actions}</div>
     </div>`;
   const recordBtn = `<button class="btn-primary" onclick="openAddSheet()">Записать</button>`;
@@ -2840,11 +2884,17 @@ function renderToday() {
   const week = (compliantWeeks() || [])[cw] || null;
   const day = week ? (week.days || []).find(d => d.date === today) : null;
   const ran = day && (day.status === 'done' || day.status === 'extra');
+  // Вход в лист дня с «Сегодня» (4.1): подпись — только если есть карточка.
+  const card = daySheetCard(PLAN[cw][field] || '', cw, field);
+  const openToday = `<button class="today-open" id="today-open-btn" onclick="openTodaySheet()">`
+    + `<span><b>Подробнее о тренировке</b>${card ? '<small>Этапы и настройка в Garmin</small>' : ''}</span>`
+    + `<span aria-hidden="true">›</span></button>`;
   const heroHtml = hero(
     `${when} · неделя ${cw + 1} из ${PLAN.length}`,
     escapeHtml(PLAN[cw][field] || '') || 'Отдых',
     ran ? `✓ Сделано: ${km1(day.actual_km)} км` : '',
-    recordBtn + `<button class="btn-sm" onclick="showTab('aicoach')">Спросить ИИ</button>`);
+    recordBtn + `<button class="btn-sm" onclick="showTab('aicoach')">Спросить ИИ</button>`,
+    openToday);
 
   let stripHtml = '';
   if (week) {
@@ -6161,6 +6211,28 @@ if (window.visualViewport) {
   document.getElementById('ai-input').addEventListener('focus', aiKeyboard);
   document.getElementById('ai-input').addEventListener('blur', aiKeyboard);
 }
+
+// Лист дня над экранной клавиатурой (4.3): тот же приём, что у aiKeyboard,
+// но для листа — в режиме правки, пока поле в фокусе.
+function dayKeyboard() {
+  const view = window.visualViewport;
+  if (!view) return;
+  const kb = window.innerHeight - view.height - view.offsetTop;
+  const typing = dayEdit && dayEdit.mode === 'edit' && isMobile() && view.scale === 1
+    && document.activeElement === document.getElementById('day-sheet-text') && kb > 120;
+  const body = document.body;
+  if (!typing && !body.classList.contains('day-typing')) return;
+  body.classList.toggle('day-typing', typing);
+  if (typing) body.style.setProperty('--day-kb', kb + 'px');
+  else body.style.removeProperty('--day-kb');
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', dayKeyboard);
+  window.visualViewport.addEventListener('scroll', dayKeyboard);
+}
+document.getElementById('day-sheet-text').addEventListener('focus', dayKeyboard);
+document.getElementById('day-sheet-text').addEventListener('blur', dayKeyboard);
 
 function aiRenderThreads() {
   const el = document.getElementById('ai-threads');
