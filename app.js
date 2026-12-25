@@ -2037,10 +2037,21 @@ function _wRestFromContent(content) {
     ?? (behind ? { sec: behind[1].split(':').reduce((a, v) => a * 60 + +v, 0) }
                : time);
   if (!duration) return null;
+  const target = { pace: parts.pace ?? null, hr: parts.hr ?? null, quote: parts.quote ?? null };
+  // Вид отдыха между длиной и целью («пауза 400 м трусцой по 6:30»): цель
+  // уходит в вложенный отдых — разбираем его, иначе цель теряется
+  // (ревью 2, замечание 14).
+  if (parts.rest) {
+    const nested = parts.rest.content ? _wStepParts(parts.rest.content) : { residue: '' };
+    if (_wBroken(nested)) return null;
+    target.pace = target.pace ?? nested.pace ?? null;
+    target.hr = target.hr ?? nested.hr ?? null;
+    target.quote = target.quote ?? nested.quote ?? null;
+  }
   return {
     type: null, duration,
-    target: { pace: parts.pace ?? null, hr: parts.hr ?? null },
-    quote: parts.quote ?? null,
+    target: { pace: target.pace, hr: target.hr },
+    quote: target.quote,
   };
 }
 
@@ -2613,9 +2624,11 @@ function renderDaySheet() {
   const top = scroll.scrollTop;   // перерисовка не уводит прокрутку (решение 6)
   // Раскрытая погода и фокус внутри листа тоже сохраняются (ревью 2, замеч. 10).
   const openDetails = [...scroll.querySelectorAll('details')].map(d => d.open);
-  const focusedIn = scroll.contains(document.activeElement)
-    ? (document.activeElement === scroll ? scroll
-       : (document.activeElement.textContent || null)) : null;
+  // Фокус — по индексу среди фокусируемых элементов листа: summary, кнопка
+  // выбора, сам скролл (ревью 3, замечание 10).
+  const focusables = [...scroll.querySelectorAll('[tabindex], summary, button')];
+  const focusIndex = focusables.indexOf(document.activeElement);
+  const focusOnScroll = document.activeElement === scroll;
   document.getElementById('day-sheet-title').textContent =
     daySheetTitle(compliantWeeks(), dayEdit.idx, dayEdit.field, r ? (r.w ?? dayEdit.idx + 1) : dayEdit.idx + 1);
   // Карточка берётся по тексту, который показан в листе (решение 2).
@@ -2650,13 +2663,9 @@ function renderDaySheet() {
   [...scroll.querySelectorAll('details')].forEach((d, i) => {
     if (openDetails[i] !== undefined) d.open = openDetails[i];
   });
-  if (focusedIn) {
-    if (focusedIn === scroll) scroll.focus();
-    else {
-      const back = [...scroll.querySelectorAll('summary')]
-        .find(s => s.textContent === focusedIn);
-      back?.focus();
-    }
+  if (focusOnScroll) scroll.focus();
+  else if (focusIndex >= 0) {
+    [...scroll.querySelectorAll('[tabindex], summary, button')][focusIndex]?.focus();
   }
 }
 
@@ -2948,8 +2957,8 @@ async function saveDayEdit() {
       const row = activePlanId() === planId ? PLAN[edit.idx] : null;
       if (!row) { closeDaySheet(); alert(e.message + PLAN_STALE_HELP); return; }
       edit.was = row[edit.field] || '';
-      daySheetNote(`План изменился: сейчас здесь «${edit.was || 'пусто'}». Сохраните ещё раз, чтобы заменить.` + PLAN_STALE_HELP,
-        false, 'day-sheet-msg', 'warn');
+      daySheetNote(`План изменился: сейчас здесь «${edit.was || 'пусто'}. Сохраните ещё раз, чтобы заменить.` + PLAN_STALE_HELP,
+        'warn');
       return;
     }
     daySheetNote('Не удалось сохранить: ' + e.message, 'error');

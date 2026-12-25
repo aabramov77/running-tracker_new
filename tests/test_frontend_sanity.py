@@ -2130,6 +2130,11 @@ WORKOUT_STEPS_CASES = [
      {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
       "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]),
                 _rest(m=400, kind="pause", hr=[None, 120])], True), _cooldown()]}),
+    # вид отдыха между длиной и целью: темп из вложенного отдыха
+    ("5×1 км по 4:30, пауза 400 м трусцой по 6:30",
+     {"status": "steps", "missing": ["разминка", "заминка"],
+      "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]),
+                _rest(m=400, kind="recovery", pace=[390, 390])], True), _cooldown()]}),
     # расстояние и «за 2:30» — в Garmin восстановление задаётся чем-то одним
     ("5×1 км по 4:30 через 400 м трусцой за 2:30", {"status": "unparsed"}),
     # — ревью 2, замечание 15: запятая — десятичный разделитель
@@ -2497,14 +2502,22 @@ def test_review_one_and_two_fixes_in_the_day_sheet():
     assert "'ai-state '" in _fn(js, "daySheetNote")
     assert "'ai-state '" not in _fn(js, "dayNote")
     assert "day-missed" in _fn(js, "daySheetFactHtml")
-    # замечание 12 (ревью 2): у предупреждения значок «⚠», у успеха «✓»
+    # замечание 12 (ревью 3): вызов plan_stale — (текст, 'warn'), без лишних аргументов
+    save_fn = _fn(js, "saveDayEdit")
+    stale_at = save_fn.index("daySheetNote(`План изменился")
+    stale_call = save_fn[stale_at:stale_at + 400]
+    assert "+ PLAN_STALE_HELP," in stale_call and "'warn');" in stale_call
+    assert "'day-sheet-msg'" not in stale_call and "false," not in stale_call
+    # значок по виду сообщения: «done» — «✓», «error»/«warn» — «⚠»
     assert "kind === 'done' ? '✓' : '⚠'" in _fn(js, "daySheetNote")
-    # замечание 10 (ревью 2): загрузки перерисовывают открытый лист,
-    # перерисовка сохраняет прокрутку, раскрытую погоду и фокус
+    # замечание 10 (ревью 2/3): загрузки перерисовывают открытый лист,
+    # перерисовка сохраняет прокрутку, раскрытую погоду и фокус — в том числе
+    # на кнопке выбора (фокус по индексу фокусируемых элементов)
     sheet = _fn(js, "renderDaySheet")
-    assert "const openDetails = " in sheet and "const focusedIn = " in sheet
+    assert "const openDetails = " in sheet and "const focusIndex = " in sheet
+    assert "focusables.indexOf(document.activeElement)" in sheet
     assert sheet.index("scroll.scrollTop = top;") < sheet.index("d.open = openDetails[i]")
-    assert sheet.index("d.open = openDetails[i]") < sheet.index("scroll.focus();")
+    assert sheet.index("d.open = openDetails[i]") < sheet.index("focusIndex >= 0")
     assert "renderDaySheet();" in _fn(js, "loadCompliance")
     assert "renderDaySheet();" in _fn(js, "loadWeather")
     # замечание 8: фокус после выбора и возврат на день таблицы той же недели
