@@ -9,7 +9,7 @@
 
 **Бэкенд** деплоит
 [.github/workflows/deploy-cloudrun.yml](.github/workflows/deploy-cloudrun.yml)
-на push в `Dev` или `main`, если изменились `*.py` (кроме `tests/`),
+на push в `Dev` или `main`, если изменились `*.py` (кроме `tests/` и `scripts/`),
 `requirements.txt`, `.gcloudignore`, `.gitignore` или сам workflow:
 
 1. job `test` — pytest на Python 3.11; тесты упали — деплоя нет;
@@ -22,11 +22,76 @@
 а `tests/test_deploy_files.py` следит, чтобы он не отрезал нужное: без
 справочника бэкенд молча работает с пустым списком.
 
-**Фронтенд** (`index.html`, `app.js`, `style.css`, `landing.css`) раздаётся
-из корня ветки как есть, без сборки. Какой API вызывать, `app.js` решает по
-hostname в первых строках: `aabramov77.github.io` — прод, любой другой — dev.
+**Фронтенд** собирает [`scripts/build_site.py`](scripts/build_site.py).
+Обе площадки публикуют только `_site/`: пять HTML-страниц, `app.js`, `style.css`,
+`landing.css` и содержимое `brand/` и `vendor/`. При ошибке сборки остаётся
+прежняя версия сайта. Какой API вызывать, `app.js` решает по hostname:
+`aabramov77.github.io` — прод, любой другой — dev.
 Изменили `app.js` или стили — поднимите `?v=N` в `index.html`, иначе браузер
 возьмёт старую версию из кэша.
+
+## Фронтенд
+
+### Как добавить файл
+
+Добавьте путь от корня репозитория в `FILES` в `scripts/build_site.py`.
+Файлы из `brand/` и `vendor/` попадают в сборку автоматически. Разрешены
+`.html`, `.css`, `.js` и `.png`. Файл с именем, начинающимся с точки, или
+другим расширением в этих каталогах остановит сборку. Обновите `EXPECTED`
+в `tests/test_site_build.py`. Сохраните `brand/logo-300.png`: его адрес
+используют внешние сервисы.
+
+Запустите из корня `python scripts/build_site.py` (Python 3.9+, без зависимостей)
+и `python -m pytest tests/test_site_build.py`. Скрипт заново создаёт `_site/`
+и проверяет `src`, `href` и `url(…)` в стилях. Файлы, которые нужны только
+из JavaScript или по внешним ссылкам, проверяйте также вручную.
+
+### Переход на публикацию из `_site/`
+
+1. Отправьте изменения в `Dev`. До смены настроек Cloudflare продолжит
+   публиковать корень репозитория.
+2. **Владелец:** в настройках сборки проекта Cloudflare Pages выберите
+   Production branch `Dev`, Build command `python3 scripts/build_site.py`,
+   Build output directory `_site`. Задайте `SKIP_DEPENDENCY_INSTALL=1`
+   для сборок production и preview. Запустите новую сборку `Dev`.
+   На [dev-стенде](https://running-tracker-new-4ih.pages.dev/) проверьте
+   вход, `privacy.html`, `privacy-en.html`, `terms.html`, `terms-en.html`,
+   картинку Garmin и QR-код Telegram в профиле, `brand/logo-300.png`.
+   Откройте `llm_prompt.py`, `CLAUDE.md` и `docs/ui/README.md` относительно
+   корня стенда. Cloudflare возвращает страницу приложения с HTTP 200.
+   Проверьте содержимое ответа: исходников там быть не должно.
+3. **До merge PR `Dev → main` владелец переключает GitHub → Settings → Pages →
+   Source на GitHub Actions.** Укажите это первой строкой описания PR.
+   При источнике «Deploy from a branch» GitHub снова опубликует весь репозиторий.
+4. После merge проверьте в Actions, что
+   [`deploy-pages.yml`](.github/workflows/deploy-pages.yml) завершился успешно
+   и встроенный `pages build and deployment` не запускался. На
+   [проде](https://aabramov77.github.io/running-tracker_new/) проверьте
+   приложение и вход. По путям `llm_prompt.py`, `api.py`, `CLAUDE.md` и
+   `docs/ui/README.md` **после `/running-tracker_new/`** ожидается HTTP 404.
+   Если видна старая версия, повторите проверку через несколько минут:
+   GitHub Pages кэширует ответы.
+5. **Владелец:** удалите старые деплои Cloudflare Pages, включая preview.
+   Последний деплой ветки можно удалить после новой сборки этой ветки
+   (для `main` — после merge). Убедитесь, что по старым адресам деплоев
+   исходники больше не открываются.
+
+В дальнейшем Cloudflare собирает `Dev` при push. На каждый push в `main`
+GitHub Actions запускает тесты, затем сборку и публикацию в окружении
+`github-pages`. Для повторного запуска выберите **Actions → Deploy Pages →
+Run workflow → main**. На других ветках обе задачи пропускаются.
+
+### Откат
+
+- **Прод:** отмените проблемное изменение фронтенда через revert и PR
+  `Dev → main`, сохранив workflow. После merge он опубликует прежний фронтенд.
+  Если сломан сам workflow, аварийный вариант — Settings → Pages → Source →
+  Deploy from a branch → `main` → `/ (root)`.
+- **Dev:** в настройках Cloudflare Pages очистите Build command, верните
+  Build output directory `/` и запустите сборку.
+
+**Оба варианта с публикацией корня снова открывают исходники.** После
+исправления верните настройки `_site/` и повторите проверки выше.
 
 ## Передеплоить без изменений в коде
 
