@@ -867,6 +867,32 @@ table.pb-table td:last-child { text-align: right; }
 .day-sheet .day-scroll:focus-visible { outline-offset: -2px; }
 .today-hero .today-open:focus-visible { outline-color: var(--c-accent-dark); }
 
+/* Карточка «Как настроить в Garmin» (#134) — из макета a.html */
+.gm { margin-top: 16px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.gm-title { font-size: 14px; font-weight: 600; }
+.gm-ask { margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--bg-metric); font-size: 13px; }
+.gm-steps, .gm-steps ol { list-style: none; }
+.gm-step { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 0 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+.gm-steps > .gm-step:first-child { border-top: none; }
+.gm-name { font-weight: 600; }
+.gm-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.gm-row > span:first-child { color: var(--text-muted); font-size: 13px; }
+.gm-row b { font-weight: 500; }
+.gm-none { padding: 0 8px; border: 1px dashed var(--text-muted); border-radius: 20px; font-size: 13px; }
+.gm-note { grid-column: 1 / -1; margin-top: 4px; font-size: 13px; }
+.gm-tip { grid-column: 1 / -1; margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: var(--k-long-bg); color: var(--k-long-fg); font-size: 13px; line-height: 1.4; }
+.gm-tip b { font-weight: 600; }
+.gm-rep { margin: 4px 0; padding: 8px 0 0 10px; border-left: 3px solid var(--text-muted); }
+.gm-rep .gm-step { grid-template-columns: 123px minmax(0, 1fr); }
+.gm-how { margin-top: 8px; font-size: 13px; color: var(--text-muted); }
+.gm-opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.gm-opt { min-height: 36px; padding: 6px 14px; border: 1px solid var(--text-muted); border-radius: 8px; background: var(--bg-card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.gm-opt[aria-pressed="true"] { border: 2px solid var(--text); font-weight: 600; }
+.gm-opt[aria-pressed="true"]::before { content: '✓ '; }
+@media (max-width: 359px) {
+  .gm-step, .gm-rep .gm-step { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Тёмная тема: нынешний приглушённый даёт 4,31 и 3,88 — внутри листа он
    светлее (#134). Когда --text-muted заменят во всём приложении (отдельная
    задача), переопределение убирается. */

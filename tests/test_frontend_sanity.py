@@ -558,7 +558,10 @@ _SAFE_CALLS = ("escapeHtml", "Number", "km1", "chatTime", "mdLite", "ddmm", "sec
                "plannedKmLabel", "dayFactHtml", "aiRunChipHtml", "aiProposalHtml",
                "runItemHtml", "kmCell", "dayCell", "inp", "typeSel", "hero",
                "wxDeg", "wxVenueHtml", "wxCellShortHtml", "wxShortHtml", "wxDetailHtml",
-               "workoutKindHtml",
+               "workoutKindHtml", "ruPlural", "garminCardHtml", "gmAskHtml", "gmStepsHtml",
+               "gmStageStepHtml", "gmTargetHtml", "gmDurationRow", "gmPaceHtml", "gmFmtSec",
+               "gmFmtM", "gmChoiceHtml", "gmResultHtml", "gmOptionsHtml", "daySheetStatusHtml",
+               "daySheetFactHtml",
                "aiWarningsHtml", "aiDraftWeeksHtml", "garminDerivedNoteHtml",
                "aiGarminBadgeHtml")
 # Словари подписей в коде: значение берётся из них, а не из данных.
@@ -2181,6 +2184,64 @@ def test_workout_steps_examples():
         if actual != expected:
             wrong.append((text, expected, actual))
     assert not wrong, wrong[:3]
+
+
+# Текст → HTML карточки (задача 3.1): этапы по редактору Garmin, «не указано»,
+# советы приложения, экранирование текста плана.
+def _card_js():
+    js = APP_JS.read_text(encoding="utf-8")
+    section = _js_section(js, "// ── Карточка «Как настроить в Garmin» (#134)",
+                          "// Факт у прошедшего дня листа")
+    helpers = ("const km1 = v => Number(v).toFixed(1).replace(/\\.0$/, '');\n"
+               "const escapeHtml = s => s == null ? '' : String(s)"
+               ".replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n"
+               + _fn(js, "ruPlural") + "\n}\n")
+    return _steps_js() + "\n" + helpers + section
+
+
+def _card_html(text, chosen=None):
+    import json
+    chosen_js = str(chosen) if chosen is not None else "null"
+    return _run_js(_card_js()
+                   + "\nconst _res = workoutSteps(" + json.dumps(text, ensure_ascii=False) + ");\n"
+                   + f"const _chosen = {chosen_js};\n"
+                   + "console.log(JSON.stringify(garminCardHtml(_res, _chosen)));")
+
+
+def test_garmin_card_html_examples():
+    """Задача 3.1: в HTML полной и почти пустой тренировок есть нужные этапы и
+    советы; у диапазона темпа совета нет; текст плана экранируется."""
+    full = _card_html("9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка")
+    for piece in ("Как настроить в Garmin", "Уточните у тренера", "длину заминки",
+                  "Разминка", "Повтор: 5 раз", "Бег", "Темп", "4:30 мин/км",
+                  "Восстановление или отдых", "трусцой или стоя", "Заминка",
+                  "не указано", "До нажатия кнопки Lap", "4:25–4:35",
+                  "Совет приложения", "переносят вручную", "ничего не отправляет",
+                  "После последнего отрезка"):
+        assert piece in full, piece
+    gaps = _card_html("Интервалы 6×800 м")
+    for piece in ("Повтор: 6 раз", "800 м", "темп, отдых", "не указано"):
+        assert piece in gaps, piece
+    # темп диапазоном — совета о ±5 с/км нет
+    ranged = _card_html("4×2 км по 4:38–4:42 (пульс 162–168), пауза 2:00")
+    assert "4:38–4:42 мин/км" in ranged and "Совет приложения: темп" not in ranged
+    assert "162–168" in ranged
+    # нераспознанный текст — честный отказ без этапов
+    broken = _card_html("Пирамида 1+2+3+2+1 км")
+    assert "разобрать не удалось" in broken and "gm-steps" not in broken
+    # выбор: ничего не выбрано — вопрос без этапов; выбор — этапы с пометкой
+    range_choice = _card_html("14–16 км длительная")
+    assert "В плане от 14 км до 16 км" in range_choice and "gm-opt" in range_choice
+    assert "gm-steps" not in range_choice
+    picked = _card_html("14–16 км длительная", chosen=0)
+    assert "14 км" in picked and "ваш выбор" in picked and "gm-steps" in picked
+    variant = _card_html("40 мин легко (Б: 3×3 км в темпе)", chosen=1)
+    assert "Б: 3×3 км в темпе" in variant and "в темпе" in variant
+    simple = _card_html("40 мин легко (Б: 3×3 км в темпе)", chosen=0)
+    assert "Отдельные этапы в часах не нужны" in simple
+    # текст плана экранируется: выбор несёт текст дня как есть в атрибуты нельзя
+    injected = _card_html("40 мин легко (Б: <img onerror=x src=y>)", chosen=1)
+    assert "<img" not in injected and "&lt;img" in injected
 
 
 def test_workout_steps_agree_with_planned_reps():

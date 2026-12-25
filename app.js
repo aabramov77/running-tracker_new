@@ -2506,6 +2506,7 @@ function renderDaySheet() {
     + `<h2 class="day-text${text.length > 60 ? ' long' : ''}">${escapeHtml(text) || 'Отдых'}</h2>`
     + daySheetFactHtml(dayEdit.idx, dayEdit.field)
     + daySheetStatusHtml()
+    + (card ? garminCardHtml(card, dayEdit.choice) : '')
     + `<div id="day-sheet-wx">${wx}</div>`;
   scroll.scrollTop = top;
 }
@@ -2536,6 +2537,177 @@ function daySheetCard(text, idx, field) {
   const day = ((compliantWeeks() || [])[idx] || {}).days?.find(d => d.field === field);
   if (day && (day.status === 'done' || day.date < localIso(new Date()))) return null;
   return result;
+}
+
+// ── Карточка «Как настроить в Garmin» (#134) ─────────────────────────────────
+// Этапы из workoutSteps, «не указано» — честно, советы приложения отделены
+// словами. Вид — из макета docs/ui/mockups/2026-12-24-day-sheet-garmin/a.html;
+// весь текст плана экранируется.
+const GM_NAMES = { warmup: 'Разминка', run: 'Бег', recovery: 'Восстановление',
+                   rest: 'Отдых', pause: 'Восстановление или отдых', cooldown: 'Заминка' };
+// Ускорения короче 400 м — темп у тренера не спрашиваем (workoutSteps).
+const GM_STRIDE_M = 400;
+
+function gmFmtM(m) {
+  return m >= 1000 ? `${km1(m / 1000)} км` : `${Math.round(m)} м`;
+}
+
+function gmFmtSec(sec) {
+  return sec < 60 ? `${Math.round(sec)} с`
+    : `${Math.floor(sec / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}`;
+}
+
+function gmPaceHtml(pace) {
+  return pace[0] === pace[1] ? `${gmFmtSec(pace[0])} мин/км`
+    : `${gmFmtSec(pace[0])}–${gmFmtSec(pace[1])} мин/км`;
+}
+
+// Расстояние или время — единственная строка длины этапа.
+function gmDurationRow(step) {
+  if (!step.duration) return `<div class="gm-row"><span class="gm-none">не указано</span></div>`;
+  return `<div class="gm-row"><span>${step.duration.m != null ? 'Расстояние' : 'Время'}</span>`
+       + `<b>${step.duration.m != null ? gmFmtM(step.duration.m) : gmFmtSec(step.duration.sec)}</b></div>`;
+}
+
+// Цель этапа: темп, пульс или «не указано»; цитата темпа — со своей пометкой.
+// У этапа могут быть и темп, и пульс сразу — строки независимы.
+function gmTargetHtml(step, chosenMark) {
+  const rows = [];
+  let note = '';
+  if (step.target.pace) {
+    rows.push(`<div class="gm-row"><span>Темп</span><b>${gmPaceHtml(step.target.pace)}</b></div>`);
+    if (step.target.pace[0] === step.target.pace[1]) {
+      rows.push(`<p class="gm-tip"><b>Совет приложения:</b> темп в Garmin задают двумя `
+        + `границами. Поставьте ${gmFmtSec(step.target.pace[0] - 5)}–`
+        + `${gmFmtSec(step.target.pace[1] + 5)}, это ±5 с/км. Часы могут часто `
+        + `пищать — тогда возьмите шире.</p>`);
+    }
+  } else if (step.quote) {
+    rows.push(`<div class="gm-row"><span>Темп</span><span class="gm-none">не указано</span></div>`);
+    note = `<p class="gm-note">В плане сказано «${escapeHtml(step.quote)}», без цифр.</p>`;
+  }
+  if (step.target.hr) {
+    const [from, to] = step.target.hr;
+    const value = from == null ? `до ${to}` : from === to ? `${from}` : `${from}–${to}`;
+    rows.push(`<div class="gm-row"><span>Настраиваемая частота пульса</span><b>${value}</b></div>`);
+    if (from == null) {
+      rows.push(`<div class="gm-row"><span>Нижняя граница</span><span class="gm-none">не указано</span></div>`);
+    }
+  }
+  if (!step.target.pace && !step.quote && !step.target.hr) {
+    rows.push(`<div class="gm-row"><span>Цель</span><span class="gm-none">не указано</span></div>`);
+  }
+  return rows.join('') + note;
+}
+
+function gmStageStepHtml(s, chosenMark) {
+  const rows = [];
+  if (s.type === 'run' || s.type === 'warmup' || s.type === 'cooldown') {
+    rows.push(gmDurationRow(s));
+    if (chosenMark && s.duration) {
+      // Человек выбрал расстояние или вариант — план при этом не менялся.
+      rows[0] = rows[0].replace('</b>', ' (ваш выбор)</b>');
+    }
+    if (s.type === 'run') rows.push(gmTargetHtml(s, chosenMark));
+    else rows.push('<div class="gm-row"><span>Цель</span><span class="gm-none">не указано</span></div>');
+    if ((s.type === 'warmup' || s.type === 'cooldown') && !s.duration) {
+      rows.push(`<p class="gm-tip"><b>Совет приложения:</b> продолжительность `
+        + `«До нажатия кнопки Lap» — закончите ${s.type === 'warmup' ? 'разминку' : 'заминку'}, `
+        + `когда будете готовы.</p>`);
+    }
+  } else {   // recovery | rest | pause
+    rows.push(gmDurationRow(s));
+    if (s.type === 'pause') {
+      rows.push('<p class="gm-note">В плане не сказано, трусцой или стоя. '
+        + 'Трусцой — выберите «Восстановление», стоя — «Отдых».</p>');
+    }
+  }
+  return `<li class="gm-step"><span class="gm-name">${GM_NAMES[s.type]}</span><div>${rows.join('')}</div></li>`;
+}
+
+function gmStepsHtml(steps, chosenMark) {
+  const items = steps.map(s => {
+    if (s.type !== 'repeat') return gmStageStepHtml(s, chosenMark);
+    // Отдых не указан вовсе — этап «Восстановление или отдых» с вопросом
+    // о виде (спека «Чего нет в плане»).
+    const inner = s.hasRest ? s.steps
+      : [...s.steps, { type: 'pause', duration: null, target: { pace: null, hr: null }, quote: null }];
+    return `<li class="gm-rep"><span class="gm-name">Повтор: ${Number(s.count)} `
+      + `${ruPlural(s.count, 'раз', 'раза', 'раз')}</span><ol>`
+      + inner.map(st => gmStageStepHtml(st, chosenMark)).join('') + '</ol></li>';
+  }).join('');
+  // Пояснения переносимых тренировок (спека «Как переносить тренировку»).
+  const lastRest = steps.some(s => s.type === 'repeat')
+    ? '<p class="gm-how">После последнего отрезка часы дадут ещё один отдых, потом '
+      + 'заминку. В настройках повтора его можно пропустить, но не все часы это '
+      + 'учитывают.</p>' : '';
+  return `<ol class="gm-steps">${items}</ol>${lastRest}
+      <p class="gm-how">Этапы переносят вручную: Garmin Connect → «Тренировки» → `
+    + '«Создать тренировку» → «Бег». На часы приложение ничего не отправляет.</p>';
+}
+
+// Что уточнить в первой строке: в порядке темп, отдых, разминка, заминка.
+function gmAskHtml(missing) {
+  if (!missing.length) return '';
+  const words = missing.map(w => w === 'разминка' ? 'длину разминки'
+    : w === 'заминка' ? 'длину заминки' : w);
+  const list = words.length > 1
+    ? words.slice(0, -1).join(', ') + ' и ' + words[words.length - 1] : words[0];
+  return `<p class="gm-ask"><b>Уточните у тренера:</b> ${list}. Или впишите сами в текст дня.</p>`;
+}
+
+// Выбор человека (решение 2): вопрос и варианты, ничего не выбрано заранее.
+function gmOptionsHtml(result, chosen) {
+  const options = result.options;
+  return `<div class="gm-opts">${options.map((o, i) =>
+    `<button class="gm-opt" aria-pressed="${chosen === i}" onclick="setGarminChoice(${i})">`
+    + `${escapeHtml(o.label)}</button>`).join('')}</div>`;
+}
+
+function gmChoiceHtml(result, chosen) {
+  const opts = gmOptionsHtml(result, chosen)
+    + '<p class="gm-how">Выбор нужен только для этапов ниже. План не изменится.</p>';
+  if (result.kind === 'range') {
+    return `<p class="gm-note"><b>В плане от ${escapeHtml(result.options[0].label)} до `
+      + `${escapeHtml(result.options[1].label)}.</b> Какое расстояние поставить в часы?</p>`
+      + opts + (chosen == null ? '' : gmResultHtml(result.options[chosen].result, true));
+  }
+  return `<p class="gm-note"><b>В плане два варианта.</b> Какой бежите?</p>` + opts
+    + (chosen == null ? '' : gmResultHtml(result.options[chosen].result, true));
+}
+
+function gmResultHtml(result, chosenMark) {
+  if (result.status === 'none') {
+    return '<p class="gm-note">Это простой бег одним отрезком. Отдельные этапы '
+      + 'в часах не нужны.</p>';
+  }
+  if (result.status === 'unparsed') {
+    return '<p class="gm-note">Этапы из текста разобрать не удалось — перенесите '
+      + 'тренировку по тексту дня.</p>';
+  }
+  return gmStepsHtml(result.steps, chosenMark);
+}
+
+function garminCardHtml(result, chosen) {
+  const head = '<h3 class="gm-title" id="gm-title">Как настроить в Garmin</h3>';
+  if (result.status === 'unparsed') {
+    return `<section class="gm">${head}
+      <p class="gm-note"><b>Этапы из текста разобрать не удалось.</b> Перенесите `
+      + 'тренировку по тексту дня — приложение не придумывает этапы, которых в нём нет.'
+      + '</p></section>';
+  }
+  if (result.status === 'choice') {
+    return `<section class="gm">${head}${gmChoiceHtml(result, chosen)}</section>`;
+  }
+  return `<section class="gm">${head}${gmAskHtml(result.missing)}`
+       + `${gmStepsHtml(result.steps, false)}</section>`;
+}
+
+// Выбор варианта или расстояния: только для карточки, план не меняется (3.2).
+function setGarminChoice(index) {
+  if (!dayEdit || dayEdit.choice === index) return;
+  dayEdit.choice = index;
+  renderDaySheet();
 }
 
 // Факт у прошедшего дня листа (спека «Факт в листе прошедшего дня»):
