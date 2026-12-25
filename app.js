@@ -1124,15 +1124,23 @@ async function checkPlanFresh() {
       WEATHER = null;         // и советы к его дням (#72)
       if (dayEdit) closeDaySheet();   // лист был про прежний план
     } else if (dayEdit) {
-      // Лист без правки: заполняется тем, что стало в этом дне (решение 6).
+      // Решение 6: текст дня другой — новый текст, сброс выбора, сообщение;
+      // тот же — лист не трогается: раскрытая погода и прокрутка сохраняются.
       const row = PLAN[dayEdit.idx];
       if (!row) closeDaySheet();      // недели с этим номером больше нет
       else {
-        dayEdit.was = row[dayEdit.field] || '';
-        if (dayEdit.mode === 'edit') {
-          document.getElementById('day-sheet-text').value = dayEdit.was;
+        const text = row[dayEdit.field] || '';
+        if (text !== dayEdit.was) {
+          // Напоминание о Garmin — если прежний текст давал карточку (решение 6).
+          dayEdit.notice = workoutSteps(dayEdit.was).status !== 'none'
+            ? 'updated-garmin' : 'updated';
+          dayEdit.choice = null;
+          dayEdit.was = text;
+          if (dayEdit.mode === 'edit') {
+            document.getElementById('day-sheet-text').value = text;
+          }
+          renderDaySheet();
         }
-        renderDaySheet();
       }
     }
     renderPlanSelectors(card && card.style.display !== 'none');   // поля открытой формы не заполняем
@@ -2470,6 +2478,8 @@ function renderDaySheet() {
   if (!dayEdit) return;
   const r = PLAN && PLAN[dayEdit.idx] ? PLAN[dayEdit.idx] : null;
   const text = r ? (r[dayEdit.field] || '') : '';
+  const scroll = document.getElementById('day-scroll');
+  const top = scroll.scrollTop;   // перерисовка не уводит прокрутку (решение 6)
   document.getElementById('day-sheet-title').textContent =
     daySheetTitle(compliantWeeks(), dayEdit.idx, dayEdit.field, r ? (r.w ?? dayEdit.idx + 1) : dayEdit.idx + 1);
   // Карточка берётся по тексту, который показан в листе (решение 2).
@@ -2497,15 +2507,18 @@ function renderDaySheet() {
     + daySheetFactHtml(dayEdit.idx, dayEdit.field)
     + daySheetStatusHtml()
     + `<div id="day-sheet-wx">${wx}</div>`;
+  scroll.scrollTop = top;
 }
 
 // Сообщения чтения (решения 5 и 6): «✓ Сохранено» после записи и предупреждение
-// о плане, изменившемся, пока день был открыт. Своё сохранение notice не ставит.
+// о плане, изменившемся, пока день был открыт. Своё сохранение notice не ставит;
+// карточка Garmin у прежнего текста добавляет напоминание поправить часы.
 function daySheetStatusHtml() {
-  if (dayEdit.notice === 'updated') {
+  if (dayEdit.notice === 'updated' || dayEdit.notice === 'updated-garmin') {
+    const garmin = dayEdit.notice === 'updated-garmin'
+      ? ' Если вы уже перенесли тренировку в Garmin, исправьте её и там.' : '';
     return `<div class="ai-state warn" role="status"><span aria-hidden="true">⚠</span><div>`
-      + `<b>План изменился, пока день был открыт</b>Показан новый текст. `
-      + `Если вы уже перенесли тренировку в Garmin, исправьте её и там.</div></div>`;
+      + `<b>План изменился, пока день был открыт</b>Показан новый текст.${garmin}</div></div>`;
   }
   if (dayEdit.saved) {
     return `<div class="ai-state done" role="status"><span aria-hidden="true">✓</span><div>`

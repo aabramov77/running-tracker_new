@@ -2234,6 +2234,25 @@ def test_day_sheet_weather_modes():
     assert "day.status === 'done' || day.date < localIso(new Date())" in card
 
 
+def test_day_sheet_follows_the_fresh_plan():
+    """#134 (2.5): текст дня другой — новый текст, сброс выбора, сообщение;
+    тот же — лист не трогается; напоминание о Garmin — если прежний текст давал
+    карточку; чтение не блокирует сверку; прокрутка переживает перерисовку."""
+    js = APP_JS.read_text(encoding="utf-8")
+    check = _fn(js, "checkPlanFresh").replace("\r\n", "\n")
+    apply = check[check.index("} else if (dayEdit) {"):]
+    assert apply.index("if (text !== dayEdit.was)") < apply.index("dayEdit.notice =")
+    assert "workoutSteps(dayEdit.was).status !== 'none'" in apply
+    assert "dayEdit.choice = null;" in apply and "dayEdit.was = text;" in apply
+    assert apply.index("if (text !== dayEdit.was)") < apply.index("renderDaySheet();")
+    assert "if (!dayEdit || dayEdit.mode !== 'edit') return false;" in _fn(js, "planRefreshBlocked")
+    sheet = _fn(js, "renderDaySheet")
+    assert sheet.index("const top = scroll.scrollTop;") < sheet.index(".innerHTML =")
+    assert "scroll.scrollTop = top;" in sheet
+    status = _fn(js, "daySheetStatusHtml")
+    assert "updated-garmin" in status and "Garmin" in status
+
+
 def test_day_sheet_opens_for_reading():
     """#134: нажатие на день открывает чтение; правка — отдельной кнопкой,
     «Отмена» возвращает к чтению и сверяет план (#133)."""
