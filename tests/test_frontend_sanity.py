@@ -1456,8 +1456,9 @@ def test_weather_reaches_every_view_of_the_plan():
     assert "WEATHER)" in _fn(js, "renderPlanTable")
     assert "weather: WEATHER" in _fn(js, "renderPlanWeek")
     assert "weatherByDate(WEATHER)" in _fn(js, "renderToday")
-    assert "day-sheet-wx" in _fn(js, "openDaySheet")
-    assert 'id="day-sheet-wx"' in INDEX.read_text(encoding="utf-8")
+    # #134: погода листа дня рисуется renderDaySheet из того же источника
+    assert "dayWeather(compliantWeeks(), WEATHER," in _fn(js, "renderDaySheet")
+    assert 'id="day-scroll"' in INDEX.read_text(encoding="utf-8")
     assert "wxShortHtml(" in _js_section(js, "function planWeekHtml(", "\n}\n")
     # #94: кратко в ячейке дня, отдельной строки «Погода» под неделей нет
     rows = _js_section(js, "function planViewRowsHtml(", "\n}\n")
@@ -2198,6 +2199,24 @@ def test_workout_steps_agree_with_planned_reps():
         assert (run_step["target"]["hr"] or [None, None]) == list(reps["hr"] or [None, None]), text
 
 
+def test_day_sheet_opens_for_reading():
+    """#134: нажатие на день открывает чтение; правка — отдельной кнопкой,
+    «Отмена» возвращает к чтению и сверяет план (#133)."""
+    js = APP_JS.read_text(encoding="utf-8")
+    open_fn = _fn(js, "openDaySheet")
+    assert "planEditMode" in open_fn        # конструктор открыт — дни не открываются
+    assert "mode: 'read'" in open_fn and "renderDaySheet();" in open_fn
+    assert "day-sheet-text" not in open_fn, "чтение не должно заполнять поле правки"
+    edit_fn = _fn(js, "openDayEdit")
+    assert edit_fn.index("dayEdit.mode = 'edit';") < edit_fn.index("day-sheet-text').value = dayEdit.was")
+    read = _fn(js, "toDayRead")
+    assert read.index("renderDaySheet();") < read.index("checkPlanFresh();")
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'id="day-foot"' in html and 'id="day-edit-block"' in html
+    assert 'onclick="openDayEdit()"' in html and 'onclick="cancelDayEdit()"' in html
+    assert 'onclick="saveDayEdit()"' in html   # прежняя запись на месте
+
+
 def test_plan_table_handlers_are_passed_by_name():
     """Таблицу спортсмена и тренера рисует один planViewRowsHtml (#94):
     обработчики дня и свёрнутых недель приходят по имени, внутри не зашиты."""
@@ -2218,7 +2237,7 @@ def test_plan_table_handlers_are_passed_by_name():
     view = _fn(js, "coachViewDay")
     assert "if (!day) return" not in view and "wxDetailHtml(coachDayWeather(idx, field))" in view
     # дата в заголовке листа — у спортсмена и у тренера
-    assert "daySheetTitle(" in _fn(js, "openDaySheet")
+    assert "daySheetTitle(compliantWeeks()" in _fn(js, "renderDaySheet")
     assert "coachDayTitle(idx, field)" in _fn(js, "coachOpenDay") and "coachDayTitle(idx, field)" in view
     # день недели не красит ячейку: синей среды и жирной субботы больше нет
     assert "'wed'" not in rows and "'sat'" not in rows

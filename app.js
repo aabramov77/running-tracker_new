@@ -994,11 +994,12 @@ function clearPlanWarning() {
 }
 
 // Что открыто — сверку откладываем (решение 3): введённое и версия, поверх
-// которой идёт правка, обновлением не трогаются. Форма гонки не блокирует:
+// которой идёт правка, обновлением не трогаются. В режиме чтения обновлять
+// можно (решение 6): лист показывает новый текст. Форма гонки не блокирует:
 // обновить можно, поля формы не заполняя (решение 2).
 function planRefreshBlocked() {
   if (planEditMode) return true;   // конструктор, предпросмотр файла и черновика
-  if (!dayEdit) return false;
+  if (!dayEdit || dayEdit.mode !== 'edit') return false;
   if (document.getElementById('day-sheet-save').disabled) return true;   // сохранение идёт
   // Сравнение по самому тексту, без trim: набранный пробел тоже ввод.
   return document.getElementById('day-sheet-text').value !== dayEdit.was;
@@ -1123,16 +1124,15 @@ async function checkPlanFresh() {
       WEATHER = null;         // и советы к его дням (#72)
       if (dayEdit) closeDaySheet();   // лист был про прежний план
     } else if (dayEdit) {
-      // Лист дня без изменений: заполняем заново тем, что стало в этом дне.
+      // Лист без правки: заполняется тем, что стало в этом дне (решение 6).
       const row = PLAN[dayEdit.idx];
       if (!row) closeDaySheet();      // недели с этим номером больше нет
       else {
         dayEdit.was = row[dayEdit.field] || '';
-        document.getElementById('day-sheet-text').value = dayEdit.was;
-        document.getElementById('day-sheet-title').textContent =
-          daySheetTitle(compliantWeeks(), dayEdit.idx, dayEdit.field, row.w ?? dayEdit.idx + 1);
-        document.getElementById('day-sheet-wx').innerHTML =
-          wxDetailHtml(dayWeather(compliantWeeks(), WEATHER, dayEdit.idx, dayEdit.field));
+        if (dayEdit.mode === 'edit') {
+          document.getElementById('day-sheet-text').value = dayEdit.was;
+        }
+        renderDaySheet();
       }
     }
     renderPlanSelectors(card && card.style.display !== 'none');   // поля открытой формы не заполняем
@@ -1538,6 +1538,7 @@ async function loadCompliance() {
     COMPLIANCE = null;
   }
   renderPlan();
+  if (dayEdit && dayEdit.mode === 'read') renderDaySheet();   // #134: лист читает план/факт
   if (document.getElementById('tab-stats').classList.contains('active')) renderCharts();
 }
 
@@ -1579,6 +1580,7 @@ async function loadWeather() {
     WEATHER = null;
   }
   renderPlan();
+  if (dayEdit && dayEdit.mode === 'read') renderDaySheet();   // #134: лист читает погоду
 }
 
 // Дни прогноза по дате; пусто, если прогноза нет.
@@ -2424,13 +2426,9 @@ function daySheetTitle(weeks, idx, field, weekLabel) {
 function openDaySheet(idx, field) {
   if (planEditMode || !PLAN || !PLAN[idx]) return;
   const r = PLAN[idx];
-  dayEdit = { idx, field, was: r[field] || '' };
-  document.getElementById('day-sheet-title').textContent =
-    daySheetTitle(compliantWeeks(), idx, field, r.w ?? idx + 1);
-  document.getElementById('day-sheet-text').value = dayEdit.was;
-  document.getElementById('day-sheet-wx').innerHTML =
-    wxDetailHtml(dayWeather(compliantWeeks(), WEATHER, idx, field));
-  dayNote('');
+  // Лист открывается для чтения; правка — отдельной кнопкой (решение 4).
+  dayEdit = { idx, field, was: r[field] || '', mode: 'read', choice: null, notice: null };
+  renderDaySheet();
   document.getElementById('day-sheet').classList.add('active');
 }
 
@@ -2439,6 +2437,50 @@ function closeDaySheet(event) {
   document.getElementById('day-sheet').classList.remove('active');
   dayEdit = null;
   checkPlanFresh();   // #133: лист закрыт — введённого больше нет, план сверяется снова
+}
+
+// «Изменить тренировку»: тот же лист переключается на правку (решение 4).
+function openDayEdit() {
+  if (!dayEdit || dayEdit.mode === 'edit') return;
+  dayEdit.mode = 'edit';
+  document.getElementById('day-sheet-text').value = dayEdit.was;
+  dayNote('');
+  document.getElementById('day-edit-block').hidden = false;
+  document.getElementById('day-foot').style.display = 'none';
+  document.getElementById('day-sheet-text').focus();
+}
+
+// «Отмена» и сохранение без изменений возвращают к чтению (решение 4).
+function cancelDayEdit() {
+  if (!dayEdit || dayEdit.mode !== 'edit') return;
+  toDayRead();
+}
+
+function toDayRead() {
+  dayEdit.mode = 'read';
+  renderDaySheet();
+  document.getElementById('day-edit-block').hidden = true;
+  document.getElementById('day-foot').style.display = '';
+  checkPlanFresh();   // возврат к чтению — план сверяется снова (#133)
+}
+
+// Лист рисуется целиком из dayEdit, PLAN, план/факта и погоды (решение 4).
+// Факт прошедшего дня (2.2), погода (2.3) и карточка Garmin (3.1) — ниже.
+function renderDaySheet() {
+  if (!dayEdit) return;
+  const r = PLAN && PLAN[dayEdit.idx] ? PLAN[dayEdit.idx] : null;
+  const text = r ? (r[dayEdit.field] || '') : '';
+  document.getElementById('day-sheet-title').textContent =
+    daySheetTitle(compliantWeeks(), dayEdit.idx, dayEdit.field, r ? (r.w ?? dayEdit.idx + 1) : dayEdit.idx + 1);
+  // Карточка берётся по тексту, который показан в листе (решение 2).
+  // У отдыха и пустого дня правка начинается с «Вписать тренировку» (макет A).
+  const isRest = !text.trim() || /^отдых(?![а-я])/.test(_wNormForSteps(text));
+  document.getElementById('day-sheet-edit-btn').textContent =
+    isRest ? 'Вписать тренировку' : 'Изменить тренировку';
+  document.getElementById('day-scroll').innerHTML =
+    workoutKindHtml(text)
+    + `<h2 class="day-text${text.length > 60 ? ' long' : ''}">${escapeHtml(text) || 'Отдых'}</h2>`
+    + `<div id="day-sheet-wx">${wxDetailHtml(dayWeather(compliantWeeks(), WEATHER, dayEdit.idx, dayEdit.field))}</div>`;
 }
 
 async function saveDayEdit() {

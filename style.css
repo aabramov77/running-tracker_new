@@ -827,6 +827,59 @@ table.pb-table td:last-child { text-align: right; }
 /* Список-меню: вкладка «Ещё» и лист «+» */
 .more-list { padding-top: 4px; padding-bottom: 4px; }
 .run-detail-card.more-list { padding: 16px 20px 8px; }
+
+/* ── Лист дня: чтение и правка (#134) ──
+   Стили из макета docs/ui/mockups/2026-12-24-day-sheet-garmin/a.html.
+   Лист остаётся открытым после сохранения, кнопка внизу закреплена. */
+.day-sheet { display: flex; flex-direction: column; max-width: 560px; overflow: hidden; font-size: 14px; }
+.day-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex: none; }
+.day-date { font-size: 14px; color: var(--text-muted); }
+.day-x { min-width: 36px; min-height: 36px; font-size: 16px; }
+.day-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 0 -20px; padding: 4px 20px 12px; }
+.day-foot { flex: none; display: flex; gap: 8px; flex-wrap: wrap; margin: 0 -20px; padding: 12px 20px 0; border-top: 1px solid var(--border); }
+.day-foot .btn-sm { min-height: 36px; font-size: 14px; }
+.day-text { margin: 4px 0 0; font-size: 20px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.day-text.long { font-size: 16px; line-height: 1.45; }
+.day-sheet .kind { font-size: 12px; padding: 2px 8px; }
+.day-fact { margin-top: 8px; }
+.day-fact b { font-family: 'DM Mono', monospace; font-weight: 500; }
+.day-note { margin-top: 8px; color: var(--text-muted); }
+.day-sheet .ai-state { margin: 12px 0 0; }
+.day-wx { margin-top: 12px; }
+.day-wx summary { padding: 8px 0; cursor: pointer; }
+.day-wx .wx-detail { margin: 0; }
+.day-edit { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; margin: 0 -20px; padding: 8px 20px 4px; }
+.day-edit > * { flex: none; }
+.day-edit textarea { border: 1px solid var(--text-muted); }
+.day-edit textarea::placeholder { color: var(--text-muted); opacity: 1; }
+.day-edit .hint { margin: 0; }
+.day-edit .ai-state { margin: 0; }
+.day-edit-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.day-sheet .btn-primary { background: var(--c-action); }
+
+/* «Сегодня»: вход в лист дня (#134) */
+.today-open { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 12px; padding: 8px 14px; border: none; border-radius: 8px; background: var(--bg-card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.today-open b { display: block; font-weight: 500; }
+.today-open small { display: block; font-size: 12px; }
+
+/* Фокус виден везде, где новое (#134) */
+.day-sheet :is(button, textarea, summary, a, .day-scroll):focus-visible, .today-open:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.day-sheet .day-scroll:focus-visible { outline-offset: -2px; }
+.today-hero .today-open:focus-visible { outline-color: var(--c-accent-dark); }
+
+/* Тёмная тема: нынешний приглушённый даёт 4,31 и 3,88 — внутри листа он
+   светлее (#134). Когда --text-muted заменят во всём приложении (отдельная
+   задача), переопределение убирается. */
+@media (prefers-color-scheme: dark) { .day-sheet { --text-muted: #a8a69e; } }
+
+@media (max-width: 600px) {
+  .day-sheet { max-width: none; }
+  .day-x { min-width: 44px; min-height: 44px; }
+  .day-foot .btn-sm, .day-edit .btn-sm { flex: 1 1 auto; min-height: 44px; font-size: 14px; }
+  .day-edit .btn-primary { flex: 1 1 auto; }
+  .day-wx summary { padding: 12px 0; }
+}
+
 .more-row {
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
   width: 100%; min-height: 48px; padding: 10px 0;
