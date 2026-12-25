@@ -2465,7 +2465,7 @@ function toDayRead() {
 }
 
 // Лист рисуется целиком из dayEdit, PLAN, план/факта и погоды (решение 4).
-// Факт прошедшего дня (2.2), погода (2.3) и карточка Garmin (3.1) — ниже.
+// Карточка Garmin (3.1) — ниже.
 function renderDaySheet() {
   if (!dayEdit) return;
   const r = PLAN && PLAN[dayEdit.idx] ? PLAN[dayEdit.idx] : null;
@@ -2480,7 +2480,30 @@ function renderDaySheet() {
   document.getElementById('day-scroll').innerHTML =
     workoutKindHtml(text)
     + `<h2 class="day-text${text.length > 60 ? ' long' : ''}">${escapeHtml(text) || 'Отдых'}</h2>`
+    + daySheetFactHtml(dayEdit.idx, dayEdit.field)
     + `<div id="day-sheet-wx">${wxDetailHtml(dayWeather(compliantWeeks(), WEATHER, dayEdit.idx, dayEdit.field))}</div>`;
+}
+
+// Факт у прошедшего дня листа (спека «Факт в листе прошедшего дня»):
+// план показывается, только если его можно вывести из текста (planned_exact).
+function daySheetFactHtml(idx, field) {
+  const day = ((compliantWeeks() || [])[idx] || {}).days?.find(d => d.field === field);
+  if (!day) return '';
+  let fact = '';
+  if (day.status === 'done' || day.status === 'extra') {
+    const planned = day.status === 'extra' ? ' · вне плана'
+      : day.planned_exact && day.planned_km ? ` · в плане ${km1(day.planned_km)} км` : '';
+    fact = `<p class="day-fact"><span class="${day.status === 'done' ? 'pd-done' : 'pd-extra'}">✓ Сделано:</span>`
+         + ` <b>${km1(day.actual_km)} км</b>${planned}</p>`;
+  } else if (day.status === 'missed' && day.date < localIso(new Date())) {
+    fact = '<p class="day-fact pd-missed">− пропущено</p>';
+  } else {
+    return '';
+  }
+  // Пробежки дня из Garmin — подпись та же, что у производных выводов (#107).
+  const garmin = runs.filter(x => !x.deleted && x.date === day.date && isGarminRun(x));
+  if (garmin.length) fact += `<p class="day-note">${GARMIN_DERIVED_NOTE}</p>`;
+  return fact;
 }
 
 async function saveDayEdit() {

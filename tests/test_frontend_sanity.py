@@ -2199,6 +2199,17 @@ def test_workout_steps_agree_with_planned_reps():
         assert (run_step["target"]["hr"] or [None, None]) == list(reps["hr"] or [None, None]), text
 
 
+def test_day_sheet_fact_and_garmin_note():
+    """#134 (2.2): факт прошедшего дня — рядом с планом и только когда план
+    выводится из текста; пробежки дня из Garmin подписаны."""
+    js = APP_JS.read_text(encoding="utf-8")
+    body = _fn(js, "daySheetFactHtml")
+    assert "planned_exact" in body and "в плане" in body
+    assert "− пропущено" in body and "вне плана" in body
+    assert "GARMIN_DERIVED_NOTE" in body and "isGarminRun" in body
+    assert "daySheetFactHtml(dayEdit.idx, dayEdit.field)" in _fn(js, "renderDaySheet")
+
+
 def test_day_sheet_opens_for_reading():
     """#134: нажатие на день открывает чтение; правка — отдельной кнопкой,
     «Отмена» возвращает к чтению и сверяет план (#133)."""
