@@ -2427,7 +2427,7 @@ function openDaySheet(idx, field) {
   if (planEditMode || !PLAN || !PLAN[idx]) return;
   const r = PLAN[idx];
   // Лист открывается для чтения; правка — отдельной кнопкой (решение 4).
-  dayEdit = { idx, field, was: r[field] || '', mode: 'read', choice: null, notice: null };
+  dayEdit = { idx, field, was: r[field] || '', mode: 'read', choice: null, notice: null, saved: false };
   renderDaySheet();
   document.getElementById('day-sheet').classList.add('active');
 }
@@ -2495,7 +2495,23 @@ function renderDaySheet() {
     workoutKindHtml(text)
     + `<h2 class="day-text${text.length > 60 ? ' long' : ''}">${escapeHtml(text) || 'Отдых'}</h2>`
     + daySheetFactHtml(dayEdit.idx, dayEdit.field)
+    + daySheetStatusHtml()
     + `<div id="day-sheet-wx">${wx}</div>`;
+}
+
+// Сообщения чтения (решения 5 и 6): «✓ Сохранено» после записи и предупреждение
+// о плане, изменившемся, пока день был открыт. Своё сохранение notice не ставит.
+function daySheetStatusHtml() {
+  if (dayEdit.notice === 'updated') {
+    return `<div class="ai-state warn" role="status"><span aria-hidden="true">⚠</span><div>`
+      + `<b>План изменился, пока день был открыт</b>Показан новый текст. `
+      + `Если вы уже перенесли тренировку в Garmin, исправьте её и там.</div></div>`;
+  }
+  if (dayEdit.saved) {
+    return `<div class="ai-state done" role="status"><span aria-hidden="true">✓</span><div>`
+      + `<b>Сохранено</b>Прежний текст остался в истории плана.</div></div>`;
+  }
+  return '';
 }
 
 // Когда в листе есть карточка «Как настроить в Garmin» (спека
@@ -2537,7 +2553,7 @@ async function saveDayEdit() {
   // Иначе сохранение открытого конструктора записало бы план без этой правки.
   if (planEditMode) { dayNote('Сначала сохраните или отмените правку плана', true); return; }
   const text = document.getElementById('day-sheet-text').value.trim();
-  if (text === edit.was.trim()) { closeDaySheet(); return; }
+  if (text === edit.was.trim()) { toDayRead(); return; }   // без изменений — чтение (решение 5)
   const btn = document.getElementById('day-sheet-save');
   btn.disabled = true; btn.textContent = 'Сохранение…';
   const planId = activePlanId();
@@ -2547,11 +2563,17 @@ async function saveDayEdit() {
     const weeks = PLAN.map((w, i) => i === edit.idx ? { ...w, [edit.field]: text } : w);
     const week = PLAN[edit.idx].w ?? edit.idx + 1;
     await postPlanWeeks(weeks, `Правка дня: неделя ${week}, ${Object.fromEntries(PLAN_DAYS)[edit.field]}`);
-    closeDaySheet();
+    if (dayEdit !== edit) return;                    // лист закрыли, пока шёл запрос
     await loadPlan();         // свежий план/факт
+    if (dayEdit !== edit) return;                    // закрыли или сменился лист
+    if (!PLAN[edit.idx]) { closeDaySheet(); return; }   // недели больше нет
+    // Лист остаётся открытым: чтение с новым текстом и «✓ Сохранено» (решение 5).
+    edit.was = PLAN[edit.idx][edit.field] || text;
+    edit.saved = true;
+    toDayRead();
   } catch (e) {
+    if (dayEdit !== edit) return;                    // лист закрыли, пока шёл запрос
     if (e.code === 'plan_stale') {
-      if (dayEdit !== edit) return;                      // лист закрыли, пока шёл запрос
       // План уже перечитан. Тот же план и неделя на месте — показываем, что
       // теперь стоит в этом дне; иначе править здесь больше нечего.
       const row = activePlanId() === planId ? PLAN[edit.idx] : null;

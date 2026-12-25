@@ -988,7 +988,9 @@ def test_plan_writes_carry_the_version_they_were_based_on():
 def test_day_edit_writes_a_new_plan_version_and_leaves_staleness_to_the_server():
     """Правка дня на телефоне — та же версионная запись плана, что и из
     конструктора. Версию сверяет сервер (#51): изменившийся план — это
-    plan_stale, после которого лист показывает, что теперь стоит в этом дне."""
+    plan_stale, после которого лист показывает, что теперь стоит в этом дне.
+    #134: после записи лист не закрывается — сначала сверка с dayEdit, затем
+    перечитывание, снова сверка, и только чтение с «✓ Сохранено»."""
     html = INDEX.read_text(encoding="utf-8")
     assert 'id="day-sheet"' in html and 'onclick="saveDayEdit()"' in html
     js = APP_JS.read_text(encoding="utf-8")
@@ -998,6 +1000,14 @@ def test_day_edit_writes_a_new_plan_version_and_leaves_staleness_to_the_server()
         "await postPlanWeeks(", "await loadPlan();         //", "e.code === 'plan_stale'"))
     assert write < reload < stale
     assert "edit.was = " in body[stale:], "после отказа лист должен знать новое содержимое дня"
+    # лист, закрытый во время запроса, заново не открывается (решение 5):
+    # проверки стоят до перечитывания и после него; третья — в plan_stale
+    assert body.count("if (dayEdit !== edit) return;") >= 2
+    first = body.index("if (dayEdit !== edit) return;")
+    again = body.index("if (dayEdit !== edit) return;", reload)
+    assert first < reload < again
+    # без изменений — чтение и новая версии нет
+    assert "toDayRead()" in body[:write] and "closeDaySheet()" not in body[:write]
     # на запись уходит копия недель с одной ячейкой; локальный PLAN не трогаем
     assert "PLAN.map(" in body
     assert not re.search(r"(?<![.\w])PLAN\s*(\[[^\]]*\]\s*)*(\.\w+\s*)?=[^=]", body)
