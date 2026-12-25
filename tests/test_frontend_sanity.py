@@ -2816,7 +2816,7 @@ def test_ai_coach_shows_the_garmin_attribution():
     assert 'id="ai-title-badge"' in html
     assert "ai-title-badge" in _fn(js, "aiRender")
     # 6.4: правка app.js уходит с новой версией кэша (правило README.md)
-    assert 'src="app.js?v=74"' in html
+    assert 'src="app.js?v=75"' in html
 
 
 def test_ai_garmin_badge_leaves_a_space_and_can_be_suppressed():
