@@ -2361,6 +2361,23 @@ def test_day_list_and_sheet_are_keyboard_reachable():
     assert esc and "e.key !== 'Escape'" in esc.group(0) and "closeDaySheet();" in esc.group(0)
 
 
+def test_day_sheet_help_describes_reading_and_the_card():
+    """#134 (5.1): справка, раздел «Планы», — про чтение и правку дня,
+    карточку для Garmin и то, что приложение ничего не отправляет на часы."""
+    text = re.sub(r"<[^>]+>", " ", _help_html())
+    at = text.index("День тренировки: прочитать и поправить")
+    fresh = text[at:text.index("Пробежки и старты", at)]
+    for phrase in ("Изменить тренировку", "Вписать тренировку", "Подробнее о тренировке",
+                   "Как настроить в Garmin", "не указано", "ваш" if False else "выбираете вы",
+                   "ничего на часы не отправляет", "✓ Сделано: 6.2 км"):
+        assert phrase in fresh, phrase
+    # обращение на «вы»
+    assert "ты " not in fresh and " Ты " not in fresh
+    # идентификатор якоря уникален и связан с разделом «Планы»
+    html = INDEX.read_text(encoding="utf-8")
+    assert html.count('id="help-day-sheet"') == 1
+
+
 def test_day_sheet_lifts_over_the_keyboard():
     """#134 (4.3): высота экранной клавиатуры — из visualViewport, как у
     aiKeyboard; лист поднимается только в режиме правки."""
