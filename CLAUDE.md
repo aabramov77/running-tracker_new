@@ -1,5 +1,10 @@
 # Running Tracker — инструкции для Claude Code
 
+## Правила разработки
+
+Перед ревью прочитай [правила разработки](docs/engineering-rules.md)
+и сверяй с ними код при проверке каждого change.
+
 ## Git Workflow
 
 **Все изменения кода делаются только в ветке `Dev`, никогда напрямую в `main`.**
@@ -7,7 +12,10 @@
 - Перед началом работы: `git checkout Dev`
 - Изменения коммитятся в `Dev`
 - В `main` попадают только через merge из `Dev`
-- Хук в `.claude/settings.json` автоматически блокирует `Write`/`Edit` на ветке `main`
+- Агенту запрещено коммитить и пушить в `main` любым способом, включая терминал.
+  Хук в `.claude/settings.json` блокирует только `Write` и `Edit` в Claude Code на `main`.
+- Force push запрещён в `Dev` и `main`. Перед каждым push в `Dev` спроси владельца
+  и дождись явного «да» именно на этот push: он запускает деплой на dev-стенд.
 
 ## Ticket Workflow
 
@@ -179,27 +187,29 @@ Approved by the user on 2026-12-12 as an explicit compliance requirement
 ## Required architectural model
 Use an append-only, versioned, audit-friendly model.
 
-### Metadata in database
-For each stored object or domain record, keep metadata in the system database with at least:
+### Version metadata
+The project uses no database. Store version metadata in the immutable version
+object and its GCS manifest. The manifest's `current_version` determines which
+version is current. The environment selects the bucket; GCS tracks object size
+and content type. Keep at least these fields:
 - `id` — stable logical entity identifier.
 - `version` — monotonically increasing version number.
 - `status` — active, deleted, superseded, archived, or equivalent.
-- `is_current` — marks the latest active visible version.
+- `is_current` — determine current status by comparing `version` with `current_version` on read.
 - `created_at`.
 - `created_by`.
 - `change_reason` — user or system reason for the new version.
 - `supersedes_version` — previous version reference.
 - `deleted_at` — nullable, set only for logical deletion.
 - `deleted_by` — nullable.
-- `gcs_bucket` — usually `running-tracker-aabramov77`.
 - `gcs_object_path` — immutable path to the stored payload for this version.
 - `checksum` — hash for integrity verification.
-- `content_type`.
-- `size_bytes`.
 
 ### Storage in GCS
 - Each version must be stored as a new immutable object or immutable object path.
 - Never overwrite an existing object representing a historical version.
+- Only service objects may be overwritten, always with a generation precondition:
+  manifests, registries, indexes, counters, read markers and derived caches.
 - Prefer object keys that include logical entity id and version.
 
 Recommended path pattern:
@@ -234,8 +244,8 @@ A logical edit must:
 1. Read the current version.
 2. Create a new payload or metadata snapshot.
 3. Write a new object to a new GCS path if stored payload changed.
-4. Insert a new metadata row with incremented version.
-5. Mark the previous version as non-current.
+4. Prepare the manifest with the incremented `current_version` and the new object's path.
+5. Write the manifest with a generation precondition. The previous version stays immutable.
 6. Preserve link to the superseded version.
 
 Forbidden patterns:
@@ -244,7 +254,7 @@ Forbidden patterns:
 - Loss of previous values.
 
 Required patterns:
-- Insert-only history table or version table.
+- Immutable version objects and a manifest pointing to the current one.
 - Immutable payload references.
 - Idempotent write workflow where retries do not corrupt version history.
 
@@ -283,13 +293,14 @@ Claude Code must avoid generating patterns such as:
 - `repository.delete(entity)`
 - `storage.delete(blobId)` for business delete flows
 - `UPDATE workout SET json_payload = ? WHERE id = ?`
-- overwrite of `gs://running-tracker-aabramov77/.../current.json`
+- overwrite of business data in `gs://running-tracker-aabramov77/.../current.json`
+  (a manifest may be updated with a generation precondition)
 
 ## Preferred code patterns
 Claude Code should prefer patterns such as:
-- insert new history row;
+- write a new immutable version object;
 - upload new immutable object path with version suffix;
-- flip `is_current` from previous version to false;
+- switch `current_version` in the manifest with a generation precondition;
 - set `status = 'DELETED'` through logical transition;
 - read current state through current-version view;
 - expose history through dedicated endpoint or repository method.
