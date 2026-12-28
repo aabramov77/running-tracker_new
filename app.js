@@ -2088,13 +2088,25 @@ function _wIsRestTailText(s) {
 
 // Отдых серии без слов-маркеров, отдельным фрагментом: «стоя 2 мин»,
 // «2 мин стоя», «2 мин трусцой», «400 м трусцой» и голая длина «2 мин» —
-// это отдых последней серии, а не лишний этап «Бег» (ревью 6, замечание 21).
-// Длина в километрах — отрезок, не отдых: «4 км трусцой», «2 км легко».
-function _wRestTailStep(frag) {
+// отдых серии, только если фрагмент стоит сразу после неё, у серии ещё
+// нет отдыха, у фрагмента нет своего темпа, а длина — до 5 минут или
+// меньше 1 км (ревью 6, замечание 21; ревью 7, замечание 22).
+// Иначе: «стоя» бегом не бывает — не разобрано; трусца дольше 5 минут
+// у серии без отдыха — не угадываем; остальное («10 мин трусцой», «800 м
+// по 3:20», «2 км легко») — отдельный бег, как до правки (null).
+function _wRestTailStep(frag, lastRepeat, afterSeries) {
   const parts = _wStepParts(frag);
   if (_wBroken(parts) || !parts.duration || parts.rest
+      || !afterSeries || (lastRepeat && lastRepeat.hasRest) || parts.pace
       || !_wIsRestTailText(frag)
-      || (parts.duration.m != null && parts.duration.m >= 1000)) return null;
+      || (parts.duration.m != null && parts.duration.m >= 1000)
+      || (parts.duration.sec != null && parts.duration.sec > 300)) {
+    if (/стоя/.test(frag)) return _W_UNPARSED;
+    if (/трусц/.test(frag) && lastRepeat && !lastRepeat.hasRest
+        && parts.duration && parts.duration.sec != null
+        && parts.duration.sec > 300) return _W_UNPARSED;
+    return null;
+  }
   return { type: _wRestType(frag), duration: parts.duration,
     target: { pace: parts.pace, hr: parts.hr }, quote: parts.quote };
 }
@@ -2143,12 +2155,14 @@ function _wSeriesStep(frag) {
     rep.steps.push({ ...rest, type: _wRestType(tail.slice(after.rest.at)) });
   } else if (after.duration) {
     // Длина в хвосте без маркера — отдых серии («по 4:30 стоя 2 мин»,
-    // «…400 м трусцой», «…2 мин»); молча терять её нельзя (ревью 6,
-    // замечание 21). Бег («2 км легко», «ускорения 100 м») отдыхом
-    // не становится — километровая длина и беговые слова это этап, он
-    // разбирается отдельно, а здесь честный отказ.
+    // «…400 м трусцой», «…2 мин»): фрагмент с серией — это и есть «сразу
+    // после неё», отдыха у серии ещё нет; длина — до 5 минут или меньше
+    // 1 км (ревью 6, замечание 21; ревью 7, замечание 22). Бег («2 км
+    // легко», «ускорения 100 м») отдыхом не становится, а длину сверх
+    // правила не угадываем — молча терять её нельзя.
     if (!_wIsRestTailText(tail)
-        || (after.duration.m != null && after.duration.m >= 1000)) return null;
+        || (after.duration.m != null && after.duration.m >= 1000)
+        || (after.duration.sec != null && after.duration.sec > 300)) return null;
     rep.steps.push({ type: _wRestType(tail), duration: after.duration,
       target: { pace: null, hr: null }, quote: null });
     rep.hasRest = true;
@@ -2210,6 +2224,7 @@ function _wParseSeriesWorkout(full) {
   const frags = _wSplit(body);
   const steps = [];
   let lastRepeat = null;
+  let afterSeries = false;   // предыдущий разобранный фрагмент — серия
   let warmup = false, cooldown = false;
   for (const frag of frags) {
     if (/^(?:через|пауза|отдых)(?![а-я])|^\s*\//.test(frag) || /^трусц[а-я]*\s+\d/.test(frag)) {
@@ -2227,14 +2242,13 @@ function _wParseSeriesWorkout(full) {
       continue;
     }
     const rep = _wSeriesStep(frag);
-    if (rep) { steps.push(rep); lastRepeat = rep; continue; }
-    // Отдых серии без маркера («стоя 2 мин», «2 мин трусцой», «400 м
-    // трусцой», голое «2 мин») — отдых последней серии, а не лишний этап
-    // «Бег» (ревью 6, замечание 21). Без серии приложить некуда — как
-    // и отдых с маркером, не разобрано.
-    const tailRest = _wRestTailStep(frag);
+    if (rep) { steps.push(rep); lastRepeat = rep; afterSeries = true; continue; }
+    // Отдых серии без маркера — по правилу в _wRestTailStep: только сразу
+    // после серии, без отдыха у серии, без своего темпа и с длиной до
+    // 5 минут или меньше 1 км (ревью 6, замечание 21; ревью 7, 22).
+    const tailRest = _wRestTailStep(frag, lastRepeat, afterSeries);
+    if (tailRest === _W_UNPARSED) return _W_UNPARSED;
     if (tailRest) {
-      if (!lastRepeat) return _W_UNPARSED;
       lastRepeat.steps.push(tailRest);
       lastRepeat.hasRest = true;
       continue;
@@ -2244,6 +2258,7 @@ function _wParseSeriesWorkout(full) {
     if (stage.type === 'warmup') warmup = true;
     if (stage.type === 'cooldown') cooldown = true;
     steps.push(stage);
+    afterSeries = false;   // между серией и следующим фрагментом стоит этап
   }
   if (!steps.some(s => s.type === 'repeat')) return _W_UNPARSED;
   // Разминка и заминка без длины в тексте — этапы «не указано» (решение 2).
