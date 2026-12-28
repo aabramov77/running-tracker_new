@@ -2137,6 +2137,8 @@ WORKOUT_STEPS_CASES = [
                 _rest(m=400, kind="recovery", pace=[390, 390])], True), _cooldown()]}),
     # расстояние и «за 2:30» — в Garmin восстановление задаётся чем-то одним
     ("5×1 км по 4:30 через 400 м трусцой за 2:30", {"status": "unparsed"}),
+    # две длины отдыха — не угадываем, какая главная (ревью 4, замечание 18)
+    ("5×1 км по 4:30 через 400 м трусцой 2 мин", {"status": "unparsed"}),
     # — ревью 2, замечание 15: запятая — десятичный разделитель
     ("10,5 км средний",
      {"status": "steps", "missing": ["темп", "разминка", "заминка"],
@@ -2271,6 +2273,17 @@ def test_workout_steps_examples():
         if actual != expected:
             wrong.append((text, expected, actual))
     assert not wrong, wrong[:3]
+    # каждый текст таблицы проходит и через карточку без ошибок
+    # (ревью 1, замечание 4: таблица вызывает и garminCardHtml)
+    card_src = _card_js() + "\nconst cases = " + json.dumps(texts, ensure_ascii=False) \
+        + ";\nconst rs = cases.map(workoutSteps);"
+    card_src += "\nconsole.log(JSON.stringify(rs.map(r => garminCardHtml(r, null))));"
+    cards = _run_js(card_src)
+    for (text, expected), html in zip(WORKOUT_STEPS_CASES, cards):
+        if expected['status'] == 'none':
+            assert html == '', text   # у простого бега карточки нет
+        else:
+            assert 'class="gm' in html or 'разобрать не удалось' in html, text
 
 
 # Текст → HTML карточки (задача 3.1): этапы по редактору Garmin, «не указано»,

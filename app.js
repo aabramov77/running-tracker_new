@@ -2044,6 +2044,9 @@ function _wRestFromContent(content) {
   if (parts.rest) {
     const nested = parts.rest.content ? _wStepParts(parts.rest.content) : { residue: '' };
     if (_wBroken(nested)) return null;
+    // Две длины отдыха («400 м трусцой 2 мин») — не угадываем, какая главная
+    // (ревью 4, замечание 18).
+    if (nested.duration) return null;
     target.pace = target.pace ?? nested.pace ?? null;
     target.hr = target.hr ?? nested.hr ?? null;
     target.quote = target.quote ?? nested.quote ?? null;
@@ -2869,6 +2872,7 @@ function gmResultHtml(result, chosenMark) {
 }
 
 function garminCardHtml(result, chosen) {
+  if (result.status === 'none') return '';   // карточки нет — вызов защитный
   const head = '<h3 class="gm-title" id="gm-title">Как настроить в Garmin</h3>';
   if (result.status === 'unparsed') {
     return `<section class="gm">${head}
@@ -2957,7 +2961,7 @@ async function saveDayEdit() {
       const row = activePlanId() === planId ? PLAN[edit.idx] : null;
       if (!row) { closeDaySheet(); alert(e.message + PLAN_STALE_HELP); return; }
       edit.was = row[edit.field] || '';
-      daySheetNote(`План изменился: сейчас здесь «${edit.was || 'пусто'}. Сохраните ещё раз, чтобы заменить.` + PLAN_STALE_HELP,
+      daySheetNote(`План изменился: сейчас здесь «${edit.was || 'пусто'}». Сохраните ещё раз, чтобы заменить.` + PLAN_STALE_HELP,
         'warn');
       return;
     }
