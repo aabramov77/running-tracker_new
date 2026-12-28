@@ -23,6 +23,16 @@ from scripts import project_status as ps
 REPO = Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(autouse=True)
+def isolated_git(monkeypatch):
+    """Git не зависит от настроек компьютера: на раннере CI автора нет."""
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv("GIT_%s_NAME" % role, "test")
+        monkeypatch.setenv("GIT_%s_EMAIL" % role, "test@example.com")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
 # ---------------------------------------------------------------- helpers
 
 def write(path, text):
