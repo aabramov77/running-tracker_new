@@ -1953,8 +1953,11 @@ function _wStepParts(s, extraSkip) {
   const restStart = residue.match(
     /(?<![а-яa-z])(?:через|пауза|отдых)(?![а-я])\s*[:]?\s*|\s+\/\s*|(?<![а-я])трусц[а-я]*\s+/);
   if (restStart) {
-    out.rest = { content: residue.slice(restStart.index + restStart[0].length)
-      .replace(/^[()\s]+|[()\s]+$/g, '') };   // отдых бывает и в скобках
+    // at — позиция маркера в исходной строке: вид отдыха определяется вместе
+    // с маркером («трусцой 2 мин» — восстановление; ревью 5, замечание 20).
+    out.rest = { at: restStart.index,
+      content: residue.slice(restStart.index + restStart[0].length)
+        .replace(/^[()\s]+|[()\s]+$/g, '') };   // отдых бывает и в скобках
     residue = residue.slice(0, restStart.index);
   }
   // Темп: «по 4:30», «по 4:30–4:35», «в темпе 4:55». Границы — как у
@@ -2040,17 +2043,23 @@ function _wRestFromContent(content) {
   const target = { pace: parts.pace ?? null, hr: parts.hr ?? null, quote: parts.quote ?? null };
   // Вид отдыха между длиной и целью («пауза 400 м трусцой по 6:30»): цель
   // уходит в вложенный отдых — разбираем его, иначе цель теряется
-  // (ревью 2, замечание 14).
-  if (parts.rest) {
-    const nested = parts.rest.content ? _wStepParts(parts.rest.content) : { residue: '' };
+  // (ревью 2, замечание 14). Маркер отдыха может повториться и в середине
+  // («трусцой отдых по 6:30» — ревью 5, замечание 19): спускаемся вглубь,
+  // пока находится следующий маркер.
+  let lengths = (parts.duration ? 1 : 0) + (behind ? 1 : 0) + (time ? 1 : 0);
+  let nestedContent = parts.rest ? parts.rest.content : '';
+  while (nestedContent) {
+    const nested = _wStepParts(nestedContent);
     if (_wBroken(nested)) return null;
-    // Две длины отдыха («400 м трусцой 2 мин») — не угадываем, какая главная
-    // (ревью 4, замечание 18).
-    if (nested.duration) return null;
+    if (nested.duration) lengths++;
     target.pace = target.pace ?? nested.pace ?? null;
     target.hr = target.hr ?? nested.hr ?? null;
     target.quote = target.quote ?? nested.quote ?? null;
+    nestedContent = nested.rest ? nested.rest.content : '';
   }
+  // Две длины отдыха («400 м трусцой 2 мин», «трусцой отдых 2 мин») —
+  // не угадываем, какая главная (ревью 4, замечание 18; ревью 5, замечание 19).
+  if (lengths > 1) return null;
   return {
     type: null, duration,
     target: { pace: target.pace, hr: target.hr },
@@ -2103,10 +2112,12 @@ function _wSeriesStep(frag) {
   const rep = { type: 'repeat', count: +m[1], steps: [run], hasRest: !!after.rest };
   if (after.rest) {
     // Непонятый отдых — весь текст не разобран (ревью 1, замечание 4):
-    // этап с null в карточке не показываем. Вид — из того же хвоста.
+    // этап с null в карточке не показываем. Вид — по фрагменту отдыха от
+    // маркера: в after.rest.content слова вида («трусцой») уже нет — их съел
+    // маркер (ревью 5, замечание 20).
     const rest = _wRestFromContent(after.rest.content);
     if (!rest) return null;
-    rep.steps.push({ ...rest, type: _wRestType(after.rest.content) });
+    rep.steps.push({ ...rest, type: _wRestType(tail.slice(after.rest.at)) });
   }
   return rep;
 }
