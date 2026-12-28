@@ -2095,6 +2095,10 @@ function _wIsRestTailText(s) {
 // у серии без отдыха — не угадываем; остальное («10 мин трусцой», «800 м
 // по 3:20», «2 км легко») — отдельный бег, как до правки (null).
 function _wRestTailStep(frag, lastRepeat, afterSeries) {
+  // Названный этап («заминка 10 мин трусцой») — не отдых без маркера:
+  // «разминка» и «заминка» — этапы (решение 3), правило отдыха — только
+  // для фрагмента без названия (ревью 8, замечание 23).
+  if (/размин|разм\.|разогрев|заммин|замин/.test(frag)) return null;
   const parts = _wStepParts(frag);
   if (_wBroken(parts) || !parts.duration || parts.rest
       || !afterSeries || (lastRepeat && lastRepeat.hasRest) || parts.pace
