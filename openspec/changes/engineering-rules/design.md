@@ -68,6 +68,15 @@
 - `CLAUDE.md`, «Forbidden code patterns»: запрет перезаписи `current.json`
   уточняется — он о содержимом бизнес-записи, а не о манифесте с предусловием.
 - `AGENTS.md`: те же изменения в «Запрещено» и «Модель вместо удаления/правки».
+- Дополнено по ревью 1, согласовано владельцем 2026-12-28 — указания, которые
+  противоречили новым:
+
+  | Место | Было | Стало |
+  |---|---|---|
+  | `CLAUDE.md`, «Logical edit model», Required patterns | Insert-only history table or version table. | Immutable version objects and a manifest pointing to the current one. |
+  | `CLAUDE.md`, «Preferred code patterns» | insert new history row; | write a new immutable version object; |
+  | `CLAUDE.md`, «Preferred code patterns» | flip `is_current` from previous version to false; | switch `current_version` in the manifest with a generation precondition; |
+  | `README.md`, «Данные append-only» | плюс переключение `is_current` | плюс переключение `current_version` в манифесте |
 
 Запреты с примерами SQL остаются: они ничему не мешают и действуют, если база
 когда-нибудь появится. Раздел исключений Garmin не трогается.
