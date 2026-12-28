@@ -57,9 +57,10 @@ def test_frontend_and_docs_stay_out_of_the_image(name):
     assert _excluded(name)
 
 
-def test_brand_assets_stay_out_of_the_image():
+@pytest.mark.parametrize("directory", ["brand/", "scripts/"])
+def test_site_directories_stay_out_of_the_image(directory):
     # _excluded разбирает только файлы корня, поэтому каталог — по шаблону
-    assert "brand/" in _patterns(".gcloudignore")
+    assert directory in _patterns(".gcloudignore")
 
 
 def test_demo_stand_stays_out_of_the_image():

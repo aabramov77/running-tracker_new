@@ -399,7 +399,7 @@ api.py          проверка токена, таблица маршрутов
 main.py         точка входа Cloud Run Function
 ```
 
-- Фронтенд — vanilla JS без сборки; выбор API-эндпоинта по hostname.
+- Фронтенд — vanilla JS без сборщика модулей; выбор API-эндпоинта по hostname.
 - Авторизация — Google Identity Services (JS-API: кнопки рисуются в
   `[data-gsi-button]` стартовой страницы), бэкенд проверяет ID-токен и
   разграничивает данные по `sub` из токена. Сертификаты Google для проверки
@@ -562,10 +562,17 @@ Push в `Dev` → `runs-api-dev` + dev-bucket; push в `main` → `runs-api` +
 [.github/workflows/deploy-cloudrun.yml](.github/workflows/deploy-cloudrun.yml),
 аутентификация в GCP — через Workload Identity Federation, без JSON-ключей.
 Перед деплоем job `test` прогоняет pytest на Python 3.11: тесты упали —
-деплоя нет. Правка только в `tests/` workflow не запускает.
+деплоя нет. Правки только в `tests/` или `scripts/` деплой функции не запускают.
 В образ функции уходят только файлы бэкенда: `*.py` корня, `requirements.txt`
 и JSON-справочники — остальное отсекает `.gcloudignore`.
-Фронтенд деплоится сам: GitHub Pages из `main`, Cloudflare Pages из `Dev`.
+
+Оба сайта публикуют только содержимое `_site/`. Скрипт
+[`scripts/build_site.py`](scripts/build_site.py) копирует туда страницы,
+`app.js`, стили, `brand/` и `vendor/` и проверяет локальные ссылки.
+Cloudflare Pages запускает скрипт при push в `Dev`. При каждом push в `main`
+[`deploy-pages.yml`](.github/workflows/deploy-pages.yml) запускает pytest,
+затем собирает сайт и публикует его на GitHub Pages. Настройки, проверка и
+откат — в [разделе «Фронтенд»](DEPLOY.md#фронтенд).
 
 Первоначальная настройка стендов — [docs/env-split-and-cd.md](docs/env-split-and-cd.md),
 обоснование выбора инструментов — [docs/env-split-and-cd-decisions.md](docs/env-split-and-cd-decisions.md).

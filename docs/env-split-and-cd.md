@@ -144,8 +144,9 @@ gcloud iam service-accounts add-iam-policy-binding \
 - Зарегистрироваться/залогиниться на dash.cloudflare.com (бесплатно)
 - Pages → Connect to Git → выбрать репо `running-tracker_new`
 - Production branch: `Dev`
-- Build settings: **No build command** (статика), Output directory: `/` (корень)
-- После первого деплоя получим URL `running-tracker-new-dev.pages.dev` (или похожий)
+- Build command: `python3 scripts/build_site.py`, Build output directory: `_site`
+- Переменная сборки: `SKIP_DEPENDENCY_INSTALL=1` (production и preview)
+- После первого деплоя проверить адрес проекта (текущий — `running-tracker-new-4ih.pages.dev`)
 
 ---
 
@@ -256,8 +257,11 @@ jobs:
 - Push в `main` → деплой `runs-api-prod` с prod-bucket
 - Триггер только при изменениях, которые реально влияют на Cloud Run
 
-**Фронт:** Cloudflare Pages подхватывает push в `Dev` автоматически. GitHub Pages —
-push в `main` (уже работает). Никакого workflow для фронта не нужно.
+**Фронт:** Cloudflare Pages собирает `_site/` при push в `Dev`.
+До merge в `main` выберите в GitHub → Settings → Pages → Source **GitHub Actions**.
+При каждом push в `main` [deploy-pages.yml](../.github/workflows/deploy-pages.yml)
+запускает pytest, собирает `_site/` и публикует его на GitHub Pages.
+Проверка и откат — в [DEPLOY.md](../DEPLOY.md#фронтенд).
 
 ---
 
@@ -277,9 +281,9 @@ push в `main` (уже работает). Никакого workflow для фр�
 1. **Шаг 0** — вся ручная подготовка GCP/Cloudflare/GitHub Variables. Здесь
    ничего не ломается, потому что код пока работает по-старому.
 2. **PR в Dev** с правками `main.py`/`app.js`/`index.html` + workflow. На dev-стенде
-   протестировать через `running-tracker-new-dev.pages.dev` → `runs-api-dev`.
+   протестировать через `running-tracker-new-4ih.pages.dev` → `runs-api-dev`.
 3. После проверки — PR Dev → main. CI задеплоит prod-сервис с новой переменной
-   `BUCKET_NAME`, GitHub Pages подхватит обновлённый фронт.
+   `BUCKET_NAME`, а `deploy-pages.yml` опубликует фронтенд на GitHub Pages.
 4. Финальная проверка prod через `aabramov77.github.io/running-tracker_new`.
 
 ---

@@ -827,6 +827,89 @@ table.pb-table td:last-child { text-align: right; }
 /* Список-меню: вкладка «Ещё» и лист «+» */
 .more-list { padding-top: 4px; padding-bottom: 4px; }
 .run-detail-card.more-list { padding: 16px 20px 8px; }
+
+/* ── Лист дня: чтение и правка (#134) ──
+   Стили из макета docs/ui/mockups/2026-12-24-day-sheet-garmin/a.html.
+   Лист остаётся открытым после сохранения, кнопка внизу закреплена. */
+.day-sheet { display: flex; flex-direction: column; max-width: 560px; overflow: hidden; font-size: 14px; }
+.day-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex: none; }
+.day-date { font-size: 14px; color: var(--text-muted); }
+.day-x { min-width: 36px; min-height: 36px; font-size: 16px; }
+.day-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 0 -20px; padding: 4px 20px 12px; }
+.day-foot { flex: none; display: flex; gap: 8px; flex-wrap: wrap; margin: 0 -20px; padding: 12px 20px 0; border-top: 1px solid var(--border); }
+.day-foot .btn-sm { min-height: 36px; font-size: 14px; }
+.day-text { margin: 4px 0 0; font-size: 20px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.day-text.long { font-size: 16px; line-height: 1.45; }
+.day-sheet .kind { font-size: 12px; padding: 2px 8px; }
+.day-fact { margin-top: 8px; }
+.day-fact b { font-family: 'DM Mono', monospace; font-weight: 500; }
+.day-note { margin-top: 8px; color: var(--text-muted); }
+.day-missed { color: var(--text-muted); }   /* пропущенный день — нейтрально (ревью 1, замечание 12) */
+.day-sheet .ai-state { margin: 12px 0 0; }
+.day-wx { margin-top: 12px; }
+.day-wx summary { padding: 8px 0; cursor: pointer; }
+.day-wx .wx-detail { margin: 0; }
+.day-edit { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; margin: 0 -20px; padding: 8px 20px 4px; }
+.day-edit[hidden] { display: none; }   /* атрибут hidden не перекрывается flex (ревью 1, замечание 1) */
+.day-edit > * { flex: none; }
+.day-edit textarea { border: 1px solid var(--text-muted); }
+.day-edit textarea::placeholder { color: var(--text-muted); opacity: 1; }
+.day-edit .hint { margin: 0; }
+.day-edit .ai-state { margin: 0; }
+.day-edit-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.day-sheet .btn-primary { background: var(--c-action); }
+
+/* «Сегодня»: вход в лист дня (#134) */
+.today-open { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 12px; padding: 8px 14px; border: none; border-radius: 8px; background: var(--bg-card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.today-open b { display: block; font-weight: 500; }
+.today-open small { display: block; font-size: 12px; }
+
+/* Фокус виден везде, где новое (#134) */
+.day-sheet :is(button, textarea, summary, a, .day-scroll):focus-visible, .today-open:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.day-sheet .day-scroll:focus-visible { outline-offset: -2px; }
+.today-hero .today-open:focus-visible { outline-color: var(--c-accent-dark); }
+
+/* Карточка «Как настроить в Garmin» (#134) — из макета a.html */
+.gm { margin-top: 16px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.gm-title { font-size: 14px; font-weight: 600; }
+.gm-ask { margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--bg-metric); font-size: 13px; }
+.gm-steps, .gm-steps ol { list-style: none; }
+.gm-step { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 0 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+.gm-steps > .gm-step:first-child { border-top: none; }
+.gm-name { font-weight: 600; }
+.gm-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.gm-row > span:first-child { color: var(--text-muted); font-size: 13px; }
+.gm-row b { font-weight: 500; }
+.gm-none { padding: 0 8px; border: 1px dashed var(--text-muted); border-radius: 20px; font-size: 13px; }
+.gm-note { grid-column: 1 / -1; margin-top: 4px; font-size: 13px; }
+.gm-tip { grid-column: 1 / -1; margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: var(--k-long-bg); color: var(--k-long-fg); font-size: 13px; line-height: 1.4; }
+.gm-tip b { font-weight: 600; }
+.gm-rep { margin: 4px 0; padding: 8px 0 0 10px; border-left: 3px solid var(--text-muted); }
+.gm-rep .gm-step { grid-template-columns: 123px minmax(0, 1fr); }
+.gm-how { margin-top: 8px; font-size: 13px; color: var(--text-muted); }
+.gm-opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.gm-opt { min-height: 36px; padding: 6px 14px; border: 1px solid var(--text-muted); border-radius: 8px; background: var(--bg-card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.gm-opt[aria-pressed="true"] { border: 2px solid var(--text); font-weight: 600; }
+.gm-opt[aria-pressed="true"]::before { content: '✓ '; }
+@media (max-width: 359px) {
+  .gm-step, .gm-rep .gm-step { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Тёмная тема: нынешний приглушённый даёт 4,31 и 3,88 — внутри листа он
+   светлее (#134). Когда --text-muted заменят во всём приложении (отдельная
+   задача), переопределение убирается. */
+@media (prefers-color-scheme: dark) { .day-sheet { --text-muted: #a8a69e; } }
+
+@media (max-width: 600px) {
+  .day-sheet { max-width: none; }
+  .day-x { min-width: 44px; min-height: 44px; }
+  .day-foot .btn-sm, .day-edit .btn-sm { flex: 1 1 auto; min-height: 44px; font-size: 14px; }
+  .day-edit .btn-primary { flex: 1 1 auto; }
+  .day-wx summary { padding: 12px 0; }
+  /* Лист поднимается над экранной клавиатурой (#134, задача 4.3) */
+  body.day-typing .day-sheet { margin-bottom: var(--day-kb, 0px); }
+}
+
 .more-row {
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
   width: 100%; min-height: 48px; padding: 10px 0;
@@ -973,6 +1056,10 @@ table.pb-table td:last-child { text-align: right; }
   }
   .pw-day[onclick] { cursor: pointer; }      /* у тренера без права правки дни не открываются (#62) */
   .pw-day:last-child { border-bottom: none; }
+  /* День — кнопка: открывается с клавиатуры (#134) */
+  button.pw-day { width: calc(100% + 16px); border: 0; border-bottom: 0.5px solid var(--border); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  button.pw-day:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+  button.pw-day .pw-wx { display: block; }
   .pw-day.today {
     background: var(--c-accent-light); color: var(--c-accent-dark);
     border-radius: 8px; border-bottom-color: transparent;

@@ -13,7 +13,7 @@
 <meta property="og:title" content="Running Tracker — план, журнал и ИИ-тренер для бегуна">
 <meta property="og:description" content="План к забегу, журнал пробежек из Garmin, нагрузка по темпу и пульсу и ИИ-тренер, который видит ваши данные.">
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=47">
+<link rel="stylesheet" href="style.css?v=48">
 <link rel="stylesheet" href="landing.css?v=2">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -1369,6 +1369,9 @@
       <h3 id="help-plan-fresh">План обновляется сам</h3>
       <p>План сверяется с сервером, когда вы возвращаетесь на страницу, открываете «Сегодня» или «План» и раз в две минуты, пока один из этих экранов на виду. Если план изменили, тренировка на «Сегодня» и в таблице сменится сама, а строка состояния покажет «✓ План обновлён» — открывать диалог с тренером не нужно. Пока открыт конструктор, предпросмотр файла или лист дня с правкой, обновление подождёт: введённое не сотрётся, а сохранение встретит сверку версии.</p>
       <p>«⚠ План не обновлён — показан сохранённый» означает, что сверить план не удалось: на экране осталась последняя известная версия. Как только сверка пройдёт, предупреждение исчезнет само. Тренировку, уже перенесённую в часы, обновление не меняет — замените её в часах вручную.</p>
+      <h3 id="help-day-sheet">День тренировки: прочитать и поправить</h3>
+      <p>Нажатие на день в плане открывает лист для чтения: полный текст тренировки, погода, у прошедшего дня — факт («✓ Сделано: 6.2 км · в плане 6 км»). Правка — отдельной кнопкой «Изменить тренировку», у отдыха и пустого дня — «Вписать тренировку»; «Отмена» возвращает к чтению, новой версии при этом нет. С экрана «Сегодня» тот же лист открывает строка «Подробнее о тренировке».</p>
+      <p>У тренировки с этапами в листе есть карточка «Как настроить в Garmin»: этапы по порядку названиями редактора Garmin Connect — «Разминка», «Бег», «Восстановление», «Отдых», «Заминка». Чего в плане нет, помечено «не указано», а первая строка карточки перечисляет, что уточнить у тренера или вписать в текст дня. Неоднозначный текст («14–16 км», «Б: …») приложение не угадывает: выбираете вы, план при этом не меняется. Если разобрать текст целиком не удалось, карточка так и говорит — переносите тренировку по тексту дня. Переносят вручную: Garmin Connect → «Тренировки» → «Создать тренировку» → «Бег». Приложение ничего на часы не отправляет.</p>
     </section>
 
     <section class="card help-section" id="help-runs">
@@ -1627,27 +1630,6 @@
     </div>
   </div>
 
-  <!-- Правка одного дня плана (#48) -->
-  <div id="day-sheet" class="run-detail-overlay" onclick="closeDaySheet(event)">
-    <div class="run-detail-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-        <div class="card-title" id="day-sheet-title" style="margin:0"></div>
-        <button class="btn-sm" onclick="closeDaySheet()" style="color:var(--text-muted);font-size:16px">✕</button>
-      </div>
-      <div id="day-sheet-wx"></div>
-      <div class="form-group">
-        <label for="day-sheet-text">Тренировка по плану</label>
-        <textarea id="day-sheet-text" rows="3" placeholder="Например: 8 км легко. Пусто — отдых"></textarea>
-      </div>
-      <p class="hint" style="margin:8px 0 0">Сохранение создаёт новую версию плана, прежняя остаётся в истории.</p>
-      <div style="margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <button class="btn-primary" id="day-sheet-save" onclick="saveDayEdit()">Сохранить</button>
-        <button class="btn-sm" onclick="closeDaySheet()">Отмена</button>
-        <span id="day-sheet-msg" class="save-msg"></span>
-      </div>
-    </div>
-  </div>
-
   <!-- Тренер правит один день плана спортсмена (#62) -->
   <div id="coach-day-sheet" class="run-detail-overlay" onclick="coachCloseDay(event)">
     <div class="run-detail-card">
@@ -1687,6 +1669,32 @@
 
 </div>
 
+  <!-- Лист дня: чтение и правка (#134, #48) -->
+  <div id="day-sheet" class="run-detail-overlay" onclick="closeDaySheet(event)">
+    <div class="run-detail-card day-sheet" role="dialog" aria-modal="true" aria-labelledby="day-sheet-title">
+      <div class="day-head">
+        <div class="day-date" id="day-sheet-title"></div>
+        <button class="btn-sm day-x" onclick="closeDaySheet()" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="day-scroll" id="day-scroll" tabindex="0" role="region" aria-labelledby="day-sheet-title"></div>
+      <div class="day-foot" id="day-foot">
+        <button class="btn-sm" id="day-sheet-edit-btn" onclick="openDayEdit()">Изменить тренировку</button>
+      </div>
+      <div class="day-edit" id="day-edit-block" hidden>
+        <div id="day-sheet-msg" role="alert"></div>
+        <div class="form-group">
+          <label for="day-sheet-text">Тренировка по плану</label>
+          <textarea id="day-sheet-text" rows="3" placeholder="Например: 8 км легко. Пусто — отдых"></textarea>
+        </div>
+        <p class="hint">Сохранение создаёт новую версию плана, прежняя остаётся в истории.</p>
+        <div class="day-edit-actions">
+          <button class="btn-primary" id="day-sheet-save" onclick="saveDayEdit()">Сохранить</button>
+          <button class="btn-sm" onclick="cancelDayEdit()">Отмена</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
 <!-- Нижняя панель (#48): видна только на узком экране -->
 <nav class="tabbar" id="tabbar">
   <button class="tabbar-btn" data-group="today" onclick="showTab('today')">
@@ -1707,6 +1715,6 @@
 </nav>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <script src="vendor/qrcode-generator.js?v=1"></script>
-<script src="app.js?v=74"></script>
+<script src="app.js?v=75"></script>
 </body>
 </html>
