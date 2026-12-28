@@ -2076,6 +2076,29 @@ function _wRestStep(frag) {
   return rest ? { ...rest, type: _wRestType(frag) } : null;
 }
 
+// Хвост-отдых без маркера: вид («трусц…», «стоя») или, без вида, ничего
+// кроме длины и темпа. Беговые слова («легко», «ускорения», «заминка») —
+// не отдых: это отдельный отрезок (ревью 6, замечание 21).
+function _wIsRestTailText(s) {
+  const probe = String(s)
+    .replace(/(?<![а-я])(?:по|в темпе)\s+(\d{1,2}:[0-5]\d)(?:\s*[-–—]\s*(\d{1,2}:[0-5]\d))?/g, ' ')
+    .replace(/(?<![\d.,])\d+(?:[.,]\d+)?\s*(?:км|km|мин|min|м|с|сек|sec)(?![а-яa-z])/g, ' ');
+  return /трусц|стоя/.test(s) || !/[а-яa-z]/.test(probe);
+}
+
+// Отдых серии без слов-маркеров, отдельным фрагментом: «стоя 2 мин»,
+// «2 мин стоя», «2 мин трусцой», «400 м трусцой» и голая длина «2 мин» —
+// это отдых последней серии, а не лишний этап «Бег» (ревью 6, замечание 21).
+// Длина в километрах — отрезок, не отдых: «4 км трусцой», «2 км легко».
+function _wRestTailStep(frag) {
+  const parts = _wStepParts(frag);
+  if (_wBroken(parts) || !parts.duration || parts.rest
+      || !_wIsRestTailText(frag)
+      || (parts.duration.m != null && parts.duration.m >= 1000)) return null;
+  return { type: _wRestType(frag), duration: parts.duration,
+    target: { pace: parts.pace, hr: parts.hr }, quote: parts.quote };
+}
+
 // Отрезок без названия рядом с серией, разминка и заминка.
 function _wStageStep(frag) {
   const type = /размин|разм\.|разогрев/.test(frag) ? 'warmup'
@@ -2118,6 +2141,17 @@ function _wSeriesStep(frag) {
     const rest = _wRestFromContent(after.rest.content);
     if (!rest) return null;
     rep.steps.push({ ...rest, type: _wRestType(tail.slice(after.rest.at)) });
+  } else if (after.duration) {
+    // Длина в хвосте без маркера — отдых серии («по 4:30 стоя 2 мин»,
+    // «…400 м трусцой», «…2 мин»); молча терять её нельзя (ревью 6,
+    // замечание 21). Бег («2 км легко», «ускорения 100 м») отдыхом
+    // не становится — километровая длина и беговые слова это этап, он
+    // разбирается отдельно, а здесь честный отказ.
+    if (!_wIsRestTailText(tail)
+        || (after.duration.m != null && after.duration.m >= 1000)) return null;
+    rep.steps.push({ type: _wRestType(tail), duration: after.duration,
+      target: { pace: null, hr: null }, quote: null });
+    rep.hasRest = true;
   }
   return rep;
 }
@@ -2194,6 +2228,17 @@ function _wParseSeriesWorkout(full) {
     }
     const rep = _wSeriesStep(frag);
     if (rep) { steps.push(rep); lastRepeat = rep; continue; }
+    // Отдых серии без маркера («стоя 2 мин», «2 мин трусцой», «400 м
+    // трусцой», голое «2 мин») — отдых последней серии, а не лишний этап
+    // «Бег» (ревью 6, замечание 21). Без серии приложить некуда — как
+    // и отдых с маркером, не разобрано.
+    const tailRest = _wRestTailStep(frag);
+    if (tailRest) {
+      if (!lastRepeat) return _W_UNPARSED;
+      lastRepeat.steps.push(tailRest);
+      lastRepeat.hasRest = true;
+      continue;
+    }
     const stage = _wStageStep(frag);
     if (!stage) return _W_UNPARSED;
     if (stage.type === 'warmup') warmup = true;
