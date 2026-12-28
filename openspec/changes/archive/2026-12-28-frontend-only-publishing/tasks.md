@@ -22,7 +22,7 @@
 ## 4. Проверка на dev-стенде
 
 - [x] 4.1 Полный прогон `python -m pytest` зелёный; `git diff --stat` не показывает файлов приложения.
-- [ ] 4.2 Владелец: шаг 2 «Migration Plan». Проверка — на `running-tracker-new-4ih.pages.dev` работают вход, обе версии политики и соглашения, картинка Garmin и QR-код Telegram в профиле, `brand/logo-300.png`; адреса `llm_prompt.py`, `CLAUDE.md`, `docs/ui/README.md` открывают страницу приложения, а не файл.
+- [x] 4.2 Владелец: шаг 2 «Migration Plan». Проверка — на `running-tracker-new-4ih.pages.dev` работают вход, обе версии политики и соглашения, картинка Garmin и QR-код Telegram в профиле, `brand/logo-300.png`; адреса `llm_prompt.py`, `CLAUDE.md`, `docs/ui/README.md` открывают страницу приложения, а не файл.
 
 ## Workflow follow-up
 
