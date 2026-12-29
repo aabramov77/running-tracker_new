@@ -16,6 +16,7 @@
 *.css
 brand/
 scripts/
+VERSION
 
 # Документация, спеки, тесты
 *.md

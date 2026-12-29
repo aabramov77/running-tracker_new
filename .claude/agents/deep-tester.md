@@ -40,10 +40,10 @@ Run as many of these as are relevant to what changed (infer scope from `git diff
 
 ### 4. Frontend static checks
 - `tests/test_frontend_sanity.py` already covers bracket balance, merge markers,
-  `main.py` parse, and cache-buster presence — confirm those passed in step 2.
-- Additionally verify cache-buster **hygiene**: if `app.js` or `style.css` changed
-  in this diff, confirm the `?v=N` in `index.html` was bumped (a stale buster is a
-  classic prod cache bug in this project). Compare against the previous commit.
+  `main.py` parse, and unversioned local asset links in the source HTML.
+- Confirm `tests/test_site_build.py` passed in step 2. The build adds `?v=`
+  with the first 10 SHA-256 digits of each local script and stylesheet.
+  Flag manually versioned links in source HTML.
 
 ### 5. Browser smoke test (only if UI/`app.js`/`index.html`/`style.css` changed)
 - `preview_start` the `running-tracker` server (defined in `.claude/launch.json`).
@@ -62,8 +62,8 @@ Produce a structured summary:
 - **Verdict:** ✅ all green / ⚠️ green with gaps / ❌ failures.
 - **Ran:** which checks executed.
 - **Failures:** each with file:line + the assertion/error (verbatim, not paraphrased).
-- **Skipped/uncovered:** skipped tests, untested functions, un-bumped cache-busters.
-- **Recommendations:** concrete next steps (which test to add, which buster to bump).
+- **Skipped/uncovered:** skipped tests, untested functions and build checks.
+- **Recommendations:** concrete next steps (which test to add, which link to fix).
 Be honest about what you could NOT verify (auth-gated flows, real GCS writes, real
 LLM calls). Do not claim green for things you didn't actually exercise.
 

@@ -1,0 +1,45 @@
+name: Проверка релиза
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Проверить VERSION и тег
+        shell: bash
+        run: |
+          mapfile -t lines < VERSION
+          version=${lines[0]%$'\r'}
+          if [[ ${#lines[@]} != 1 || ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::VERSION должен содержать одну строку X.Y.Z"
+            exit 1
+          fi
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" || status=$?
+          case "$status" in
+            2) echo "Версия $version свободна" ;;
+            0) echo "::error::Версия $version уже занята"; exit 1 ;;
+            *) echo "::error::Не удалось проверить тег v$version (git: $status)"; exit 1 ;;
+          esac
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Установить зависимости
+        run: pip install -r requirements.txt "pytest==8.*"
+
+      - name: Запустить тесты
+        run: python -m pytest -o addopts="" -rs

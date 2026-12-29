@@ -11,8 +11,11 @@ context: |
   Данные — в GCS bucket running-tracker-aabramov77.
   Хранилище только append-only: без физического удаления и перезаписи,
   каждая правка — новая версия, удаление — логическое (подробно в CLAUDE.md).
-  Фичи ведутся GitHub Issues в aabramov77/running-tracker_new; изменения
-  идут через ветку Dev, в main — только merge из Dev.
+  Фичи ведутся в GitHub Issues в aabramov77/running-tracker_new.
+  Ветки задач: `feat/N-слаг` или `fix/N-слаг` от `Dev`. Для срочного исправления
+  после `git fetch origin` создают `hotfix/слаг` от `origin/main`.
+  В `main` владелец вливает PR из `Dev` или `hotfix/…`.
+  Подробности — в [порядке выпуска](docs/release-process.md).
 skillsScope: project
 
 # Per-artifact rules (optional)

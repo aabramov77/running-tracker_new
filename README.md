@@ -557,8 +557,8 @@ config/llm/…                      конфиг LLM без ключа, ключ
 ## Разработка
 
 ```bash
-git checkout Dev        # весь код пишется в Dev, в main — только merge
-python -m pytest -q     # 1269 тестов
+python -m pytest -q
+python scripts/build_site.py
 ```
 
 - Тесты не требуют доступа к GCP: `tests/conftest.py` подменяет
@@ -567,12 +567,15 @@ python -m pytest -q     # 1269 тестов
 - Хук `.githooks/post-commit` прогоняет pytest после каждого коммита.
 - Для ручного глубокого прогона есть субагент `deep-tester`
   (`.claude/agents/deep-tester.md`).
-- Фронтенд проверяется статически (баланс скобок, отсутствие
-  конфликт-маркеров, cache-buster'ы) — Node в окружении нет.
-- При изменении `app.js` / `style.css` / `landing.css` поднимайте `?v=N` в `index.html`,
-  иначе браузер отдаст старую версию из кэша.
+- В HTML указывайте локальные скрипты и стили без `?v=`. Сборка добавляет к
+  ссылке первые 10 знаков SHA-256 файла. При изменении файла браузер получает
+  новый адрес, а остальные файлы может брать из кэша.
 
 ### Деплой
+
+Перед merge в `main` [проверка `pr-tests`](.github/workflows/pull-request.yml)
+запускает pytest и проверяет, что `VERSION` содержит номер `X.Y.Z`, а тег
+`vX.Y.Z` свободен. Merge владельца запускает выпуск.
 
 Push в `Dev` → `runs-api-dev` + dev-bucket; push в `main` → `runs-api` +
 прод-bucket. Настроено в
@@ -581,15 +584,17 @@ Push в `Dev` → `runs-api-dev` + dev-bucket; push в `main` → `runs-api` +
 Перед деплоем job `test` прогоняет pytest на Python 3.11: тесты упали —
 деплоя нет. Правки только в `tests/` или `scripts/` деплой функции не запускают.
 В образ функции уходят только файлы бэкенда: `*.py` корня, `requirements.txt`
-и JSON-справочники — остальное отсекает `.gcloudignore`.
+и JSON-справочники — остальное отсекает `.gcloudignore`. Метки ревизии
+`release` и `commit` показывают версию и коммит последней сборки бэкенда.
 
 Оба сайта публикуют только содержимое `_site/`. Скрипт
 [`scripts/build_site.py`](scripts/build_site.py) копирует туда страницы,
 `app.js`, стили, `brand/` и `vendor/` и проверяет локальные ссылки.
 Cloudflare Pages запускает скрипт при push в `Dev`. При каждом push в `main`
 [`deploy-pages.yml`](.github/workflows/deploy-pages.yml) запускает pytest,
-затем собирает сайт и публикует его на GitHub Pages. Настройки, проверка и
-откат — в [разделе «Фронтенд»](DEPLOY.md#фронтенд).
+затем собирает сайт и публикует его на GitHub Pages. В справке видны
+версия сайта и первые семь знаков коммита. См. [настройки и проверку](DEPLOY.md#фронтенд)
+и [откат прода](DEPLOY.md#откат-прода).
 
 Первоначальная настройка стендов — [docs/env-split-and-cd.md](docs/env-split-and-cd.md),
 обоснование выбора инструментов — [docs/env-split-and-cd-decisions.md](docs/env-split-and-cd-decisions.md).
@@ -597,12 +602,19 @@ Cloudflare Pages запускает скрипт при push в `Dev`. При к
 
 ### Процесс
 
-Каждая новая фича начинается с issue в
-[aabramov77/running-tracker_new](https://github.com/aabramov77/running-tracker_new/issues):
-план реализации — в OpenSpec change (`openspec/changes/<имя>/`), ссылки и
-статус — в `docs/tickets/N-слаг.md`. Коммиты — `feat: #N …`, в теле PR —
-`Closes #N`. Фича, меняющая видимое пользователю поведение, правит и раздел
-«❓ Справки» (`#tab-help` в `index.html`).
+Владелец назначает [issues](https://github.com/aabramov77/running-tracker_new/issues)
+в milestone с номером релиза. Для изменений приложения, включая багфиксы,
+это условие начала реализации. План — в OpenSpec change, ссылки, статус и
+релиз — в `docs/tickets/N-слаг.md`. Коммиты — `feat: #N …` или `fix: #N …`,
+в PR — `Closes #N`. При изменении видимого поведения обновляйте справку
+(`#tab-help` в `index.html`).
+
+Спека, код и ревью идут в ветке `feat/N-слаг` или `fix/N-слаг` от `Dev`.
+После ревью, тестов и согласия владельца задачу вливают в `Dev` отдельным
+merge-коммитом. Затем — заморозка релиза, проверка на dev-стенде, архивация
+и PR `Dev → main`. Для срочного исправления после `git fetch origin`
+создают ветку `hotfix/слаг` от `origin/main`.
+Подробности и исключения — в [порядке выпуска](docs/release-process.md).
 
 ---
 
@@ -627,6 +639,7 @@ Cloudflare Pages запускает скрипт при push в `Dev`. При к
 | Файл | О чём |
 |---|---|
 | [docs/engineering-rules.md](docs/engineering-rules.md) | Правила разработки: именование, слои бэкенда, безопасность и проверки |
+| [docs/release-process.md](docs/release-process.md) | Состав релиза, ветки задач, выпуск, откат и срочные исправления |
 | [docs/multiuser.md](docs/multiuser.md) | Многопользовательский режим, реестр, изоляция данных |
 | [docs/llm-plan-adjustment.md](docs/llm-plan-adjustment.md) | Первый проект рекомендаций LLM: контекст, провайдеры, хранение ключа |
 | [docs/tickets/46-ai-coach-chat.md](docs/tickets/46-ai-coach-chat.md) | ИИ-тренер: диалог, разбор тренировки, правки плана кнопкой |
