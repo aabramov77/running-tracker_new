@@ -25,7 +25,9 @@ REPO = Path(__file__).resolve().parent.parent
 
 @pytest.fixture(autouse=True)
 def isolated_git(monkeypatch):
-    """Git не зависит от настроек компьютера: на раннере CI автора нет."""
+    """Изолируем Git от репозитория хука и настроек компьютера."""
+    for name in git_ok(None, "rev-parse", "--local-env-vars").stdout.splitlines():
+        monkeypatch.delenv(name, raising=False)
     for role in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv("GIT_%s_NAME" % role, "test")
         monkeypatch.setenv("GIT_%s_EMAIL" % role, "test@example.com")
@@ -904,6 +906,35 @@ def test_hook_does_not_wait_for_hung_requests(repo, github):
     # неответивший запрос назван непроверенным с причиной
     assert "issues и PR не проверены: нет ответа за 6 с" \
         in payload["systemMessage"]
+
+
+def test_isolated_git_preserves_hook_repository(tmp_path):
+    """Переменные хука не должны направлять команды фикстуры repo во внешний репозиторий."""
+    outer = tmp_path / "outer"
+    git_ok(tmp_path, "init", "-q", str(outer))
+    write(outer / "tracked.txt", "before\n")
+    git_ok(outer, "add", "tracked.txt")
+    git_ok(outer, "commit", "-q", "-m", "base")
+    assert not git_ok(outer, "remote").stdout
+    git_dir = outer / ".git"
+
+    def snapshot():
+        return {
+            "branches": git_ok(outer, "for-each-ref", "refs/heads/").stdout,
+            "HEAD": (git_dir / "HEAD").read_bytes(),
+            "index": (git_dir / "index").read_bytes(),
+            "config": (git_dir / "config").read_bytes(),
+        }
+
+    before = snapshot()
+    env = dict(os.environ, GIT_DIR=str(git_dir), GIT_INDEX_FILE=str(git_dir / "index"),
+               GIT_ALLOW_PROTOCOL="file", PYTHONPATH=str(REPO))
+    child = f"{Path(__file__).resolve()}::test_fetch_date_in_worktree"
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", child],
+        cwd=tmp_path, env=env, capture_output=True, text=True, errors="replace", timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert snapshot() == before
 
 
 def test_git_state_preserved(repo, github):
