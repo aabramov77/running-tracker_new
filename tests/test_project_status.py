@@ -1038,6 +1038,7 @@ def test_skill_command_finds_script_without_env_var(tmp_path):
 
 EXPECTED_CLAUDE_HEADINGS = (
     "# Running Tracker — инструкции для Claude Code",
+    "## Правила разработки",
     "## Git Workflow",
     "## Ticket Workflow",
     "## Роли (мульти-модельная разработка)",
@@ -1052,7 +1053,7 @@ EXPECTED_CLAUDE_HEADINGS = (
     "### 2. No direct updates",
     "### 3. Full change history",
     "## Required architectural model",
-    "### Metadata in database",
+    "### Version metadata",
     "### Storage in GCS",
     "## Logical deletion model",
     "## Logical edit model",
