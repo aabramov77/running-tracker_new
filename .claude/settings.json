@@ -12,6 +12,19 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/project_status.py\" --hook || python \"$CLAUDE_PROJECT_DIR/scripts/project_status.py\" --hook",
+            "timeout": 10,
+            "statusMessage": "Собираю сводку по задачам..."
+          }
+        ]
+      }
     ]
   }
 }
