@@ -175,7 +175,10 @@ jobs:
             ,*) SECRETS="--set-secrets=${SECRETS#,}" ;;
             *) SECRETS="" ;;
           esac
+          VERSION=$(<VERSION)
+          VERSION=${VERSION%$'\r'}
           gcloud run deploy "${{ steps.env.outputs.service }}" \
+            --labels="release=${VERSION//./-},commit=${GITHUB_SHA:0:12}" \
             --source=. \
             --function=runs_api \
             --base-image=python311 \
@@ -183,6 +186,11 @@ jobs:
             --allow-unauthenticated \
             --set-env-vars="BUCKET_NAME=${{ steps.env.outputs.bucket }},LLM_KEY_SECRET=projects/${{ vars.GCP_PROJECT_ID }}/secrets/llm-api-key-${{ steps.env.outputs.env }}${{ steps.garmin.outputs.env }}${{ steps.telegram.outputs.env }}" \
             $SECRETS \
+            --project="${{ vars.GCP_PROJECT_ID }}"
+          # После отката трафик мог остаться закреплён за старой ревизией.
+          gcloud run services update-traffic "${{ steps.env.outputs.service }}" \
+            --to-latest \
+            --region=europe-west1 \
             --project="${{ vars.GCP_PROJECT_ID }}"
 
       - name: Print service URL

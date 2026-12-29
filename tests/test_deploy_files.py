@@ -52,7 +52,7 @@ def test_secrets_stay_out_of_the_image(name):
     assert _excluded(name)
 
 
-@pytest.mark.parametrize("name", ["index.html", "app.js", "style.css", "README.md", "pytest.ini"])
+@pytest.mark.parametrize("name", ["index.html", "app.js", "style.css", "README.md", "pytest.ini", "VERSION"])
 def test_frontend_and_docs_stay_out_of_the_image(name):
     assert _excluded(name)
 

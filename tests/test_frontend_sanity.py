@@ -186,15 +186,11 @@ def test_backend_module_parses(path):
 
 def test_index_references_cachebusted_assets():
     html = INDEX.read_text(encoding="utf-8")
-    js = re.search(r"app\.js\?v=(\d+)", html)
-    css = re.search(r"style\.css\?v=(\d+)", html)
-    landing = re.search(r"landing\.css\?v=(\d+)", html)
-    assert js, "index.html must reference app.js?v=<int>"
-    assert css, "index.html must reference style.css?v=<int>"
-    assert landing, "index.html must reference landing.css?v=<int>"
-    # versions are integers (sanity — they're parsed as such by the regex)
-    assert int(js.group(1)) >= 1
-    assert int(css.group(1)) >= 1
+    # Версию по содержимому добавляет только сборка сайта.
+    for name in ("app.js", "vendor/qrcode-generator.js", "style.css", "landing.css"):
+        attr = "src" if name.endswith(".js") else "href"
+        assert f'{attr}="{name}"' in html
+        assert f"{name}?v=" not in html
 
 
 def test_plan_table_columns_match_colspan():
@@ -3087,8 +3083,6 @@ def test_ai_coach_shows_the_garmin_attribution():
     html = INDEX.read_text(encoding="utf-8")
     assert 'id="ai-title-badge"' in html
     assert "ai-title-badge" in _fn(js, "aiRender")
-    # 6.4: правка app.js уходит с новой версией кэша (правило README.md)
-    assert 'src="app.js?v=75"' in html
 
 
 def test_ai_garmin_badge_leaves_a_space_and_can_be_suppressed():

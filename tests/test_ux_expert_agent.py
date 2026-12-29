@@ -146,3 +146,95 @@ def test_demo_stand_and_docs_files_exist():
                  "openspec/specs/coach-chat/spec.md",
                  "openspec/specs/ai-coach-dialog/spec.md"):
         assert (REPO / path).exists(), path
+
+
+# ── Отдача от действия (change ux-expert-action-payoff) ──────────────────────
+
+PAYOFF_HEADER = "| Действие | Вложил | Получил | Уровень | Разрыв | Основание |"
+
+
+def _section(text, heading, next_heading):
+    """Текст раздела от заголовка до следующего заголовка того же уровня."""
+    start = text.index(heading)
+    rest = text[start + len(heading):]
+    end = rest.index(next_heading)
+    return rest[:end]
+
+
+def test_agent_has_payoff_competence_after_psychology():
+    text = AGENT.read_text(encoding="utf-8")
+    competences = _section(text, "## Компетенции и их вопросы", "## Намеренные")
+    assert "Отдача от действия" in competences
+    assert competences.index("Поведенческая психология") < \
+        competences.index("Отдача от действия"), \
+        "пункт «Отдача от действия» должен идти после «Поведенческой психологии»"
+    # четыре вопроса (design, решение 1)
+    for question in ("вложил", "получил сразу", "соразмерна ли отдача",
+                     "вторая сторона"):
+        assert question in competences, question
+    # вторая сторона раскрыта: узнал ли спортсмен, что отметку прочли
+    assert "узнал ли спортсмен, что отметку прочли" in competences
+    # уровни 0–3 (design, решение 2)
+    for level in ("0 — ничего", "1 — подтверждение", "2 — смысл действия",
+                  "3 — продвижение к своей цели"):
+        assert level in competences, level
+    # ожидаемый уровень по усилию и правило разрыва
+    for fragment in ("малое", "среднее", "большое", "ниже ожидаемого",
+                     "не разрыв"):
+        assert fragment in competences, fragment
+    # находкой по отдаче становится только разрыв (ревью 1, замечание 1)
+    assert "только разрыв" in competences
+    assert "находки нет" in competences
+
+
+def test_agent_payoff_safety_constraints():
+    text = AGENT.read_text(encoding="utf-8")
+    section = _section(text, "## Безопасность бегуна и персон", "## Режимы")
+    # прежний текст раздела сохранён
+    assert "бег через боль" in section or "через боль" in section
+    # ограничения «Честной и безопасной отдачи»
+    for fragment in ("объём сверх плана", "отдых", "боли",
+                     "после перерыва", "чувством вины", "похвалу"):
+        assert fragment in section, fragment
+    # запрещённое перечислено отдельно (ревью 1, замечание 4):
+    # сгорающий прогресс — сам запрещённый пункт, а не объект награды
+    assert "прогресс, который сгорает от отдыха или перерыва" in section
+    # рутину сокращать, а не украшать; меньше шагов — желаемый результат,
+    # а не повод для находки (ревью 1, замечание 1)
+    assert "меньше шагов, а не украшение этого действия" in section
+
+
+def test_agent_report_has_payoff_table_in_place():
+    text = AGENT.read_text(encoding="utf-8")
+    findings = text.index("## Находки")
+    section_start = text.index("## Отдача от действий")
+    good = text.index("## Что работает хорошо")
+    assert findings < section_start < good, \
+        "раздел «Отдача от действий» стоит между «Находками» и «Что работает хорошо»"
+    section = text[section_start:good]
+    assert PAYOFF_HEADER in section, \
+        "в заголовке таблицы шесть столбцов из design"
+    format_section = text[text.index("## Объём и формат отчёта"):]
+    format_one_line = re.sub(r"\s+", " ", format_section)
+    # лимит в семь строк и ссылка разрыва на находку или «Мелочи»
+    assert "не больше чем из семи" in format_section
+    assert "да → находка" in format_section and "да → Мелочи" in format_section
+    # строка для экрана без действий
+    assert "значимых действий" in format_section and "одна строка" in format_section
+    # обе стороны действия в «Получил» (ревью 1, замечание 2)
+    assert "указаны обе" in format_section
+    # «наблюдение» — только для действия, выполненного на стенде;
+    # иначе «код» или «гипотеза» (ревью 1, замечание 3)
+    assert "выполненного на демо-стенде" in format_section
+    assert "«код» или «гипотеза»" in format_one_line
+
+
+def test_readme_payoff_table_matches_agent():
+    readme = (DOCS_UX / "README.md").read_text(encoding="utf-8")
+    findings = readme.index("## Находки")
+    section_start = readme.index("## Отдача от действий")
+    good = readme.index("## Что работает хорошо")
+    assert findings < section_start < good
+    section = readme[section_start:good]
+    # заголовок таблицы в README и в инструкции агента совпадает
+    assert PAYOFF_HEADER in section

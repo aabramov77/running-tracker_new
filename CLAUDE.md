@@ -1,35 +1,49 @@
 # Running Tracker — инструкции для Claude Code
 
+## Правила разработки
+
+Перед ревью прочитай [правила разработки](docs/engineering-rules.md)
+и сверяй с ними код при проверке каждого change.
+
 ## Git Workflow
 
-**Все изменения кода делаются только в ветке `Dev`, никогда напрямую в `main`.**
-
-- Перед началом работы: `git checkout Dev`
-- Изменения коммитятся в `Dev`
-- В `main` попадают только через merge из `Dev`
-- Хук в `.claude/settings.json` автоматически блокирует `Write`/`Edit` на ветке `main`
+- Следуй [порядку выпуска](docs/release-process.md). Создай локальную ветку
+  `feat/N-слаг` или `fix/N-слаг` от `Dev`, для срочного исправления —
+  `hotfix/слаг` от `origin/main` после `git fetch origin`.
+  Коммить change и карточку в ней же. В этой ветке
+  агент-разработчик пишет код, а Claude Code ведёт `review.md`.
+- После каждого этапа коммить и освобождай ветку (`git switch --detach` или
+  переход на другую ветку). Отставшую ветку задачи обновляют через `git merge Dev`,
+  без rebase. В `hotfix/…` изменения следующего релиза не вносят.
+- Прямо в `Dev` разрешены только архивация, карточки, `VERSION`, отчёты и
+  макеты из `docs/ux/` и `docs/ui/`. Инструкции и инструменты идут через ветку.
+- В `main` PR из `Dev` или `hotfix/…` вливает владелец. Репозиторий публичный:
+  push любой ветки требует согласия владельца.
+- Агенту запрещено коммитить и пушить в `main` любым способом, включая терминал.
+  Хук в `.claude/settings.json` блокирует только `Write` и `Edit` в Claude Code на `main`.
+- Force push запрещён в `Dev` и `main`. Перед каждым push в `Dev` спроси владельца
+  и дождись явного «да» именно на этот push: он запускает деплой на dev-стенд.
 
 ## Ticket Workflow
 
-**Каждая новая фича начинается с тикета в GitHub Issues.**
-
-- Репозиторий: `aabramov77/running-tracker_new`.
-- В начале работы над новой фичей — создать issue (`method: create`),
-  получить авто-номер `#N`. Название issue = суть фичи; в теле — краткое
-  описание/критерии.
-- Коммиты по фиче ссылаются на номер в заголовке: `feat: #N краткое описание`
-  (или `fix: #N …`). Ветка остаётся `Dev`.
+- Для изменения приложения, включая багфикс, подготовь текст issue в
+  `aabramov77/running-tracker_new` с описанием и критериями. Владелец создаёт
+  issue и назначает его в milestone с номером версии без `v`. До этого
+  реализацию не начинай. Для инструкций и инструментов разработки issue
+  и milestone необязательны. Для срочной правки прода issue желателен,
+  но его отсутствие не задерживает исправление.
+- Состав релиза определяет milestone. Сверь его поиском `milestone:"1.0.0"`,
+  после назначения состава обнови `VERSION` в `Dev`.
+- Для задачи с issue укажи номер в заголовке коммита: `feat: #N …` или `fix: #N …`.
 - В теле PR указывать `Closes #N` — GitHub автоматически закроет issue при
   мерже в `main`.
 - **Карточка тикета — `docs/tickets/N-краткий-слаг.md`**: короткий файл со
   ссылками на issue, OpenSpec change (`openspec/changes/<имя>/`, после архивации —
-  `openspec/changes/archive/<дата>-<имя>/`) и PR, плюс статус. Сам план
+  `openspec/changes/archive/<дата>-<имя>/`) и PR, статусом и строкой «Релиз». Сам план
   (контекст, решения, задачи, верификация) живёт только в OpenSpec change и
   в карточке не дублируется. В issue вставлять ссылку на карточку.
   Примечание: GitHub-интеграция даёт только чтение issues, комментарии
   публикует пользователь вручную.
-- Багфиксы и мелкие правки без отдельной фичи можно без тикета (по ситуации);
-  тикеты — для новых фич. OpenSpec change нужен и им — см. ниже.
 - Issue из UX-ревью (`/ux-review`) — тикет не создаётся сразу: карточка
   `docs/tickets/N-…md` появляется, когда issue берут в работу и готовят
   OpenSpec change. До этого находка живёт в issue и в отчёте ревью
@@ -117,9 +131,20 @@ GitHub-интеграции нет прав записи — тогда кома
    замечания — разделом «Ревью 2» и так далее, номера сквозные.
    Если замечание требует изменить план — сначала правка артефактов
    (`/openspec-update-change`, Claude Code), потом код.
-5. **Archive** (`/openspec-archive-change`): Claude Code, когда все замечания в
-   `review.md` приняты и после проверки пользователем на dev-стенде — требования переезжают в `openspec/specs/`, change — в
-   `openspec/changes/archive/`. Затем PR `Dev → main`.
+5. **Приёмка**: после приёмки всех замечаний в `review.md`, успешных тестов
+   и согласия владельца агент-разработчик вливает задачу в `Dev` через
+   `git merge --no-ff`. Когда все задачи влиты или перенесены, владелец
+   объявляет заморозку: допускаются только исправления и подготовка релиза.
+6. **Проверка**: владелец проходит на dev-стенде сценарии задач и
+   `docs/dev-stand-checklist.md`. Исправления — через ветку задачи,
+   новое ревью в `review.md` и повторную проверку на стенде.
+7. **Archive** (`/openspec-archive-change`): после проверки Claude Code
+   архивирует changes в `Dev` по одному в порядке вливания. Требования
+   переезжают в `openspec/specs/`, changes — в `openspec/changes/archive/`.
+   Для `hotfix/…` архивируй change и повышай патч-версию в ветке исправления.
+8. **Выпуск**: подготовь тексты PR и GitHub Release с составом, действиями
+   владельца и условиями безопасного отката. Владелец сливает PR после
+   `pr-tests`, проверяет прод, ставит тег, публикует релиз и закрывает milestone.
 
 Исключение для UX-ревью: отчёты, персоны и записи базы исследований в
 `docs/ux/` отдельного change не требуют — это артефакты ревью, дополняются
@@ -191,27 +216,29 @@ Approved by the user on 2026-12-12 as an explicit compliance requirement
 ## Required architectural model
 Use an append-only, versioned, audit-friendly model.
 
-### Metadata in database
-For each stored object or domain record, keep metadata in the system database with at least:
+### Version metadata
+The project uses no database. Store version metadata in the immutable version
+object and its GCS manifest. The manifest's `current_version` determines which
+version is current. The environment selects the bucket; GCS tracks object size
+and content type. Keep at least these fields:
 - `id` — stable logical entity identifier.
 - `version` — monotonically increasing version number.
 - `status` — active, deleted, superseded, archived, or equivalent.
-- `is_current` — marks the latest active visible version.
+- `is_current` — determine current status by comparing `version` with `current_version` on read.
 - `created_at`.
 - `created_by`.
 - `change_reason` — user or system reason for the new version.
 - `supersedes_version` — previous version reference.
 - `deleted_at` — nullable, set only for logical deletion.
 - `deleted_by` — nullable.
-- `gcs_bucket` — usually `running-tracker-aabramov77`.
 - `gcs_object_path` — immutable path to the stored payload for this version.
 - `checksum` — hash for integrity verification.
-- `content_type`.
-- `size_bytes`.
 
 ### Storage in GCS
 - Each version must be stored as a new immutable object or immutable object path.
 - Never overwrite an existing object representing a historical version.
+- Only service objects may be overwritten, always with a generation precondition:
+  manifests, registries, indexes, counters, read markers and derived caches.
 - Prefer object keys that include logical entity id and version.
 
 Recommended path pattern:
@@ -246,8 +273,8 @@ A logical edit must:
 1. Read the current version.
 2. Create a new payload or metadata snapshot.
 3. Write a new object to a new GCS path if stored payload changed.
-4. Insert a new metadata row with incremented version.
-5. Mark the previous version as non-current.
+4. Prepare the manifest with the incremented `current_version` and the new object's path.
+5. Write the manifest with a generation precondition. The previous version stays immutable.
 6. Preserve link to the superseded version.
 
 Forbidden patterns:
@@ -256,7 +283,7 @@ Forbidden patterns:
 - Loss of previous values.
 
 Required patterns:
-- Insert-only history table or version table.
+- Immutable version objects and a manifest pointing to the current one.
 - Immutable payload references.
 - Idempotent write workflow where retries do not corrupt version history.
 
@@ -295,13 +322,14 @@ Claude Code must avoid generating patterns such as:
 - `repository.delete(entity)`
 - `storage.delete(blobId)` for business delete flows
 - `UPDATE workout SET json_payload = ? WHERE id = ?`
-- overwrite of `gs://running-tracker-aabramov77/.../current.json`
+- overwrite of business data in `gs://running-tracker-aabramov77/.../current.json`
+  (a manifest may be updated with a generation precondition)
 
 ## Preferred code patterns
 Claude Code should prefer patterns such as:
-- insert new history row;
+- write a new immutable version object;
 - upload new immutable object path with version suffix;
-- flip `is_current` from previous version to false;
+- switch `current_version` in the manifest with a generation precondition;
 - set `status = 'DELETED'` through logical transition;
 - read current state through current-version view;
 - expose history through dedicated endpoint or repository method.
