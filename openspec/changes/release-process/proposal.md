@@ -60,6 +60,8 @@
   `?v=`), новый файл `VERSION`, `.gcloudignore`.
 - Тесты: `tests/test_site_build.py`, `tests/test_frontend_sanity.py`,
   `tests/test_deploy_files.py`, новый `tests/test_release_process.py`.
+- `tests/test_project_status.py`: изоляция от настоящего репозитория (design,
+  решение 13) и заголовки `CLAUDE.md` после слияния с `origin/Dev`.
 - API, данные и поведение приложения не меняются, кроме строки версии в справке.
 - Действия владельца: защита `main` на GitHub, отключение preview-сборок
   Cloudflare, первый milestone.
