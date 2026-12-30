@@ -84,6 +84,45 @@ def test_garmin_goal(text, pace, hr):
     assert "choice" not in result
 
 
+@pytest.mark.parametrize("separator", [" ", ", "])
+@pytest.mark.parametrize("series,rest", [
+    ("5×1 км", "3:00 трусцой"),
+    ("5×1 км", "3:00 отдых"),
+    ("6×800 м", "2:30 трусцой"),
+    ("6×800 м", "2:30 пауза стоя"),
+    ("6×800 м", "2:30 отд."),
+    ("5×1 км", "3:00 трусцой по 6:00"),
+    ("5×1 км", "3:00 трусцой 6:00 мин/км"),
+    ("5×1 км", "3:00 трусцой, заминка 2 км"),
+    ("5×1 км", "3:00, отдых"),
+])
+def test_rest_time_is_not_a_pace_goal(series, separator, rest):
+    goal = planned_reps(series + separator + rest)
+    assert goal["pace"] is None and "choice" not in goal
+
+
+@pytest.mark.parametrize("text", [
+    "5×1 км, 4:30 / 2 мин",
+    "5×1 км 4:30 через 400 м трусцой",
+    "5×1 км 4:30 через 0,4 км трусцой",
+    "5×1 км, 4:30 / 1,5 мин",
+    "5×1 км 4:30 / пауза 2:00",
+    "5×1 км 4:30 400 м трусцой",
+    "5×1 км, 4:30 трусцой 2 мин",
+    "5×1 км 4:30 (отд. 1:30)",
+    "5×1 км 4:30, пауза 90 с",
+    "5×1 км 4:30/км трусцой",
+    "5×1 км, по 4:30 отдых",
+])
+def test_pace_with_separate_rest_or_explicit_unit(text):
+    assert planned_reps(text) == dict(count=5, pace=(270, 270), hr=None)
+
+
+def test_pace_and_pulse_before_recovery():
+    assert planned_reps("5×1 км 4:30 (пульс 160) 400 м трусцой") == dict(
+        count=5, pace=(270, 270), hr=(160, 160))
+
+
 def test_ambiguous_goal_and_upper_hr():
     goal = planned_reps("6×800 м по 3:20")
     assert goal == dict(count=6, pace=None, hr=None, choice=dict(
@@ -105,6 +144,10 @@ def test_repeat_goals_in_coach_block():
     assert "повторов 6 из 6, цель (темп) неоднозначна: 3:20 мин/км или 800 м за 3:20 (4:10 мин/км)" in text
     assert "темп 4:12/км" in text
     assert all(word not in text for word in ("цели на", "в цели", "None"))
+    focus["planned"]["text"] = "6×800 м, 2:30 трусцой"
+    text = format_run_focus(focus)
+    assert "повторов 6 из 6" in text
+    assert all(word not in text for word in ("цель (темп)", "цели на", "в цели"))
     focus["planned"]["text"] = "6×800 м пульс до 150"
     text = format_run_focus(focus)
     assert "цель (пульс): до 150" in text and "None" not in text
