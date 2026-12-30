@@ -2064,6 +2064,30 @@ def _rep(count, steps, has_rest):
     return {"type": "repeat", "count": count, "hasRest": has_rest, "steps": steps}
 
 
+def _rejected(fragment):
+    return {"status": "unparsed", "fragment": fragment}
+
+
+def _series(count, run, rest=None):
+    return {"status": "steps", "missing": ["вид отдыха" if rest else "отдых", "разминка", "заминка"],
+            "steps": [_warmup(), _rep(count, [run, rest] if rest else [run], bool(rest)), _cooldown()]}
+
+
+def _timed(m, pace, seconds):
+    return dict(_run(m=m, pace=[pace, pace]), segSec=[seconds, seconds])
+
+
+def _time_choice(first, second, pace_result, time_result):
+    return {"status": "choice", "kind": "time", "options": [
+        {"label": first, "result": pace_result}, {"label": second, "result": time_result}]}
+
+
+CHOICE_800 = _time_choice(
+    "Темп 3:20 мин/км", "800 м за 3:20 (4:10 мин/км)",
+    _series(6, dict(_run(m=800, pace=[200, 200]), paceChosen=True)),
+    _series(6, dict(_timed(800, 250, 200), paceChosen=True)))
+
+
 # Текст → результат workoutSteps (design, решения 2–3). Сценарии спеки
 # garmin-workout-card и каждая строка таблицы решения 3; контракт задачи 1.1.
 WORKOUT_STEPS_CASES = [
@@ -2074,6 +2098,19 @@ WORKOUT_STEPS_CASES = [
     ("СТАРТ 10 км", {"status": "none"}),
     ("6–8 км легко", {"status": "none"}),
     ("16 км длительный", {"status": "none"}),
+    ("16 км длительный + сила", {"status": "none"}),
+    ("13 км: 3 км разм., 3×2 км ПОРОГ 4:32–4:36 (пульс 166–171), пауза 2:30, заминка + сила",
+     {"status": "steps", "missing": ["вид отдыха", "заминка"], "extras": ["сила"],
+      "steps": [dict(_warmup(), duration={"m": 3000}),
+                _rep(3, [_run(m=2000, pace=[272, 276], hr=[166, 171], quote="порог"), _rest(sec=150)], True),
+                _cooldown()]}),
+    ("5×1 км по 4:30, пауза 2:00, силовая",
+     dict(_series(5, _run(m=1000, pace=[270, 270]), _rest(sec=120)), extras=["силовая"])),
+    ("5×1 км по 4:30, пауза 2:00 + ОФП 20 мин",
+     dict(_series(5, _run(m=1000, pace=[270, 270]), _rest(sec=120)), extras=["ОФП 20 мин"])),
+    ("СФП 10 мин + 5×1 км по 4:30, растяжка; йога + мобильность",
+     dict(_series(5, _run(m=1000, pace=[270, 270])), extras=["СФП 10 мин", "растяжка", "йога", "мобильность"])),
+    ("5×1 км по 4:30 + СБУ", _rejected("СБУ")),
     # — сценарии карточки: интервалы
     ("Интервалы 6×800 м", {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
                            "steps": [_warmup(), _rep(6, [_run(m=800)], False), _cooldown()]}),
@@ -2112,11 +2149,19 @@ WORKOUT_STEPS_CASES = [
           "result": {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
                      "steps": [_warmup(), _rep(3, [_run(m=3000, quote="в темпе")], False), _cooldown()]}}]}),
     # — текст не разобран целиком
-    ("Пирамида 1+2+3+2+1 км", {"status": "unparsed"}),
-    ("5×1 км по 4:30, если нога не болит", {"status": "unparsed"}),
+    ("Пирамида 1+2+3+2+1 км", _rejected("Пирамида 1")),
+    ("5×1 км по 4:30, если нога не болит", _rejected("если нога не болит")),
+    ("5×1 км по 4:30, пауза 2–3 мин", _rejected("пауза 2–3 мин")),
+    ("13 КМ: 3 км разм., 3 x 3 км  Жёстко Z4, Неясно", _rejected("3×3 км Жёстко Z4")),
+    ("40 мин легко (Б: 3x3 км Z4)", {"status": "choice", "kind": "variant", "options": [
+        {"label": "40 мин легко", "result": {"status": "none"}},
+        {"label": "Б: 3×3 км Z4", "result": _rejected("3×3 км Z4")}]}),
+    ("18–20 км Жёстко", {"status": "choice", "kind": "range", "options": [
+        {"label": f"{km} км", "result": _rejected("18–20 км Жёстко")} for km in (18, 20)]}),
+    ("10 км средний, 2 км легко", _rejected(None)),
     # — «по 1:30» это время отрезка, не темп; серия без единицы
-    ("8×400 м по 1:30", {"status": "unparsed"}),
-    ("8×400", {"status": "unparsed"}),
+    ("8×400 м по 1:30", _series(8, _timed(400, 225, 90))),
+    ("8×400", _rejected("8×400")),
     # — ревью 2, замечание 14: цель отдыха не теряется
     ("5×1 км по 4:30 через 400 м по 6:00",
      {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
@@ -2132,13 +2177,13 @@ WORKOUT_STEPS_CASES = [
       "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]),
                 _rest(m=400, kind="recovery", pace=[390, 390])], True), _cooldown()]}),
     # расстояние и «за 2:30» — в Garmin восстановление задаётся чем-то одним
-    ("5×1 км по 4:30 через 400 м трусцой за 2:30", {"status": "unparsed"}),
+    ("5×1 км по 4:30 через 400 м трусцой за 2:30", _rejected("5×1 км по 4:30 через 400 м трусцой за 2:30")),
     # две длины отдыха — не угадываем, какая главная (ревью 4, замечание 18)
-    ("5×1 км по 4:30 через 400 м трусцой 2 мин", {"status": "unparsed"}),
+    ("5×1 км по 4:30 через 400 м трусцой 2 мин", _rejected("5×1 км по 4:30 через 400 м трусцой 2 мин")),
     # повторный маркер отдыха в середине: две длины — тоже не угадываем
     # (ревью 5, замечание 19)
-    ("5×1 км по 4:30 через 400 м трусцой отдых 2 мин", {"status": "unparsed"}),
-    ("5×1 км по 4:30 через 400 м трусцой через 2 мин", {"status": "unparsed"}),
+    ("5×1 км по 4:30 через 400 м трусцой отдых 2 мин", _rejected("5×1 км по 4:30 через 400 м трусцой отдых 2 мин")),
+    ("5×1 км по 4:30 через 400 м трусцой через 2 мин", _rejected("5×1 км по 4:30 через 400 м трусцой через 2 мин")),
     # повторный маркер перед целью: темп отдыха показывается целиком
     # (ревью 5, замечание 19)
     ("5×1 км по 4:30 через 400 м трусцой отдых по 6:30",
@@ -2217,17 +2262,17 @@ WORKOUT_STEPS_CASES = [
      {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
       "steps": [_warmup(), _run(sec=600),
                 _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120)], True), _cooldown()]}),
-    ("5×1 км по 4:30, 2 км легко, 2 мин стоя", {"status": "unparsed"}),
-    ("5×1 км по 4:30, 10 мин трусцой", {"status": "unparsed"}),
+    ("5×1 км по 4:30, 2 км легко, 2 мин стоя", _rejected("2 мин стоя")),
+    ("5×1 км по 4:30, 10 мин трусцой", _rejected("10 мин трусцой")),
     # — ревью 8, замечание 23: названный этап («заминка трусцой») — этап,
     # правило отдыха без маркера на него не действует
     ("разминка 2 км, 6×800 м по 3:50, заминка 10 мин трусцой",
-     {"status": "steps", "missing": ["отдых"],
-      "steps": [{"type": "warmup", "duration": {"m": 2000},
-                 "target": {"pace": None, "hr": None}, "quote": None},
-                _rep(6, [_run(m=800, pace=[230, 230])], False),
-                {"type": "cooldown", "duration": {"sec": 600},
-                 "target": {"pace": None, "hr": None}, "quote": None}]}),
+     _time_choice("Темп 3:50 мин/км", "800 м за 3:50 (4:48 мин/км)", *[
+         {"status": "steps", "missing": ["отдых"],
+          "steps": [dict(_warmup(), duration={"m": 2000}),
+                    _rep(6, [dict(run, paceChosen=True)], False),
+                    dict(_cooldown(), duration={"sec": 600})]}
+         for run in (_run(m=800, pace=[230, 230]), _timed(800, 288, 230))])),
     ("5×1 км по 4:30, заминка 10 мин трусцой",
      {"status": "steps", "missing": ["отдых", "разминка"],
       "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270])], False),
@@ -2238,8 +2283,8 @@ WORKOUT_STEPS_CASES = [
      {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
       "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270])], False),
                 _run(m=1000), _cooldown()]}),
-    ("5×1 км по 4:30 1 км трусцой", {"status": "unparsed"}),
-    ("5×1 км по 4:30 10 мин трусцой", {"status": "unparsed"}),
+    ("5×1 км по 4:30 1 км трусцой", _rejected("5×1 км по 4:30 1 км трусцой")),
+    ("5×1 км по 4:30 10 мин трусцой", _rejected("5×1 км по 4:30 10 мин трусцой")),
     # — ревью 2, замечание 15: запятая — десятичный разделитель
     ("10,5 км средний",
      {"status": "steps", "missing": ["темп", "разминка", "заминка"],
@@ -2256,16 +2301,40 @@ WORKOUT_STEPS_CASES = [
     ("5×1 км (до 150–160)",
      {"status": "steps", "missing": ["отдых", "разминка", "заминка"],
       "steps": [_warmup(), _rep(5, [_run(m=1000, hr=[None, 160])], False), _cooldown()]}),
-    # — «последние N км» не угадываем
-    ("20 км, последние 4 км до 5:10", {"status": "unparsed"}),
+    ("4×2 км по 4:40, отд. 2 мин, зам. 2 км",
+     {"status": "steps", "missing": ["вид отдыха", "разминка"],
+      "steps": [_warmup(), _rep(4, [_run(m=2000, pace=[280, 280]), _rest(sec=120)], True),
+                dict(_cooldown(), duration={"m": 2000})]}),
+    ("разм 1 км, 4×2 км по 4:40 отд 2 мин, зам 2 км",
+     {"status": "steps", "missing": ["вид отдыха"],
+      "steps": [dict(_warmup(), duration={"m": 1000}),
+                _rep(4, [_run(m=2000, pace=[280, 280]), _rest(sec=120)], True),
+                dict(_cooldown(), duration={"m": 2000})]}),
+    ("Порог 3×8 мин по 5:25–5:30 / 2 мин", _series(3, _run(sec=480, pace=[325, 330]), _rest(sec=120))),
+    ("Порог 3×8 мин", {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
+                       "steps": [_warmup(), _rep(3, [_run(sec=480, quote="порог")], False), _cooldown()]}),
+    ("16 км длительный, последние 3 км в темпе М",
+     {"status": "steps", "missing": ["темп"], "steps": [_run(m=13000), _run(m=3000, quote="в темпе М")]}),
+    ("10 км средний, последние 3 по 4:45",
+     {"status": "steps", "missing": ["темп", "разминка", "заминка"],
+      "steps": [_run(m=7000), _run(m=3000, pace=[285, 285])]}),
+    ("18–20 км, последние 3 км по 5:10", {"status": "choice", "kind": "range", "options": [
+        {"label": f"{km} км", "result": {"status": "steps", "missing": [],
+         "steps": [_run(m=(km - 3)*1000), _run(m=3000, pace=[310, 310])]}} for km in (18, 20)]}),
+    ("16 км длительный, последние 16 км по 4:45", _rejected(None)),
+    ("16 км длительный, последние 3 км пульс до 150",
+     {"status": "steps", "missing": [], "steps": [_run(m=13000), _run(m=3000, hr=[None, 150])]}),
+    ("14 км легко, последние 3 км по 4:50", {"status": "none"}),
+    # — «до» может быть пределом или разгоном
+    ("20 км, последние 4 км до 5:10", _rejected("последние 4 км до 5:10")),
     # — строки таблицы решения 3
     # — ревью 1, замечание 4: отдых в скобках, время с видом, повтор маркера
     ("5×1 км по 4:30 (через 2:00)",
      {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
       "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120)], True),
                 _cooldown()]}),
-    ("5×1 км по 4:30, через день", {"status": "unparsed"}),
-    ("5×1 км по 4:30, через 2–3 мин", {"status": "unparsed"}),
+    ("5×1 км по 4:30, через день", _rejected("через день")),
+    ("5×1 км по 4:30, через 2–3 мин", _rejected("через 2–3 мин")),
     ("5×1 км по 4:30 через 2:00 трусцой",
      {"status": "steps", "missing": ["разминка", "заминка"],
       "steps": [_warmup(), _rep(5, [_run(m=1000, pace=[270, 270]), _rest(sec=120, kind="recovery")], True),
@@ -2359,6 +2428,52 @@ WORKOUT_STEPS_CASES = [
      {"status": "steps", "missing": ["отдых", "разминка"],
       "steps": [_warmup(), _rep(3, [_run(m=3000, pace=[280, 280])], False),
                 {"type": "cooldown", "duration": {"m": 2000}, "target": {"pace": None, "hr": None}, "quote": None}]}),
+    # #143: время отрезка и темп. Границы пересчёта — (3:00, 7:00].
+    ("6×800 м по 3:20", CHOICE_800),
+    ("6×800 м по 4:40", _time_choice(
+        "Темп 4:40 мин/км", "800 м за 4:40 (5:50 мин/км)",
+        _series(6, dict(_run(m=800, pace=[280, 280]), paceChosen=True)),
+        _series(6, dict(_timed(800, 350, 280), paceChosen=True)))),
+    ("10×45 с", {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
+                 "steps": [_warmup(), _rep(10, [_run(sec=45)], False), _cooldown()]}),
+    ("5×1 км по 4:30 через 2:00", _series(5, _run(m=1000, pace=[270, 270]), _rest(sec=120))),
+    ("6×800 м @ 3:20", CHOICE_800),
+    ("6×800 м по 3:20/км", _series(6, _run(m=800, pace=[200, 200]))),
+    ("6×800 м @ 3:20/км", _series(6, _run(m=800, pace=[200, 200]))),
+    ("6×800 м за 3:20, пауза 2:00", _series(6, _timed(800, 250, 200), _rest(sec=120))),
+    ("6×800 м за 2:34", _series(6, _timed(800, 193, 154))),
+    ("5×1 км по 1:30", _rejected("5×1 км по 1:30")),
+    ("5×1 км 3:00", _rejected("5×1 км 3:00")),
+    ("5×1 км (3:00)", _rejected("5×1 км (3:00)")),
+    ("5×1 км (4:30), пауза 2:00", _series(5, _run(m=1000, pace=[270, 270]), _rest(sec=120))),
+    ("5×1 км @ 4:30, пауза 2:00", _series(5, _run(m=1000, pace=[270, 270]), _rest(sec=120))),
+    ("3×2 км 4:32, пауза 2:30", _series(3, _run(m=2000, pace=[272, 272]), _rest(sec=150))),
+    ("3×2 км (4:32–4:36)", _series(3, _run(m=2000, pace=[272, 276]))),
+    ("3×2 км по 5:10", _series(3, _run(m=2000, pace=[310, 310]))),
+    ("5×400 м по 4:00–4:08", _series(5, _run(m=400, pace=[240, 248]))),
+    ("3×7 мин по 4:10", _series(3, _run(sec=420, pace=[250, 250]))),
+    ("3×7 мин @ 9:01", _rejected("3×7 мин @ 9:01")),
+    ("3×2 км по 6:00", _series(3, _run(m=2000, pace=[360, 360]))),
+    ("3×2 км по 6:01–6:10", _time_choice(
+        "Темп 6:01–6:10 мин/км", "2 км за 6:01–6:10 (3:01–3:05 мин/км)",
+        _series(3, dict(_run(m=2000, pace=[361, 370]), paceChosen=True)),
+        _series(3, dict(_run(m=2000, pace=[181, 185]), segSec=[361, 370], paceChosen=True)))),
+    ("6×800 м по 5:36", _time_choice(
+        "Темп 5:36 мин/км", "800 м за 5:36 (7:00 мин/км)",
+        _series(6, dict(_run(m=800, pace=[336, 336]), paceChosen=True)),
+        _series(6, dict(_timed(800, 420, 336), paceChosen=True)))),
+    ("6×800 м по 5:36–5:37", _series(6, _run(m=800, pace=[336, 337]))),
+    ("8×400 м по 1:12", _rejected("8×400 м по 1:12")),
+    ("40 мин легко (Б: 6×800 м по 3:20)", {"status": "choice", "kind": "variant", "options": [
+        {"label": "40 мин легко", "result": {"status": "none"}},
+        {"label": "Б: 6×800 м по 3:20 — темп 3:20 мин/км", "result": CHOICE_800["options"][0]["result"]},
+        {"label": "Б: 6×800 м по 3:20 — 800 м за 3:20 (4:10 мин/км)", "result": CHOICE_800["options"][1]["result"]}]}),
+    ("6×800 м по 3:20, 2×1 км по 4:10, 4×600 м по 3:00", _time_choice(
+        "Темп 3:20 мин/км; Темп 3:00 мин/км", "800 м за 3:20 (4:10 мин/км); 600 м за 3:00 (5:00 мин/км)",
+        *[{"status": "steps", "missing": ["отдых", "разминка", "заминка"], "steps": [
+            _warmup(), opt["result"]["steps"][1], _rep(2, [_run(m=1000, pace=[250, 250])], False),
+            _rep(4, [dict(run, paceChosen=True)], False), _cooldown()]}
+          for opt, run in zip(CHOICE_800["options"], [_run(m=600, pace=[180, 180]), _timed(600, 300, 180)])])),
 ]
 
 
@@ -2400,13 +2515,14 @@ def _card_js():
     return _steps_js() + "\n" + helpers + section
 
 
-def _card_html(text, chosen=None):
+def _card_html(text, chosen=None, author=None):
     import json
     chosen_js = str(chosen) if chosen is not None else "null"
     return _run_js(_card_js()
-                   + "\nconst _res = workoutSteps(" + json.dumps(text, ensure_ascii=False) + ");\n"
+                   + "\nconst text = " + json.dumps(text, ensure_ascii=False) + ";\n"
+                   + "const _res = workoutSteps(text);\n"
                    + f"const _chosen = {chosen_js};\n"
-                   + "console.log(JSON.stringify(garminCardHtml(_res, _chosen)));")
+                   + f"console.log(JSON.stringify(garminCardHtml(_res, _chosen, {json.dumps(author)}, text)));")
 
 
 def test_garmin_card_html_examples():
@@ -2461,30 +2577,108 @@ def test_garmin_card_html_examples():
     assert "<img" not in injected and "&lt;img" in injected
 
 
+def test_garmin_time_choice_and_extras():
+    text = "6×800 м по 3:20"
+    question = _card_html(text)
+    assert "темп или время отрезка" in question and "gm-steps" not in question
+    assert "Темп 3:20 мин/км" in question and "800 м за 3:20 (4:10 мин/км)" in question
+    assert question.count('aria-pressed="false"') == 2
+    for i, pace in enumerate(("3:20", "4:10")):
+        chosen = _card_html(text + ", 5×1 км по 4:30 + ОФП 20 мин", i)
+        assert f"{pace} мин/км (ваш выбор)" in chosen and chosen.count("ваш выбор") == 1
+        assert "В беговую тренировку Garmin не входит: ОФП 20 мин" in chosen
+        assert ("Темп пересчитан" in chosen) == bool(i)
+    timed = _card_html("8×400 м по 1:30")
+    assert "1:30 на отрезок" in timed and "3:45 мин/км" in timed and "Темп пересчитан" in timed
+    assert "ваш выбор" not in timed
+    variant = _card_html("40 мин легко (Б: 6×800 м по 3:20)", 2)
+    assert "4:10 мин/км (ваш выбор)" in variant and variant.count("ваш выбор") == 1
+    assert "В беговую тренировку Garmin не входит: сила" in _card_html("3×2 км по 4:30 + сила")
+
+
+def test_garmin_failure_advice_and_examples():
+    own = _card_html("5×1 км по 4:30, если нога не болит")
+    assert "Не поняли: «если нога не болит»." in own and "или измените текст" in own
+    assert "План составил тренер" not in own
+    coach = _card_html("40 мин легко (Б: 3×3 км Z4)", 1, "coach")
+    assert "Не поняли: «3×3 км Z4»." in coach and "уточните запись у него" in coach
+    unclear = _card_html("10 км средний, 2 км легко")
+    assert "Не поняли" not in unclear
+    for html, example in [(own, "3×2 км по 4:32–4:36, пауза 2:30"),
+                          (coach, "3×2 км по 4:32–4:36, пауза 2:30"),
+                          (unclear, "16 км длительный, последние 3 км по 4:50")]:
+        assert "Этапы из текста разобрать не удалось." in html and "gm-steps" not in html
+        assert 'onclick="openDayEdit()">Изменить тренировку' in html
+        assert f"Пример понятной записи: «{example}»" in html and "не совет" in html
+        assert "gm-steps" in _card_html(example)
+    injected = _card_html("3×1 км, <img onerror=x>")
+    assert "<img" not in injected and "«&lt;img onerror=x&gt;»" in injected
+
+
 def test_workout_steps_agree_with_planned_reps():
-    """Задача 1.2 (решение 8): карточка и разбор ИИ-тренера читают один план
-    одинаково — число повторов, границы темпа и пульса."""
+    """#143: каждая разобранная серия из общей таблицы, включая оба прочтения."""
     import json
     import run_structure
-    texts = [
-        "5×1 км по 4:30", "6×800 м по 4:40",
-        "4×2 км по 4:38–4:42 (пульс 162–168), пауза 2:00",
-        "10×45 с", "3×7 мин по 4:10", "5×1 км по 4:30 через 2:00",
-        "4×1000 м по 4:20 / трусца 2:30", "5×1 км по 4:30, пульс 162–168",
-        "3×2 км, ЧСС 162-168", "Интервалы 6×800 м",
-        "9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка",
-    ]
+
+    def series(result):
+        return [s for s in result.get("steps", []) if s["type"] == "repeat"]
+
+    texts = [text for text, _ in WORKOUT_STEPS_CASES]
     got = _run_js(_steps_js() + "\nconst cases = " + json.dumps(texts, ensure_ascii=False)
                   + ";\nconsole.log(JSON.stringify(cases.map(workoutSteps)));")
-    assert len(texts) >= 8
+    assert len(got) == len(texts)
+    checked = 0
     for text, data in zip(texts, got):
+        if data.get("kind") == "variant":
+            # Запасная серия не задаёт цель основного варианта.
+            if not series(data["options"][0]["result"]):
+                assert run_structure.planned_reps(text) is None, text
+            continue
+        choices = data.get("kind") == "time"
+        groups = [series(o["result"]) for o in data["options"]] if choices else [series(data)]
+        if not groups[0]:
+            continue
         reps = run_structure.planned_reps(text)
+        if len(groups[0]) > 1:
+            assert reps is None, text
+            continue
         assert reps, f"в примере нет одной серии: {text}"
-        rep = next(s for s in data["steps"] if s["type"] == "repeat")
-        assert rep["count"] == reps["count"], text
-        run_step = rep["steps"][0]
-        assert (run_step["target"]["pace"] or [None, None]) == list(reps["pace"] or [None, None]), text
-        assert (run_step["target"]["hr"] or [None, None]) == list(reps["hr"] or [None, None]), text
+        checked += 1
+        for (rep,) in groups:
+            assert rep["count"] == reps["count"], text
+            assert tuple(rep["steps"][0]["target"]["hr"] or ()) == (reps["hr"] or ()), text
+        run = groups[0][0]["steps"][0]
+        if choices:
+            assert reps["pace"] is None, text
+            second = groups[1][0]["steps"][0]
+            assert reps["choice"] == dict(pace=tuple(run["target"]["pace"]),
+                                          meters=second["duration"]["m"], seg_sec=tuple(second["segSec"]),
+                                          converted=tuple(second["target"]["pace"])), text
+        else:
+            assert "choice" not in reps, text
+            assert tuple(run["target"]["pace"] or ()) == (reps["pace"] or ()), text
+    assert checked >= 50
+
+
+def _workout_statuses(texts):
+    import json
+    return _run_js(_steps_js() + "\nconst cases = " + json.dumps(texts, ensure_ascii=False)
+                   + ";\nconsole.log(JSON.stringify(cases.map(t => workoutSteps(t).status)));")
+
+
+def test_garmin_plan_prompt_examples():
+    import json
+    from llm_prompt import PLAN_CELL_SAMPLES, PLAN_WEEKS_PROMPT
+
+    assert "Темп отрезков записывай цифрами" in PLAN_WEEKS_PROMPT
+    assert "не по 1 км" in PLAN_WEEKS_PROMPT and "по 4:10/км" in PLAN_WEEKS_PROMPT
+    assert PLAN_CELL_SAMPLES and all(f"«{t}»" in PLAN_WEEKS_PROMPT for t in PLAN_CELL_SAMPLES)
+    sample = json.loads(next(line for line in PLAN_WEEKS_PROMPT.splitlines() if line.startswith('{"weeks"')))
+    texts = list(PLAN_CELL_SAMPLES)
+    for week in sample["weeks"]:
+        texts.extend(week[day] for day in ("mon", "tue", "wed", "thu", "fri", "sat", "sun"))
+    for text, status in zip(texts, _workout_statuses(texts)):
+        assert status in ("steps", "none"), text
 
 
 def test_day_sheet_fact_and_garmin_note():
@@ -2577,6 +2771,14 @@ def test_day_list_and_sheet_are_keyboard_reachable():
     assert 'pw-day[data-day="${field}"]' in close and ".focus?.()" in close
     esc = re.search(r"document\.addEventListener\('keydown', \(e\) => \{[^}]*\}", js, re.S)
     assert esc and "e.key !== 'Escape'" in esc.group(0) and "closeDaySheet();" in esc.group(0)
+
+
+def test_garmin_help_examples():
+    section = _help_html().split('id="help-day-sheet"', 1)[1].split("</section>", 1)[0]
+    samples = re.findall(r'<span class="gm-sample">([^<]+)</span>', section)
+    assert len(samples) >= 5
+    assert "6×800 м по 3:20/км" in samples and "6×800 м за 3:20" in samples
+    assert _workout_statuses(samples) == ["steps"] * len(samples)
 
 
 def test_day_sheet_help_describes_reading_and_the_card():

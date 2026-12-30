@@ -45,6 +45,53 @@ def test_goal(text, expected):
     assert planned_reps(text) == (dict(zip(("count","pace","hr"), expected)) if expected else None)
 
 
+@pytest.mark.parametrize("text,pace,hr", [
+    ("3×2 км 4:32, пауза 2:30", (272, 272), None),
+    ("5×1 км 3:00", None, None),
+    ("5×1 км 3:00, заминка 10 мин трусцой", None, None),
+    ("5×1 км 4:30, 2 мин стоя", (270, 270), None),
+    ("8×400 м по 1:30", (225, 225), None),
+    ("6×800 м за 2:34", (193, 193), None),
+    ("6×800 м по 3:20/км", (200, 200), None),
+    ("5×1 км пульс до 150", None, (None, 150)),
+    ("5×1 км пульс до 140–150", None, (None, 150)),
+    ("5×1 км (до 150–160)", None, (None, 160)),
+    ("6×1 км пульс 165", None, (165, 165)),
+    ("10 км (3×2 км по 5:00)", (300, 300), None),
+])
+def test_garmin_goal(text, pace, hr):
+    result = planned_reps(text)
+    assert result["pace"] == pace and result["hr"] == hr
+    assert "choice" not in result
+
+
+def test_ambiguous_goal_and_upper_hr():
+    goal = planned_reps("6×800 м по 3:20")
+    assert goal == dict(count=6, pace=None, hr=None, choice=dict(
+        pace=(200, 200), meters=800, seg_sec=(200, 200), converted=(250, 250)))
+    assert deviation(252, goal["pace"], "pace") == ""
+    for value in (140, 150):
+        assert deviation(value, (None, 150), "hr") == "в цели"
+    assert deviation(154, (None, 150), "hr") == "выше цели на 4 уд/мин"
+
+
+def test_repeat_goals_in_coach_block():
+    from llm_prompt import format_run_focus
+
+    laps = [dict(step=i, role="work" if i % 2 == 0 else "rest",
+                 dist_km=0.8 if i % 2 == 0 else 0, duration_sec=201.6 if i % 2 == 0 else 90,
+                 avg_hr=140) for i in range(11)]
+    focus = dict(run={}, laps=laps, planned=dict(week=1, text="6×800 м по 3:20"))
+    text = format_run_focus(focus)
+    assert "повторов 6 из 6, цель (темп) неоднозначна: 3:20 мин/км или 800 м за 3:20 (4:10 мин/км)" in text
+    assert "темп 4:12/км" in text
+    assert all(word not in text for word in ("цели на", "в цели", "None"))
+    focus["planned"]["text"] = "6×800 м пульс до 150"
+    text = format_run_focus(focus)
+    assert "цель (пульс): до 150" in text and "None" not in text
+    assert text.count("пульс 140 (в цели)") == 6
+
+
 @pytest.mark.parametrize("value,expected", [
     (278, "в цели"), (280, "в цели"), (282, "в цели"),
     (277, "в допуске: быстрее цели на 1 с/км"),

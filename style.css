@@ -870,7 +870,8 @@ table.pb-table td:last-child { text-align: right; }
 .today-hero .today-open:focus-visible { outline-color: var(--c-accent-dark); }
 
 /* Карточка «Как настроить в Garmin» (#134) — из макета a.html */
-.gm { margin-top: 16px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.gm { margin-top: 16px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.gm-edit { margin-top: 8px; min-height: 44px; }
 .gm-title { font-size: 14px; font-weight: 600; }
 .gm-ask { margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--bg-metric); font-size: 13px; }
 .gm-steps, .gm-steps ol { list-style: none; }

@@ -717,6 +717,29 @@ def _segment_text(part, indoor, goal):
     return ", ".join(fields)
 
 
+def _repeat_goal_text(goal):
+    def interval(values, fmt):
+        low, high = values
+        if low is None:
+            return "до " + fmt(high)
+        return fmt(low) if low == high else f"{fmt(low)}–{fmt(high)}"
+
+    text = f" из {goal['count']}"
+    choice = goal.get("choice")
+    if choice:
+        meters = choice["meters"]
+        distance = (f"{meters / 1000:g} км".replace(".", ",")
+                    if meters >= 1000 and meters % 100 == 0 else f"{meters} м")
+        text += (f", цель (темп) неоднозначна: {interval(choice['pace'], _mmss)} мин/км или "
+                 f"{distance} за {interval(choice['seg_sec'], _mmss)} "
+                 f"({interval(choice['converted'], _mmss)} мин/км)")
+    elif goal["pace"]:
+        text += ", цель (темп): " + interval(goal["pace"], _mmss)
+    if goal["hr"]:
+        text += ", цель (пульс): " + interval(goal["hr"], str)
+    return text
+
+
 def _segment_lines(laps, indoor, plan_text):
     parts = segments({"laps": laps})
     if not parts:
@@ -745,10 +768,7 @@ def _segment_lines(laps, indoor, plan_text):
             if part["duration_sec"] >= 30 and not number:
                 head = f"  повторов {count}"
                 if goal:
-                    head += f" из {goal['count']}"
-                    for key, label, fmt in (("pace", "темп", _mmss), ("hr", "пульс", str)):
-                        if goal[key]:
-                            head += f", цель ({label}): " + "–".join(map(fmt, dict.fromkeys(goal[key])))
+                    head += _repeat_goal_text(goal)
                 lines.append(head)
             if part["duration_sec"] >= 30:
                 number += 1
@@ -1084,17 +1104,25 @@ def plan_builder_data(brief_text="", assessment_text="", outline_text=""):
 # Генерация недель по каркасу (#69): отдельный вызов на кусок из нескольких
 # недель. Модель пишет только ячейки дней — даты, тип, акцент и день старта
 # сервер ставит сам, поэтому они даны ей как данные, а не как задача.
+PLAN_CELL_SAMPLES = (
+    "10 км легко",
+    "16 км длительный, последние 3 км по 4:50",
+    "9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка",
+)
+
 PLAN_WEEKS_PROMPT = """Ты опытный беговой тренер. Расписываешь по дням недели нового плана спортсмена по согласованному каркасу. Ниже — данные спортсмена, бриф, каркас всего плана и таблица «Расписать недели»: распиши только недели из этой таблицы.
 
 Правила:
 - Следуй каркасу: тип и акцент недели, целевой объём (сумма дней — около km недели), ключевые тренировки — в эту неделю.
 - Тренировки — только в дни без пометок «недоступный день», длительная — в день длительной. Тренировок в неделю — не больше, чем в брифе. Пустая строка — отдых.
 - День с пометкой «вне плана» и день старта оставь пустыми: их заполнит сервер.
-- Ячейка — одна строка до 120 символов. Объём в км — в начале ячейки: «10 км легко», «16 км длительный, последние 3 км в темпе М», «9 км: разминка 2 км, 5×1 км по 4:30 через 2:00, заминка». Темпы бери из ориентиров каркаса.
+- Ячейка — одна строка до 120 символов. Объём в км — в начале ячейки: """ + ", ".join(
+    f"«{sample}»" for sample in PLAN_CELL_SAMPLES) + """.
+- Темпы бери из ориентиров каркаса. Темп отрезков записывай цифрами. Если отрезки серии не по 1 км, указывай темп с «/км», например «по 4:10/км».
 - Без пояснений вне ячеек.
 
 Формат ответа — СТРОГО JSON без текста до или после:
-{"weeks": [{"week": 5, "mon": "", "tue": "8 км легко", "wed": "", "thu": "10 км: 3×2 км по 4:50", "fri": "", "sat": "6 км восстановительный", "sun": "16 км длительный"}]}
+{"weeks": [{"week": 5, "mon": "", "tue": "8 км легко", "wed": "", "thu": "10 км: 3×2 км по 4:50/км", "fri": "", "sat": "6 км восстановительный", "sun": "16 км длительный"}]}
 Одна запись на каждую неделю таблицы, week — её номер, все семь дней."""
 
 _CHUNK_DAY_NOTES = {"outside": "вне плана — оставь пустым",
