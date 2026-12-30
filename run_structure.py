@@ -148,6 +148,7 @@ def planned_reps(text):
     text = " ".join((text or "").lower().split())
     # Общий объём перед скобками — не этап. Вариант «Б» не выбран.
     text = re.split(r"[(,;+]\s*б\s*:", text, 1)[0]
+    text = text.rstrip().removesuffix(".").rstrip()
     wrapped = _WRAPPED_VOLUME.fullmatch(text)
     if wrapped:
         text = wrapped[1]

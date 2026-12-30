@@ -2099,6 +2099,7 @@ WORKOUT_STEPS_CASES = [
     ("6–8 км легко", {"status": "none"}),
     ("16 км длительный", {"status": "none"}),
     ("16 км длительный + сила", {"status": "none"}),
+    ("3×2 км по 4:30 + сила", dict(_series(3, _run(m=2000, pace=[270, 270])), extras=["сила"])),
     ("13 км: 3 км разм., 3×2 км ПОРОГ 4:32–4:36 (пульс 166–171), пауза 2:30, заминка + сила",
      {"status": "steps", "missing": ["вид отдыха", "заминка"], "extras": ["сила"],
       "steps": [dict(_warmup(), duration={"m": 3000}),
@@ -2167,6 +2168,9 @@ WORKOUT_STEPS_CASES = [
     ("40 мин легко (Б: 3x3 км Z4)", {"status": "choice", "kind": "variant", "options": [
         {"label": "40 мин легко", "result": {"status": "none"}},
         {"label": "Б: 3×3 км Z4", "result": _rejected("3×3 км Z4")}]}),
+    ("40 мин легко (Б: 3×3 км по 4:30)", {"status": "choice", "kind": "variant", "options": [
+        {"label": "40 мин легко", "result": {"status": "none"}},
+        {"label": "Б: 3×3 км по 4:30", "result": _series(3, _run(m=3000, pace=[270, 270]))}]}),
     ("18–20 км Жёстко", {"status": "choice", "kind": "range", "options": [
         {"label": f"{km} км", "result": _rejected("18–20 км Жёстко")} for km in (18, 20)]}),
     ("10 км средний, 2 км легко", _rejected(None)),
@@ -2541,6 +2545,37 @@ def _card_html(text, chosen=None, author=None):
                    + "const _res = workoutSteps(text);\n"
                    + f"const _chosen = {chosen_js};\n"
                    + f"console.log(JSON.stringify(garminCardHtml(_res, _chosen, {json.dumps(author)}, text)));")
+
+
+def test_workout_steps_final_period():
+    """#143: точка в конце дня не меняет разбор, карточку и цель для ИИ-тренера."""
+    import json
+    import run_structure
+
+    texts = [text for text, _ in WORKOUT_STEPS_CASES]
+    source = _card_js() + "\nconst texts = " + json.dumps(texts, ensure_ascii=False) + """;
+    function card(text) {
+      const result = workoutSteps(text);
+      return JSON.stringify([result, garminCardHtml(result, null, null, text)]);
+    }
+    console.log(JSON.stringify(texts.filter(t => card(t) !== card(t + '.'))));
+    """
+    assert _run_js(source) == []
+    for text in texts:
+        assert run_structure.planned_reps(text + ".") == run_structure.planned_reps(text), text
+
+
+def test_garmin_final_period_in_variant_and_abbreviations():
+    base = "40 мин легко (Б: 3×2 км по 4:30 + сила)"
+    html = _card_html("40 мин легко (Б: 3×2 км по 4:30 + сила.).", 1)
+    assert html == _card_html(base, 1)
+    assert "В беговую тренировку Garmin не входит: сила.</p>" in html
+    broken = _card_html("40 мин легко (Б: 3x2 км, Ещё  1.5 км Z4.).", 1)
+    assert "Не поняли: «Ещё 1.5 км Z4»." in broken
+    steps = _card_html("2 км разм., 3×2 км по 4:30, отд. 2 мин., 1 км зам.")
+    assert "gm-steps" in steps and "2:00" in steps and "1 км" in steps
+    for short in ("размин.", "замин."):
+        assert "gm-steps" in _card_html("3×2 км по 4:30, 2 км " + short)
 
 
 def test_garmin_card_html_examples():
