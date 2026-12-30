@@ -117,6 +117,22 @@ def _has_repeat_rest(tail):
     return False
 
 
+def _goal_after_separator(piece):
+    """#143: после запятой допустимы темп и пульс серии до начала отдыха."""
+    parts = _REST.split(piece, 1)
+    target = re.sub(r"^темп\s+", "в темпе ", parts[0].strip())
+    times = _GOAL_TIME.match(target)
+    if not times or times[1] == "за":
+        return None, None, False
+    # Длина или название другого этапа не должны превратить его темп в цель серии.
+    pulse = target[times.end():].strip()
+    if pulse.startswith("(") and pulse.endswith(")") and not _PULSE.fullmatch(pulse):
+        pulse = pulse[1:-1].strip()
+    if pulse and not _PULSE.fullmatch(pulse):
+        return None, None, False
+    return times, _goal_hr(pulse), len(parts) > 1
+
+
 def planned_reps(text):
     text = " ".join((text or "").lower().split())
     # Общий объём перед скобками — не этап. Вариант «Б» не выбран.
@@ -132,23 +148,19 @@ def planned_reps(text):
     tail = text[match.end():]
     # Цель отдельного отрезка, заминки или отдыха к повторам не относится.
     pieces = re.split(r"[,;+]\s*", tail)
-    target = _REST.split(pieces[0], 1)[0]
-    hr = _goal_hr(target)
+    target = _REST.split(pieces[0], 1)
+    hr = _goal_hr(target[0])
+    times = _GOAL_TIME.search(target[0])
+    has_rest = len(target) > 1
+    if times and not has_rest:
+        has_rest = _has_repeat_rest(tail[times.end():])
+    elif not times and not has_rest and len(pieces) > 1:
+        times, pulse, has_rest = _goal_after_separator(pieces[1])
+        hr = pulse or hr
     for piece in pieces[1:]:
         if re.match(r"\(?\s*(?:пульс|чсс)\b|\(\s*(?:до\s+)?\d", piece):
             hr = _goal_hr(piece) or hr
     result = dict(count=int(match[1]), pace=None, hr=hr)
-    times = _GOAL_TIME.search(target)
-    has_rest = _REST.search(pieces[0])
-    if times and not has_rest:
-        has_rest = _has_repeat_rest(tail[times.end():])
-    elif not times and not has_rest and len(pieces) > 1:
-        # После разделителя берём только цель целиком, без длины или названия
-        # другого этапа. Слово «темп» исключает прочтение как времени отрезка.
-        pace_part = re.sub(r"^темп\s+", "в темпе ", pieces[1].strip())
-        times = _GOAL_TIME.fullmatch(pace_part)
-        if times and times[1] == "за":
-            times = None
     if times:
         result["pace"], choice = _goal_pace(match, times, has_rest)
         if choice:
