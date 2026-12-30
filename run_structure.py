@@ -54,8 +54,14 @@ _SERIES = re.compile(r"\b(\d+)\s*[×хx*]\s*(\d+(?:[.,]\d+)?)\s*(км|km|м\b)?"
 _TIME = r"(\d{1,2}:[0-5]\d)"
 _DASH = r"\s*[-–—]\s*"
 _GOAL_TIME = re.compile(r"(?<![а-я\d:])(?:(по|в темпе|за|@)\s*)?" + _TIME
-                        + "(?:" + _DASH + _TIME + r")?(?:\s*(/км))?(?![\d:])")
-_REST = re.compile(r"\s+/\s*|\b(?:через|пауза|отдых|отд)\b|\bтрусц")
+                        + "(?:" + _DASH + _TIME + r")?(?:\s*((?:мин)?/км))?(?![\d:])")
+_REST = re.compile(r"\s+/(?!км)\s*|\b(?:через|пауза|отдых|отд)\b|\bтрусц")
+_EXTRA = (r"(?:сила|силовая|офп|сфп|растяжка|йога|мобильность)"
+          r"(?:\s+\d+(?:[.,]\d+)?\s*(?:мин|минут[ыа]?|ч|час|часа|часов|с|сек)\.?)?")
+_WRAPPED_VOLUME = re.compile(
+    rf"(?:{_EXTRA}\s*[,;+]\s*)*"
+    r"\d+(?:[.,]\d+)?(?:" + _DASH + r"\d+(?:[.,]\d+)?)?\s*(?:км|km)\s*\((.*)\)"
+    rf"(?:\s*[,;+]\s*{_EXTRA})*")
 _PULSE = re.compile(r"\b(?:пульс|чсс)\s*:?\s*(до\s+)?(\d{2,3})(?:" + _DASH + r"(\d{2,3}))?\b"
                     r"|\(\s*(до\s+)?(\d{2,3})" + _DASH + r"(\d{2,3})\s*\)")
 
@@ -115,7 +121,7 @@ def planned_reps(text):
     text = " ".join((text or "").lower().split())
     # Общий объём перед скобками — не этап. Вариант «Б» не выбран.
     text = re.split(r"[(,;+]\s*б\s*:", text, 1)[0]
-    wrapped = re.fullmatch(r"\d+(?:[.,]\d+)?(?:" + _DASH + r"\d+(?:[.,]\d+)?)?\s*(?:км|km)\s*\((.*)\)", text)
+    wrapped = _WRAPPED_VOLUME.fullmatch(text)
     if wrapped:
         text = wrapped[1]
     plain = re.sub(r"\([^()]*\)", lambda m: " " * len(m[0]), text)
@@ -133,8 +139,17 @@ def planned_reps(text):
             hr = _goal_hr(piece) or hr
     result = dict(count=int(match[1]), pace=None, hr=hr)
     times = _GOAL_TIME.search(target)
+    has_rest = _REST.search(pieces[0])
+    if times and not has_rest:
+        has_rest = _has_repeat_rest(tail[times.end():])
+    elif not times and not has_rest and len(pieces) > 1:
+        # После разделителя берём только цель целиком, без длины или названия
+        # другого этапа. Слово «темп» исключает прочтение как времени отрезка.
+        pace_part = re.sub(r"^темп\s+", "в темпе ", pieces[1].strip())
+        times = _GOAL_TIME.fullmatch(pace_part)
+        if times and times[1] == "за":
+            times = None
     if times:
-        has_rest = _REST.search(pieces[0]) or _has_repeat_rest(tail[times.end():])
         result["pace"], choice = _goal_pace(match, times, has_rest)
         if choice:
             result["choice"] = choice

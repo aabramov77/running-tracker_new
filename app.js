@@ -1996,7 +1996,7 @@ function _wStepParts(s, extraSkip, series) {
   // «через 400 м трусцой», «(отдых 90 с)». Границы слов — через а-я: \b
   // кириллицу не видит.
   const restStart = residue.match(
-    /(?<![а-яa-z])(?:через|пауза|отдых|отд\.?)(?![а-я])\s*[:]?\s*|\s+\/\s*|(?<![а-я])трусц[а-я]*\s+/);
+    /(?<![а-яa-z])(?:через|пауза|отдых|отд\.?)(?![а-я])\s*[:]?\s*|\s+\/(?!км)\s*|(?<![а-я])трусц[а-я]*\s+/);
   if (restStart) {
     // at — позиция маркера в исходной строке: вид отдыха определяется вместе
     // с маркером («трусцой 2 мин» — восстановление; ревью 5, замечание 20).
@@ -2005,7 +2005,7 @@ function _wStepParts(s, extraSkip, series) {
         .replace(/^[()\s]+|[()\s]+$/g, '') };   // отдых бывает и в скобках
     residue = residue.slice(0, restStart.index);
   }
-  const pace = residue.match(/(?<![а-я\d:])(?:(по|в темпе|за|@)\s*)?(\d{1,2}:[0-5]\d)(?:\s*[-–—]\s*(\d{1,2}:[0-5]\d))?(?:\s*(\/км))?/);
+  const pace = residue.match(/(?<![а-я\d:])(?:(по|в темпе|за|@)\s*)?(\d{1,2}:[0-5]\d)(?:\s*[-–—]\s*(\d{1,2}:[0-5]\d))?(?:\s*((?:мин)?\/км))?/);
   if (pace) {
     if (!series && !['по', 'в темпе'].includes(pace[1])) return { ...out, broken: true };
     Object.assign(out, workoutReadings(pace, series?.m));
@@ -2122,7 +2122,7 @@ function _wRestStep(frag) {
 // не отдых: это отдельный отрезок (ревью 6, замечание 21).
 function _wIsRestTailText(s) {
   const probe = String(s)
-    .replace(/(?<![а-я])(?:по|в темпе)\s+(\d{1,2}:[0-5]\d)(?:\s*[-–—]\s*(\d{1,2}:[0-5]\d))?/g, ' ')
+    .replace(/(?<![а-я])(?:по|в темпе)\s+(\d{1,2}:[0-5]\d)(?:\s*[-–—]\s*(\d{1,2}:[0-5]\d))?(?:\s*(?:мин)?\/км)?/g, ' ')
     .replace(/(?<![\d.,])\d+(?:[.,]\d+)?\s*(?:км|km|мин|min|м|с|сек|sec)(?![а-яa-z])/g, ' ');
   return /трусц|стоя/.test(s) || !/[а-яa-z]/.test(probe);
 }
@@ -2296,9 +2296,7 @@ function workoutSeriesResult(steps, readings) {
 }
 
 // Правила 3: серия N×M или тип «интервалы» → разбор по фрагментам.
-function _wParseSeriesWorkout(full) {
-  const body = _wStripVolume(full);
-  const frags = _wSplit(body);
+function _wParseSeriesWorkout(frags) {
   const steps = [];
   const readings = new Map();
   let lastRepeat = null;
@@ -2428,19 +2426,26 @@ function workoutSteps(text) {
 
 // Небеговую нагрузку отделяем только целым фрагментом, до определения типа.
 function _wParseBody(text) {
-  const extras = [];
-  const parts = _wSplit(text).filter(({ fragment: part }) => {
-    if (!/^(?:сила|силовая|офп|сфп|растяжка|йога|мобильность)(?:\s+\d+(?:[.,]\d+)?\s*(?:мин|минут[ыа]?|ч|час|часа|часов|с|сек)\.?)?$/i.test(part)) return true;
-    extras.push(part);
-    return false;
-  });
+  const fragments = _wSplit(text);
+  const isExtra = p => /^(?:сила|силовая|офп|сфп|растяжка|йога|мобильность)(?:\s+\d+(?:[.,]\d+)?\s*(?:мин|минут[ыа]?|ч|час|часа|часов|с|сек)\.?)?$/.test(p.text);
+  const extras = fragments.filter(isExtra).map(p => p.fragment);
+  let parts = fragments.filter(p => !isExtra(p));
   const full = extras.length ? parts.map(p => p.fragment).join(', ') : text;
   const kind = workoutKind(full);
   if (!full || kind === 'race') return _W_NONE;
   if (/\(\s*б\s*:\s*(.+?)\)\s*$|(?:^|[,;+]\s*)б\s*:\s*(.+)$/i.test(full)) return _W_UNPARSED;
   let result;
-  if (/\d\s*×\s*\d/.test(full) || kind === 'intervals') result = _wParseSeriesWorkout(full);
-  else if (kind === 'steady' || kind === 'long') result = _wParseSingleWorkout(parts, kind);
+  if (/\d\s*×\s*\d/.test(full) || kind === 'intervals') {
+    const body = _wStripVolume(full);
+    if (body !== full) {
+      // После снятия общего объёма видна и ОФП в скобках или за двоеточием.
+      // Вставляем её после нагрузок, стоявших перед общим объёмом.
+      const inner = _wSplit(body);
+      extras.splice(fragments.indexOf(parts[0]), 0, ...inner.filter(isExtra).map(p => p.fragment));
+      parts = inner.filter(p => !isExtra(p));
+    }
+    result = _wParseSeriesWorkout(parts);
+  } else if (kind === 'steady' || kind === 'long') result = _wParseSingleWorkout(parts, kind);
   else return _W_NONE;
   if (extras.length) {
     const results = result.options?.map(o => o.result) || [result];
@@ -2977,8 +2982,9 @@ function gmStageStepHtml(s, chosenMark) {
     + `<div>${rows.join('')}</div>${extra}</li>`;
 }
 
-function gmStepsHtml(steps, chosenMark) {
-  const items = steps.map(s => {
+function gmStepsHtml(steps, markDistance) {
+  const items = steps.map((s, i) => {
+    const chosenMark = markDistance(s, i);
     if (s.type !== 'repeat') return gmStageStepHtml(s, chosenMark);
     // Отдых не указан вовсе — этап «Восстановление или отдых» с вопросом
     // о виде (спека «Чего нет в плане»).
@@ -3022,7 +3028,15 @@ function gmChoiceHtml(result, chosen, author, text) {
   const opts = gmOptionsHtml(result, chosen)
     + '<p class="gm-how">Выбор нужен только для этапов ниже. План не изменится.</p>';
   const selected = result.options[chosen]?.result;
-  const markDistance = !selected?.steps?.some(s => s.type === 'repeat' && s.steps[0].paceChosen);
+  const variant = result.kind === 'variant'
+    && !selected?.steps?.some(s => s.type === 'repeat' && s.steps[0].paceChosen);
+  function markDistance(step, index) {
+    if (result.kind !== 'range') return variant;
+    const other = result.options[1 - chosen].result.steps;
+    // У меньшего объёма может не остаться километров до финишного отрезка.
+    if (!other) return step === selected.steps.find(s => s.type === 'run');
+    return step.duration?.m !== other[index]?.duration?.m;
+  }
   const answer = selected ? gmResultHtml(selected, markDistance, author,
     result.kind === 'variant' ? result.options[chosen].label : text) : '';
   if (result.kind === 'time') {
@@ -3038,7 +3052,7 @@ function gmChoiceHtml(result, chosen, author, text) {
   return `<p class="gm-note"><b>${question}</b> Какой бежите?</p>` + opts + answer;
 }
 
-function gmResultHtml(result, chosenMark, author, text) {
+function gmResultHtml(result, markDistance, author, text) {
   if (result.status === 'none') {
     return '<p class="gm-note">Это простой бег одним отрезком. Отдельные этапы '
       + 'в часах не нужны.</p>';
@@ -3058,7 +3072,7 @@ function gmResultHtml(result, chosenMark, author, text) {
   // Просьба уточнить показывается и у выбранного варианта (ревью 1, замечание 6).
   const extras = result.extras
     ? `<p class="gm-note">В беговую тренировку Garmin не входит: ${escapeHtml(result.extras.join(', '))}.</p>` : '';
-  return gmAskHtml(result.missing) + extras + gmStepsHtml(result.steps, chosenMark);
+  return gmAskHtml(result.missing) + extras + gmStepsHtml(result.steps, markDistance);
 }
 
 function garminCardHtml(result, chosen, author, text) {
@@ -3067,7 +3081,7 @@ function garminCardHtml(result, chosen, author, text) {
   if (result.status === 'choice') {
     return `<section class="gm">${head}${gmChoiceHtml(result, chosen, author, text)}</section>`;
   }
-  return `<section class="gm">${head}${gmResultHtml(result, false, author, text)}</section>`;
+  return `<section class="gm">${head}${gmResultHtml(result, () => false, author, text)}</section>`;
 }
 
 // Выбор варианта или расстояния: только для карточки, план не меняется (3.2).

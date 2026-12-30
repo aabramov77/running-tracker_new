@@ -2110,6 +2110,14 @@ WORKOUT_STEPS_CASES = [
      dict(_series(5, _run(m=1000, pace=[270, 270]), _rest(sec=120)), extras=["ОФП 20 мин"])),
     ("СФП 10 мин + 5×1 км по 4:30, растяжка; йога + мобильность",
      dict(_series(5, _run(m=1000, pace=[270, 270])), extras=["СФП 10 мин", "растяжка", "йога", "мобильность"])),
+    ("10 км (3×2 км по 5:00 + ОФП)", dict(_series(3, _run(m=2000, pace=[300, 300])), extras=["ОФП"])),
+    ("10 км (3×2 км по 5:00, сила)", dict(_series(3, _run(m=2000, pace=[300, 300])), extras=["сила"])),
+    ("10 км: ОФП + 3×2 км по 5:00", dict(_series(3, _run(m=2000, pace=[300, 300])), extras=["ОФП"])),
+    ("10 км (3×2 км по 5:00) + ОФП", dict(_series(3, _run(m=2000, pace=[300, 300])), extras=["ОФП"])),
+    ("Йога + 10 км (3×2 км по 5:00, сила) + ОФП 20 мин",
+     dict(_series(3, _run(m=2000, pace=[300, 300])), extras=["Йога", "сила", "ОФП 20 мин"])),
+    ("10 км (ОФП + 3×2 км по 5:00, Ещё  Подъёмы)", _rejected("Ещё Подъёмы")),
+    ("10 км: ОФП + 3x2 км НЕ  Лёгкие", _rejected("3×2 км НЕ Лёгкие")),
     ("5×1 км по 4:30 + СБУ", _rejected("СБУ")),
     # — сценарии карточки: интервалы
     ("Интервалы 6×800 м", {"status": "steps", "missing": ["темп", "отдых", "разминка", "заминка"],
@@ -2125,6 +2133,9 @@ WORKOUT_STEPS_CASES = [
     # — темповый одним отрезком; разминка и заминка в плане не указаны
     ("Темповый 8 км в темпе 4:55",
      {"status": "steps", "missing": ["разминка", "заминка"], "steps": [_run(m=8000, pace=[295, 295])]}),
+    *[(f"8 км средний по 4:50{unit}",
+       {"status": "steps", "missing": ["разминка", "заминка"], "steps": [_run(m=8000, pace=[290, 290])]})
+      for unit in ("/км", " /км", " мин/км")],
     # — темп диапазоном и пульс у серии
     ("4×2 км по 4:38–4:42 (пульс 162–168), пауза 2:00",
      {"status": "steps", "missing": ["вид отдыха", "разминка", "заминка"],
@@ -2439,6 +2450,11 @@ WORKOUT_STEPS_CASES = [
     ("5×1 км по 4:30 через 2:00", _series(5, _run(m=1000, pace=[270, 270]), _rest(sec=120))),
     ("6×800 м @ 3:20", CHOICE_800),
     ("6×800 м по 3:20/км", _series(6, _run(m=800, pace=[200, 200]))),
+    ("6×800 м по 3:20 /км", _series(6, _run(m=800, pace=[200, 200]))),
+    ("6×800 м по 3:20 мин/км", _series(6, _run(m=800, pace=[200, 200]))),
+    ("3×2 км по 4:30 мин/км", _series(3, _run(m=2000, pace=[270, 270]))),
+    ("3×2 км по 4:30 /км", _series(3, _run(m=2000, pace=[270, 270]))),
+    ("6×800 м по 3:20–3:25 мин/км / 2 мин", _series(6, _run(m=800, pace=[200, 205]), _rest(sec=120))),
     ("6×800 м @ 3:20/км", _series(6, _run(m=800, pace=[200, 200]))),
     ("6×800 м за 3:20, пауза 2:00", _series(6, _timed(800, 250, 200), _rest(sec=120))),
     ("6×800 м за 2:34", _series(6, _timed(800, 193, 154))),
@@ -2500,6 +2516,8 @@ def test_workout_steps_examples():
             assert html == '', text   # у простого бега карточки нет
         else:
             assert 'class="gm' in html or 'разобрать не удалось' in html, text
+        if expected.get("extras"):
+            assert "В беговую тренировку Garmin не входит: " + ", ".join(expected["extras"]) in html, text
 
 
 # Текст → HTML карточки (задача 3.1): этапы по редактору Garmin, «не указано»,
@@ -2575,6 +2593,19 @@ def test_garmin_card_html_examples():
     # текст плана экранируется: выбор несёт текст дня как есть в атрибуты нельзя
     injected = _card_html("40 мин легко (Б: <img onerror=x src=y>)", chosen=1)
     assert "<img" not in injected and "&lt;img" in injected
+
+
+def test_garmin_marks_only_distances_changed_by_range():
+    for choice, km in enumerate((15, 17)):
+        html = _card_html("18–20 км, последние 3 км по 5:10", choice)
+        assert f">{km} км (ваш выбор)</b>" in html and ">3 км</b>" in html
+        assert html.count("ваш выбор") == 1
+    html = _card_html("разминка 2 км, 6–8 км средний по 4:50, заминка 1 км", 1)
+    assert ">8 км (ваш выбор)</b>" in html and html.count("ваш выбор") == 1
+    html = _card_html("разминка 1–2 км, 8 км средний по 4:50, заминка 1 км", 0)
+    assert ">1 км (ваш выбор)</b>" in html and html.count("ваш выбор") == 1
+    html = _card_html("8–10 км средний, последние 8 км по 4:50", 1)
+    assert ">2 км (ваш выбор)</b>" in html and html.count("ваш выбор") == 1
 
 
 def test_garmin_time_choice_and_extras():
