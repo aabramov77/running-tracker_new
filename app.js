@@ -2402,16 +2402,22 @@ function _wParseSingleWorkout(frags, kind, forceStage) {
   return { status: 'steps', steps, missing };
 }
 
+// #143: снимаем точку только на границе дня или варианта. У старых
+// сокращений «размин.» и «замин.» точка нужна для распознавания этапа.
+function workoutWithoutFinalPeriod(text) {
+  return text.trim().replace(/(?<!размин|замин)\.$/i, '').trimEnd();
+}
+
 /** Разбор текста дня на этапы (design, решение 2). Контракт — таблица
  *  примеров в tests/test_frontend_sanity.py (задача 1.1). */
 function workoutSteps(text) {
-  const full = workoutDisplay(text);
-  if (!full || workoutKind(text) === 'race') return _W_NONE;
+  const full = workoutWithoutFinalPeriod(workoutDisplay(text));
+  if (!full || workoutKind(full) === 'race') return _W_NONE;
   // Правило 2: запасной вариант «Б: …» — выбирает человек.
   const variant = full.match(/\(\s*б\s*:\s*(.+?)\)\s*$|(?:^|[,;+]\s*)б\s*:\s*(.+)$/i);
   if (variant) {
-    const main = full.slice(0, variant.index).trim().replace(/[(,;+]$/, '').trim();
-    const body = (variant[1] ?? variant[2]).trim();
+    const main = workoutWithoutFinalPeriod(full.slice(0, variant.index).trimEnd().replace(/[(,;+]$/, ''));
+    const body = workoutWithoutFinalPeriod(variant[1] ?? variant[2]);
     const options = [
       { label: main || 'основной вариант', result: _wParseBody(main) },
       { label: 'Б: ' + body, result: _wParseBody(body) },
